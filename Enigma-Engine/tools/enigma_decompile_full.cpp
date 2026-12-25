@@ -51,8 +51,8 @@ static void printUsage(const char* prog) {
     std::cerr << "Usage: " << prog << " [options] <binary>\n"
               << "Options:\n"
               << "  -lang <id>     Language ID [default: x86:LE:64:default]\n"
-              << "  -base <addr>   VMA for file offset 0 (hex) [default: 0x140001000]\n"
-              << "  -entry <addr>  Entry point address (hex, default = -base)\n"
+              << "  -base <addr>   Image base (hex) [default: the file's own base; raw binaries: 0x140001000]\n"
+              << "  -entry <addr>  Address of the function in the loaded image (hex) [default: the file's entry point, else -base]\n"
               << "  -o <file>      Write output to file instead of stdout\n"
               << "  -time          Print decompilation timing breakdown\n"
               << "  -max-func <N>  Limit total decompiled functions (default: 200)\n"
@@ -119,7 +119,8 @@ static std::string registerSleighSpecs() {
 
 static uint64_t inferLoaderBase(const ghidra::BinaryLoader& loader) {
     uint64_t base = loader.getImageBase();
-    if (base != 0)
+    // 0 is the real base of an ELF PIE or shared object, not "unknown".
+    if (base != 0 || loader.getFormatName() == "ELF")
         return base;
 
     uint64_t inferred = std::numeric_limits<uint64_t>::max();
@@ -604,6 +605,9 @@ int main(int argc, char** argv) {
     if (bloader->load(binary)) {
         isPE = true;
         isPeFormat = (bloader->getFormatName() == "PE");
+        // An ELF is moved by the loader, which also relocates its pointers;
+        // the address mapping below is then the identity.
+        if (userSetBase && bloader->getFormatName() == "ELF") bloader->rebase(baseAddr);
         detectedBase = inferLoaderBase(*bloader);
         detectedEntry = bloader->getEntryPoint();
         if (!userSetLang) {
