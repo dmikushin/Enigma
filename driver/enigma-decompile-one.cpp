@@ -204,7 +204,6 @@ std::string decompileOne(const std::string& path, uint64_t offset) {
     const auto result = decompiler.decompileFunction(entry, &monitor);
     if (!result.decompiled)
         throw std::runtime_error("the decompiler produced no code: " + monitor.getMessage());
-if(getenv("DBGM"))std::cerr<<result.markupXml.substr(0,600);
     return plainText(result.markupXml);
 }
 
@@ -230,7 +229,7 @@ int main(int argc, char** argv) {
         status = std::cout ? 0 : 1;
         if (status) std::cerr << "enigma-decompile-one: cannot write to standard output\n";
     } catch (const std::exception& e) {
-        std::cerr << "enigma-decompile-one: " << argv[2] << ": " << e.what() << "\n";
+        std::cerr << "enigma-decompile-one: " << argv[1] << " at " << argv[2] << ": " << e.what() << "\n";
     }
     std::cout.rdbuf(output);
     return status;
