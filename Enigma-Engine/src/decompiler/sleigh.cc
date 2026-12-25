@@ -609,7 +609,11 @@ ParserContext *Sleigh::obtainContext(const Address &addr,ParserContext::parse_st
 void Sleigh::resolve(ParserContext &pos) const
 
 {
-  loader->loadFill(pos.getBuffer(),16,pos.getAddr());
+  try {
+    loader->loadFill(pos.getBuffer(),16,pos.getAddr());
+  } catch(DataUnavailError &err) {	// Translate promises BadDataError for bytes that are not an instruction
+    throw BadDataError(err.explain);
+  }
   ParserWalkerChange walker(&pos);
   pos.deallocateState(walker);	// Clear the previous resolve and initialize the walker
   Constructor *ct,*subct;

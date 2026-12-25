@@ -99,16 +99,16 @@ public:
                 nread = 0;
             }
         }
-        if (nread < size) {
-            if (nread == 0) {
-                static int warnCount = 0;
-                if (++warnCount <= 3)
-                    std::cerr << "[WARN] LoadImageFromProgram: zero-filling " << size
-                              << " bytes at 0x" << std::hex << addr.getOffset()
-                              << std::dec << " (unmapped memory)" << std::endl;
-            }
-            std::memset(ptr + nread, 0, size - nread);
+        // Ghidra's client reports unmapped memory instead of inventing bytes. The
+        // decompiler ends the flow there with halt_baddata(); zeros decode as
+        // "ADD [RAX],AL" and the flow runs on until the instruction limit.
+        if (nread <= 0) {
+            std::ostringstream msg;
+            msg << "LoadImageFromProgram: no memory mapped at 0x" << std::hex << addr.getOffset();
+            throw ghidra_decompiler::DataUnavailError(msg.str());
         }
+        if (nread < size)
+            std::memset(ptr + nread, 0, size - nread);
     }
 
     std::string getArchType() const override { return "raw"; }

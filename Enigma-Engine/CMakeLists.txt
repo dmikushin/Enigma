@@ -258,6 +258,13 @@ target_compile_definitions(enigma_test_ghidra_text PRIVATE ENIGMA_SOURCE_DIR="${
 enigma_apply_warning_policy(enigma_test_ghidra_text)
 add_test(NAME enigma_test_ghidra_text COMMAND enigma_test_ghidra_text)
 
+add_executable(enigma_test_decompile_analysis tests/test_decompile_analysis.cpp)
+target_link_libraries(enigma_test_decompile_analysis PRIVATE enigma_engine)
+target_compile_definitions(enigma_test_decompile_analysis PRIVATE
+    ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}" ENIGMA_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+enigma_apply_warning_policy(enigma_test_decompile_analysis)
+add_test(NAME enigma_test_decompile_analysis COMMAND enigma_test_decompile_analysis)
+
 add_executable(enigma_test_loader tests/test_loader.cpp)
 target_link_libraries(enigma_test_loader PRIVATE enigma_engine)
 target_compile_definitions(enigma_test_loader PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
