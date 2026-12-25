@@ -155,6 +155,53 @@ static void checkImage(const std::string& n, BinaryLoader& l, uint64_t base) {
     TEST(n + " .text address", func);
 }
 
+// The program memory of `image`, or null when the loader refuses it.
+static std::unique_ptr<ProgramDB> populate(const std::vector<uint8_t>& image, const char* path,
+                                           AddressSpace*& ram) {
+    auto l = load(image, path);
+    auto prog = std::make_unique<ProgramDB>("elfsize", nullptr, nullptr);
+    ram = new GenericAddressSpace("ram", 64, AddressSpace::TYPE_RAM, 1);
+    auto* factory = dynamic_cast<ProgramAddressFactory*>(prog->getAddressFactory());
+    factory->addAddressSpace(ram);
+    factory->setDefaultSpace(ram);
+    return l->populateProgram(prog.get()) ? std::move(prog) : nullptr;
+}
+
+// Sizes in the headers must not size an allocation. Without the bounds each of
+// these images asks for 32 TiB.
+static void testSizes(const std::vector<uint8_t>& good) {
+    const uint64_t huge = uint64_t{1} << 45;
+    const size_t textHeader = 0x1400 + 64, dataHeader = textHeader + 64;
+    AddressSpace* ram = nullptr;
+    auto blockAt = [&](ProgramDB& p, uint64_t va) { return p.getMemory()->getBlock(Address(ram, va)); };
+
+    auto b = good;
+    put(b, dataHeader + 32, huge, 8);
+    auto p = populate(b, "elf_size_progbits.tmp", ram);
+    TEST("oversized PROGBITS ends with the file",
+         p && blockAt(*p, 0x2000) && blockAt(*p, 0x2000)->getSize() == 0x600);
+
+    b = good;
+    put(b, textHeader + 24, UINT64_MAX - 4, 8);
+    p = populate(b, "elf_size_offset.tmp", ram);
+    TEST("section with an offset outside the file is empty", p && !p->getMemory()->getBlock(".text"));
+
+    b = good;
+    put(b, dataHeader + 4, 8, 4); // SHT_NOBITS
+    put(b, dataHeader + 32, huge, 8);
+    p = populate(b, "elf_size_hugebss.tmp", ram);
+    TEST("huge NOBITS holds no bytes", p && blockAt(*p, 0x2000) && !blockAt(*p, 0x2000)->isInitialized());
+
+    b = good;
+    put(b, 0x28, 0, 8);  // no section headers: PT_LOAD segments are the sections
+    put(b, 0x3C, 0, 2);
+    put(b, 64 + 56 + 40, huge, 8);
+    p = populate(b, "elf_size_memsz.tmp", ram);
+    TEST("huge p_memsz keeps the file part and holds no zeros",
+         p && blockAt(*p, 0x2000) && blockAt(*p, 0x2000)->isInitialized() &&
+         blockAt(*p, 0x2400) && !blockAt(*p, 0x2400)->isInitialized());
+}
+
 int main() {
     std::cout << "=== ELF Image Base Tests ===\n";
     const auto pieImage = buildELF(0, 3, 0x388);
@@ -168,6 +215,8 @@ int main() {
     TEST("rebase leaves the file alone", pie->getRawDataCopy() == pieImage);
     TEST("rebase back to 0", pie->rebase(0));
     checkImage("PIE back at 0", *pie, 0);
+
+    testSizes(pieImage);
 
     auto exec = load(buildELF(0x400000, 2, 0x400388), "elf_base_exec.tmp");
     checkImage("EXEC", *exec, 0x400000);

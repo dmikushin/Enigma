@@ -479,6 +479,10 @@ public:
             }
         }
 
+        // Memory an ELF may take: its file once, plus 256 MiB of zeros. Sections
+        // beyond that (a huge .bss, sections that overlap in a malformed file)
+        // become uninitialized blocks, which hold no bytes.
+        uint64_t elfBudget = rawData_.size() + (uint64_t{256} << 20);
         int unnamedCounter = 0;
         for (const auto& section : sections_) {
             if (section.virtualSize == 0) continue;
@@ -515,8 +519,11 @@ public:
             }
 
             Address startAddr(ramSpace, static_cast<int64_t>(section.virtualAddress));
-            std::vector<uint8_t> bytes = getBytes(section.virtualAddress, section.virtualSize);
-            if (bytes.empty() && section.fileSize > 0 && section.fileOffset + section.fileSize <= rawData_.size()) {
+            const bool overBudget = formatName_ == "ELF" && section.virtualSize > elfBudget;
+            if (formatName_ == "ELF" && !overBudget) elfBudget -= section.virtualSize;
+            std::vector<uint8_t> bytes;
+            if (!overBudget) bytes = getBytes(section.virtualAddress, section.virtualSize);
+            if (!overBudget && bytes.empty() && section.fileSize > 0 && section.fileOffset + section.fileSize <= rawData_.size()) {
                 bytes.assign(rawData_.begin() + static_cast<size_t>(section.fileOffset),
                              rawData_.begin() + static_cast<size_t>(section.fileOffset + section.fileSize));
             }
@@ -934,14 +941,14 @@ private:
     }
 
     uint16_t elf16(size_t off) const {
-        if (off + 2 > rawData_.size()) return 0;
+        if (off > rawData_.size() || rawData_.size() - off < 2) return 0;
         uint16_t v = *reinterpret_cast<const uint16_t*>(rawData_.data() + off);
         if (elfBigEndian_) return static_cast<uint16_t>((v >> 8) | (v << 8));
         return v;
     }
 
     uint32_t elf32(size_t off) const {
-        if (off + 4 > rawData_.size()) return 0;
+        if (off > rawData_.size() || rawData_.size() - off < 4) return 0;
         uint32_t v = *reinterpret_cast<const uint32_t*>(rawData_.data() + off);
         if (elfBigEndian_)
             return ((v & 0xFF) << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | (v >> 24);
@@ -951,7 +958,7 @@ private:
     int32_t elfs32(size_t off) const { return static_cast<int32_t>(elf32(off)); }
 
     uint64_t elf64(size_t off) const {
-        if (off + 8 > rawData_.size()) return 0;
+        if (off > rawData_.size() || rawData_.size() - off < 8) return 0;
         uint64_t v = *reinterpret_cast<const uint64_t*>(rawData_.data() + off);
         if (elfBigEndian_)
             return ((v & 0xFFULL) << 56) | ((v & 0xFF00ULL) << 40) | ((v & 0xFF0000ULL) << 24) |
@@ -1063,7 +1070,7 @@ private:
         for (const auto& p : phdrs_) {
             if (p.type != 1 || p.memsz == 0) continue; // PT_LOAD
             low = std::min(low, p.vaddr);
-            elfImageEnd_ = std::max(elfImageEnd_, p.vaddr + p.memsz);
+            elfImageEnd_ = std::max(elfImageEnd_, p.vaddr + std::min(p.memsz, UINT64_MAX - p.vaddr));
         }
         if (low != UINT64_MAX) imageBase_ = low & ~uint64_t{0xFFF};
     }
@@ -1430,6 +1437,17 @@ private:
         }
     }
 
+    // Header sizes are untrusted and later size allocations: keep the file part
+    // inside the file and the section inside the address space. Only SHT_NOBITS
+    // (.bss) may be larger than its file part.
+    void boundELFSection(SectionInfo& s) const {
+        s.fileSize = s.fileOffset < rawData_.size()
+            ? std::min<uint64_t>(s.fileSize, rawData_.size() - s.fileOffset) : 0;
+        if (s.type != 8) s.virtualSize = s.fileSize;
+        const uint64_t top = bitness_ == 32 ? UINT32_MAX : UINT64_MAX;
+        s.virtualSize = std::min(s.virtualSize, top - std::min(s.virtualAddress, top));
+    }
+
     void parseELF32() {
         uint32_t shoff = elf32(32);
         uint16_t shnum = elf16(48);
@@ -1449,6 +1467,7 @@ private:
             section.fileOffset = elf32(secOffset + 16);
             section.fileSize = elf32(secOffset + 20);
             section.virtualSize = section.fileSize;
+            boundELFSection(section);
 
             uint32_t flags = elf32(secOffset + 8);
             section.isReadable = (flags & 0x2) != 0;
@@ -1496,6 +1515,7 @@ private:
             section.fileOffset = elf64(secOffset + 24);
             section.fileSize = elf64(secOffset + 32);
             section.virtualSize = section.fileSize;
+            boundELFSection(section);
 
             uint64_t flags = elf64(secOffset + 8);
             section.isReadable = (flags & 0x2) != 0;
@@ -2206,7 +2226,8 @@ private:
     uint64_t phdrVaToFileOffset(uint64_t va) const {
         for (const auto& p : phdrs_) {
             if (p.type != 1) continue; // PT_LOAD
-            if (va >= p.vaddr && va - p.vaddr < p.filesz) {
+            if (va >= p.vaddr && va - p.vaddr < p.filesz && p.offset < rawData_.size() &&
+                va - p.vaddr < rawData_.size() - p.offset) {
                 return p.offset + (va - p.vaddr);
             }
         }
@@ -2354,12 +2375,24 @@ private:
             sec.name = "seg_" + std::to_string(segIdx++);
             sec.virtualAddress = p.vaddr;
             sec.fileOffset = p.offset;
-            sec.fileSize = p.filesz;
-            sec.virtualSize = p.memsz;
+            sec.fileSize = std::min(p.filesz, p.memsz);
             sec.isReadable = (p.flags & 0x4) != 0;
             sec.isWritable = (p.flags & 0x2) != 0;
             sec.isExecutable = (p.flags & 0x1) != 0;
-            sections_.push_back(sec);
+            // The part beyond p_filesz has no file bytes: a section of its own,
+            // like .bss, so that a huge p_memsz cannot size an allocation.
+            SectionInfo zero = sec;
+            boundELFSection(sec);
+            if (sec.virtualSize != 0) sections_.push_back(sec);
+            if (p.memsz > p.filesz) {
+                zero.name += ".bss";
+                zero.type = 8;
+                zero.fileSize = 0;
+                zero.virtualAddress += p.filesz;
+                zero.virtualSize = p.memsz - p.filesz;
+                boundELFSection(zero);
+                sections_.push_back(zero);
+            }
         }
         if (sections_.empty()) return;
 
@@ -2471,6 +2504,7 @@ private:
             }
         }
         if (dynSymCount == 0) dynSymCount = maxSymIdx + 1;
+        dynSymCount = std::min(dynSymCount, (rawData_.size() - symOff) / tags.syment);
 
         std::vector<std::string> symNames(dynSymCount);
         for (uint64_t j = 0; j < dynSymCount; ++j) {
