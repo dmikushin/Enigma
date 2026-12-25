@@ -1,0 +1,4 @@
+# The Enigma commit this driver was written and verified against.
+commit=9d25539101b09195556bd0d0dab01b443b45a66c
+# Its newest ancestor published at https://github.com/BunnyBuzz/Enigma
+upstream=084eac11ef45b900e51716947fd24f5970307811

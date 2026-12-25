@@ -22,3 +22,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_6
         -DELF=$<TARGET_FILE:enigma_driver_sample>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/test/driver.cmake)
 endif()
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/install.cmake)
