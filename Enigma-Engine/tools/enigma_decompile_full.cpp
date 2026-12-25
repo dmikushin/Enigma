@@ -733,9 +733,15 @@ int main(int argc, char** argv) {
             // ProgramDB keeps its own ProgramAddressFactory, so the manual
             // spaces above are unaffected; only Program::language_ is used.
             try {
+                // langId is what the decompiler core takes: a language ID
+                // plus an optional fifth field, the compiler spec. The
+                // provider knows languages only, by their four-field ID.
+                std::string languageOnly = langId;
+                if (std::count(languageOnly.begin(), languageOnly.end(), ':') == 4)
+                    languageOnly.erase(languageOnly.rfind(':'));
                 auto* analysisLang = ghidra::SleighLanguageProvider::
                     getSleighLanguageProvider().getLanguage(
-                        ghidra::LanguageID(langId), nullptr);
+                        ghidra::LanguageID(languageOnly), nullptr);
                 if (analysisLang) analysisProgram->setLanguage(analysisLang);
             } catch (const std::exception& e) {
                 if (std::getenv("ENIGMA_DEBUG"))
