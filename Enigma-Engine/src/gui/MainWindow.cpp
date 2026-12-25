@@ -2023,7 +2023,7 @@ void MainWindow::loadBinary(const QString& path) {
     DBG("[loadBinary] calling decompInterface_->openProgram...\n");
     bool openOk = false;
     try {
-        openOk = decompInterface_->openProgram(prog);
+        openOk = decompInterface_->openProgram(prog, false);  // runAnalysisAsync() follows
     } catch (const std::exception& e) {
         DBG("[loadBinary] openProgram threw: %s\n", e.what());
         console_->log(QString("openProgram threw: %1").arg(e.what()));

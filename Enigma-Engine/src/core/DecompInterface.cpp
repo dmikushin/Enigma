@@ -11,6 +11,8 @@
 #include <ghidra/AddressSet.h>
 #include <ghidra/AnalysisBridge.h>
 #include <ghidra/CallSpacing.h>
+#include <ghidra/AutoAnalysisManager.h>
+#include <ghidra/TaskMonitor.h>
 #include <ghidra/TrackedRegisterSeeder.h>
 #include <ghidra/TypeDatabase.h>
 #include <ghidra/ProgramDB.h>
@@ -535,8 +537,13 @@ DecompInterface::~DecompInterface() {
     closeProgram();
 }
 
-bool DecompInterface::openProgram(Program* program) {
+bool DecompInterface::openProgram(Program* program, bool analyze) {
     closeProgram();
+    if (analyze && program && !program->isAnalyzed()) {
+        AutoAnalysisManager manager(program);
+        manager.initializeDefaultAnalyzers();
+        manager.analyze(&getDummyMonitor());
+    }
     return impl->setup(program);
 }
 
@@ -556,7 +563,7 @@ void DecompInterface::refreshFunctionSymbols() {
     if (!impl->archInitialized || !impl->arch || !impl->program) return;
     Program* saved = impl->program;
     closeProgram();
-    openProgram(saved);
+    openProgram(saved, false);
 }
 
 std::vector<DecompFunctionSummary> DecompInterface::getFunctions() const {

@@ -6,6 +6,7 @@
 #include <ghidra/FunctionManager.h>
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/ProgramDB.h>
+#include <ghidra/ReferenceManager.h>
 
 #include <cctype>
 #include <iostream>
@@ -55,10 +56,20 @@ int main() {
         TEST("onefunc.elf loads", image.loaded);
         DecompInterface decomp;
         TEST("openProgram succeeds", decomp.openProgram(&image.program));
+        TEST("openProgram analyzed the program", image.program.isAnalyzed());
+        TEST("the call in greet() is a reference to strlen()",
+             image.program.getReferenceManager()->hasReferencesTo(image.at(0x401000)));
 
         // Nothing is mapped behind the last call: the flow ends there.
         std::string last = decompile(decomp, image.at(0x406000));
         TEST("flow into unmapped memory ends in halt_baddata", has(last, "stop(") && has(last, "halt_baddata"));
+    }
+
+    {
+        Image image(path);
+        DecompInterface decomp;
+        TEST("openProgram without analysis succeeds", decomp.openProgram(&image.program, false));
+        TEST("the caller can keep the analysis for itself", !image.program.isAnalyzed());
     }
 
     std::cout << passed << "/" << total << " tests passed\n";

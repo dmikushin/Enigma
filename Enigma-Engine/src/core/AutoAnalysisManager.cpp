@@ -428,6 +428,7 @@ void AutoAnalysisManager::analyze(TaskMonitor* monitor) {
     AddressSet entireSet = buildFullAddressSet();
     analyzeRange(entireSet, monitor);
     processSchedulerQueue();
+    if (!monitor || !monitor->isCancelled()) program_->setAnalyzed(true);
     notifyAnalysisEnded(monitor ? monitor->isCancelled() : false);
     isAnalyzing_ = false;
 }

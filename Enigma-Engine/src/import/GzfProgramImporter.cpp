@@ -398,6 +398,7 @@ std::unique_ptr<ProgramDB> GzfProgramImporter::import(const std::string& program
     importPhase([&] { importSourceMaps(program.get()); }, "source maps");
     importPhase([&] { importMetadata(program.get()); }, "metadata");
 
+    program->setAnalyzed(true);  // the results of Ghidra's own analysis were imported
     return program;
 }
 

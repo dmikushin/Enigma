@@ -50,7 +50,11 @@ public:
     DecompInterface();
     ~DecompInterface();
 
-    bool openProgram(Program* program);
+    /// Open a program for decompilation. A program that was never analyzed is analyzed
+    /// with the default analyzers first, because the decompiler takes function bounds,
+    /// signatures, no-return flags and references from the program. Callers that run
+    /// AutoAnalysisManager themselves after opening pass analyze = false.
+    bool openProgram(Program* program, bool analyze = true);
     void closeProgram();
     bool isOpen() const;
 
