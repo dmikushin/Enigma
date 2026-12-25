@@ -190,6 +190,8 @@ static void testSizes(const std::vector<uint8_t>& good) {
     put(b, dataHeader + 4, 8, 4); // SHT_NOBITS
     put(b, dataHeader + 32, huge, 8);
     p = populate(b, "elf_size_hugebss.tmp", ram);
+    put(b, dataHeader + 32, UINT64_MAX, 8);
+    TEST("NOBITS of 2^64 - 1 bytes loads", populate(b, "elf_size_maxbss.tmp", ram) != nullptr);
     TEST("huge NOBITS holds no bytes", p && blockAt(*p, 0x2000) && !blockAt(*p, 0x2000)->isInitialized());
 
     b = good;

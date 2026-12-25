@@ -1448,6 +1448,8 @@ private:
         if (s.type != 8) s.virtualSize = s.fileSize;
         const uint64_t top = bitness_ == 32 ? UINT32_MAX : UINT64_MAX;
         s.virtualSize = std::min(s.virtualSize, top - std::min(s.virtualAddress, top));
+        // Memory blocks count bytes in a signed 64-bit integer.
+        s.virtualSize = std::min<uint64_t>(s.virtualSize, INT64_MAX);
     }
 
     void parseELF32() {
