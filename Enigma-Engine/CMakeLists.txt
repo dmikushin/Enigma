@@ -654,3 +654,5 @@ if(LLVM_STRIP_EXECUTABLE)
     add_dependencies(enigma_test_elf_pltgot stripped_fixtures)
 endif()
 
+# Single-function driver, its test and the install rules
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../driver ${CMAKE_BINARY_DIR}/driver)
