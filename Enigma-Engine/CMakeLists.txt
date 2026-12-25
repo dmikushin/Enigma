@@ -5,37 +5,78 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set(MSYS2_MINGW64_ROOT "$ENV{MSYSTEM_PREFIX}" CACHE PATH "Optional MSYS2 MinGW64 prefix")
 set(ENIGMA_SLEIGH_DIR "${CMAKE_CURRENT_SOURCE_DIR}/sleigh" CACHE PATH "Root directory for compiled SLEIGH specs")
 
-find_path(CAPSTONE_INCLUDE_DIR NAMES capstone/capstone.h HINTS "$ENV{MSYSTEM_PREFIX}/include" "${MSYS2_MINGW64_ROOT}/include")
-find_library(CAPSTONE_LIBRARY NAMES capstone libcapstone HINTS "$ENV{MSYSTEM_PREFIX}/lib" "${MSYS2_MINGW64_ROOT}/lib")
+# Dependencies are located through the platform's normal mechanisms: pkg-config
+# when a module is installed, otherwise CMake's default search paths. An
+# explicit -D<VAR>=... on the command line still wins because find_*() skips
+# variables that are already set.
+find_package(PkgConfig QUIET)
 
-find_path(SQLITE3_INCLUDE_DIR NAMES sqlite3.h HINTS "$ENV{MSYSTEM_PREFIX}/include" "${MSYS2_MINGW64_ROOT}/include")
-find_library(SQLITE3_LIBRARY NAMES sqlite3 libsqlite3 HINTS "$ENV{MSYSTEM_PREFIX}/lib" "${MSYS2_MINGW64_ROOT}/lib")
-
-if(NOT CAPSTONE_INCLUDE_DIR OR NOT CAPSTONE_LIBRARY)
-    message(FATAL_ERROR "Capstone was not found. Set CAPSTONE_INCLUDE_DIR/CAPSTONE_LIBRARY or MSYS2_MINGW64_ROOT.")
+# Capstone
+if(PkgConfig_FOUND)
+    pkg_check_modules(CAPSTONE_PC QUIET capstone)
 endif()
+if(CAPSTONE_PC_FOUND)
+    if(NOT CAPSTONE_INCLUDE_DIR)
+        # capstone.pc publishes -I<prefix>/include/capstone (for #include
+        # <capstone.h>), but this tree includes <capstone/capstone.h>, so the
+        # parent directory is the one that has to be added to the target.
+        get_filename_component(_capstone_pc_include_parent "${CAPSTONE_PC_INCLUDE_DIRS}" DIRECTORY)
+        if(EXISTS "${_capstone_pc_include_parent}/capstone/capstone.h")
+            set(CAPSTONE_INCLUDE_DIR "${_capstone_pc_include_parent}")
+        else()
+            set(CAPSTONE_INCLUDE_DIR ${CAPSTONE_PC_INCLUDE_DIRS})
+        endif()
+    endif()
+    if(NOT CAPSTONE_LIBRARY)
+        set(CAPSTONE_LIBRARY ${CAPSTONE_PC_LINK_LIBRARIES})
+    endif()
+endif()
+find_path(CAPSTONE_INCLUDE_DIR NAMES capstone/capstone.h)
+find_library(CAPSTONE_LIBRARY NAMES capstone libcapstone)
+if(NOT CAPSTONE_INCLUDE_DIR OR NOT CAPSTONE_LIBRARY)
+    message(FATAL_ERROR "Capstone was not found. Set CAPSTONE_INCLUDE_DIR/CAPSTONE_LIBRARY.")
+endif()
+
+# SQLite3
+if(PkgConfig_FOUND)
+    pkg_check_modules(SQLITE3_PC QUIET sqlite3)
+endif()
+if(SQLITE3_PC_FOUND)
+    if(NOT SQLITE3_INCLUDE_DIR)
+        set(SQLITE3_INCLUDE_DIR ${SQLITE3_PC_INCLUDE_DIRS})
+    endif()
+    if(NOT SQLITE3_LIBRARY)
+        set(SQLITE3_LIBRARY ${SQLITE3_PC_LINK_LIBRARIES})
+    endif()
+endif()
+find_path(SQLITE3_INCLUDE_DIR NAMES sqlite3.h)
+find_library(SQLITE3_LIBRARY NAMES sqlite3 libsqlite3)
 if(NOT SQLITE3_INCLUDE_DIR OR NOT SQLITE3_LIBRARY)
-    message(FATAL_ERROR "SQLite3 was not found. Set SQLITE3_INCLUDE_DIR/SQLITE3_LIBRARY or MSYS2_MINGW64_ROOT.")
+    message(FATAL_ERROR "SQLite3 was not found. Set SQLITE3_INCLUDE_DIR/SQLITE3_LIBRARY.")
 endif()
 
 # LMDB
-find_path(LMDB_INCLUDE_DIR NAMES lmdb.h HINTS "$ENV{MSYSTEM_PREFIX}/include" "${MSYS2_MINGW64_ROOT}/include")
-find_library(LMDB_LIBRARY NAMES lmdb liblmdb HINTS "$ENV{MSYSTEM_PREFIX}/lib" "${MSYS2_MINGW64_ROOT}/lib")
+if(PkgConfig_FOUND)
+    pkg_check_modules(LMDB_PC QUIET lmdb)
+endif()
+if(LMDB_PC_FOUND)
+    if(NOT LMDB_INCLUDE_DIR)
+        set(LMDB_INCLUDE_DIR ${LMDB_PC_INCLUDE_DIRS})
+    endif()
+    if(NOT LMDB_LIBRARY)
+        set(LMDB_LIBRARY ${LMDB_PC_LINK_LIBRARIES})
+    endif()
+endif()
+find_path(LMDB_INCLUDE_DIR NAMES lmdb.h)
+find_library(LMDB_LIBRARY NAMES lmdb liblmdb)
 if(NOT LMDB_INCLUDE_DIR OR NOT LMDB_LIBRARY)
-    message(FATAL_ERROR "LMDB was not found. Set LMDB_INCLUDE_DIR/LMDB_LIBRARY or MSYS2_MINGW64_ROOT.")
+    message(FATAL_ERROR "LMDB was not found. Set LMDB_INCLUDE_DIR/LMDB_LIBRARY.")
 endif()
 
 # ZLIB (used by the Gzf/zip import reader)
-find_package(ZLIB QUIET)
-if(NOT ZLIB_FOUND)
-    find_library(ZLIB_LIBRARY NAMES z zlib1 HINTS "$ENV{MSYSTEM_PREFIX}/lib" "${MSYS2_MINGW64_ROOT}/lib")
-    if(NOT ZLIB_LIBRARY)
-        message(FATAL_ERROR "ZLIB was not found. Set ZLIB_ROOT or MSYS2_MINGW64_ROOT.")
-    endif()
-endif()
+find_package(ZLIB REQUIRED)
 
 # nlohmann/json (header-only JSON library for ingest tools)
 find_package(nlohmann_json QUIET)
@@ -53,11 +94,32 @@ else()
     message(STATUS "nlohmann/json found (system)")
 endif()
 
-# FlatBuffers
-find_path(FLATBUFFERS_INCLUDE_DIR NAMES flatbuffers/flatbuffers.h HINTS "$ENV{MSYSTEM_PREFIX}/include" "${MSYS2_MINGW64_ROOT}/include")
-find_library(FLATBUFFERS_LIBRARY NAMES flatbuffers libflatbuffers HINTS "$ENV{MSYSTEM_PREFIX}/lib" "${MSYS2_MINGW64_ROOT}/lib")
-find_program(FLATC_EXECUTABLE NAMES flatc HINTS "$ENV{MSYSTEM_PREFIX}/bin" "${MSYS2_MINGW64_ROOT}/bin")
-if(NOT FLATBUFFERS_INCLUDE_DIR OR NOT FLATBUFFERS_LIBRARY OR NOT FLATC_EXECUTABLE)
+# FlatBuffers: CMake config package when installed (exports flatbuffers::flatc
+# plus flatbuffers::flatbuffers, or flatbuffers::flatbuffers_shared in distro
+# builds), otherwise the default find_path/find_library/find_program search.
+find_package(flatbuffers CONFIG QUIET)
+if(TARGET flatbuffers::flatbuffers)
+    set(FLATBUFFERS_LIBRARY_TARGET flatbuffers::flatbuffers)
+elseif(TARGET flatbuffers::flatbuffers_shared)
+    set(FLATBUFFERS_LIBRARY_TARGET flatbuffers::flatbuffers_shared)
+endif()
+if(FLATBUFFERS_LIBRARY_TARGET)
+    get_target_property(FLATBUFFERS_INCLUDE_DIR ${FLATBUFFERS_LIBRARY_TARGET} INTERFACE_INCLUDE_DIRECTORIES)
+endif()
+if(TARGET flatbuffers::flatc)
+    get_target_property(_flatc_imported_release flatbuffers::flatc IMPORTED_LOCATION_RELEASE)
+    if(_flatc_imported_release)
+        set(FLATC_EXECUTABLE "${_flatc_imported_release}")
+    else()
+        get_target_property(FLATC_EXECUTABLE flatbuffers::flatc IMPORTED_LOCATION)
+    endif()
+endif()
+find_path(FLATBUFFERS_INCLUDE_DIR NAMES flatbuffers/flatbuffers.h)
+if(NOT FLATBUFFERS_LIBRARY_TARGET)
+    find_library(FLATBUFFERS_LIBRARY NAMES flatbuffers libflatbuffers)
+endif()
+find_program(FLATC_EXECUTABLE NAMES flatc)
+if(NOT FLATBUFFERS_INCLUDE_DIR OR (NOT FLATBUFFERS_LIBRARY_TARGET AND NOT FLATBUFFERS_LIBRARY) OR NOT FLATC_EXECUTABLE)
     message(FATAL_ERROR "FlatBuffers or flatc was not found.")
 endif()
 
@@ -103,23 +165,30 @@ file(GLOB_RECURSE DECOMPILER_SOURCES "src/decompiler/*.hh" "src/decompiler/*.cc"
 
 add_library(decompiler STATIC ${DECOMPILER_SOURCES})
 target_include_directories(decompiler PUBLIC ${CMAKE_SOURCE_DIR}/src/decompiler)
-target_link_libraries(decompiler PRIVATE ${CAPSTONE_LIBRARY} z)
+target_link_libraries(decompiler PRIVATE ${CAPSTONE_LIBRARY} ZLIB::ZLIB)
 
 list(FILTER SOURCES EXCLUDE REGEX "/gui/")
 add_library(enigma_engine ${SOURCES} ${HEADERS})
 add_dependencies(enigma_engine flatbuffers_schemas)
-target_include_directories(enigma_engine PUBLIC ${CMAKE_SOURCE_DIR}/src/include ${FBS_OUTPUT_DIR})
-target_include_directories(enigma_engine PRIVATE ${CAPSTONE_INCLUDE_DIR} ${SQLITE3_INCLUDE_DIR} ${LMDB_INCLUDE_DIR} ${CMAKE_SOURCE_DIR}/src/decompiler)
+# Include directories are attached to the targets that compile against them:
+# capstone and flatbuffers headers appear in tool sources that link
+# enigma_engine, so those two are PUBLIC; sqlite3 and lmdb stay internal.
+target_include_directories(enigma_engine PUBLIC
+    ${CMAKE_SOURCE_DIR}/src/include
+    ${FBS_OUTPUT_DIR}
+    ${CAPSTONE_INCLUDE_DIR}
+    ${FLATBUFFERS_INCLUDE_DIR}
+)
+target_include_directories(enigma_engine PRIVATE
+    ${SQLITE3_INCLUDE_DIR}
+    ${LMDB_INCLUDE_DIR}
+    ${CMAKE_SOURCE_DIR}/src/decompiler
+)
 set(PLATFORM_SYSTEM_LIBS "")
 if(WIN32)
     list(APPEND PLATFORM_SYSTEM_LIBS dbghelp)
 endif()
-target_link_libraries(enigma_engine PRIVATE ${CAPSTONE_LIBRARY} ${SQLITE3_LIBRARY} ${LMDB_LIBRARY} ${FLATBUFFERS_LIBRARY} decompiler ${PLATFORM_SYSTEM_LIBS} nlohmann_json::nlohmann_json)
-if(ZLIB_FOUND)
-    target_link_libraries(enigma_engine PRIVATE ZLIB::ZLIB)
-else()
-    target_link_libraries(enigma_engine PRIVATE ${ZLIB_LIBRARY})
-endif()
+target_link_libraries(enigma_engine PRIVATE ${CAPSTONE_LIBRARY} ${SQLITE3_LIBRARY} ${LMDB_LIBRARY} ${FLATBUFFERS_LIBRARY_TARGET} ${FLATBUFFERS_LIBRARY} decompiler ${PLATFORM_SYSTEM_LIBS} nlohmann_json::nlohmann_json ZLIB::ZLIB)
 target_compile_definitions(enigma_engine PRIVATE
     ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}"
     ENIGMA_FKS_DIR="${CMAKE_INSTALL_PREFIX}/fid"
