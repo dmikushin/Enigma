@@ -762,12 +762,14 @@ public:
             }
         }
 
-        // An ELF without an entry point (e_entry == 0) still has an image base.
-        if (entryPoint_ > 0 || formatName_ == "ELF")
-            program->setImageBase(Address(ramSpace, static_cast<int64_t>(imageBase_)));
-
         if (entryPoint_ > 0) {
             Address entryAddr(ramSpace, static_cast<int64_t>(entryPoint_));
+            // The program keeps base 0 for an ELF: analyzers add the program's
+            // base to 32-bit words as PE RVAs (DataSectionFunctionScanner), and
+            // an ELF has no such words, so its real base would invent functions.
+            Address baseAddr(ramSpace,
+                formatName_ == "ELF" ? 0 : static_cast<int64_t>(imageBase_));
+            program->setImageBase(baseAddr);
 
             if (funcMgr && !funcMgr->getFunctionAt(entryAddr)) {
                 // Initial body is a single byte: real extents are assigned by
