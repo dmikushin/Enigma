@@ -26,6 +26,11 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
     auto* funcMgr = program->getFunctionManager();
     if (!funcMgr) return false;
 
+    // The only thing this analyzer assigns is the default convention; without
+    // one, decompiling every function would have no effect.
+    PrototypeModel* defaultConv = funcMgr->getDefaultCallingConvention();
+    if (!defaultConv) return true;
+
     // Create the C++ Decompiler Adapter
     auto adapter = createDecompilerAdapter();
     auto* programDB = dynamic_cast<ProgramDB*>(program);
@@ -46,10 +51,7 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
 
         auto decompRes = adapter->decompileFunction(func, 10);
         if (decompRes.success) {
-            PrototypeModel* defaultConv = funcMgr->getDefaultCallingConvention();
-            if (defaultConv) {
-                func->setCallingConvention(defaultConv);
-            }
+            func->setCallingConvention(defaultConv);
         }
     }
 
