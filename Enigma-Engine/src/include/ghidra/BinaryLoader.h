@@ -118,6 +118,11 @@ public:
     virtual uint64_t getEntryPoint() const = 0;
     virtual uint64_t getImageBase() const = 0;
 
+    // Move the loaded image so that getImageBase() == newBase: sections,
+    // symbols, imports, the entry point and relocated pointers all follow.
+    // Returns false when this image cannot be moved by the loader.
+    virtual bool rebase(uint64_t newBase) { return newBase == getImageBase(); }
+
     virtual std::vector<SectionInfo> getSections() const = 0;
     virtual std::vector<SymbolInfo> getSymbols() const = 0;
     virtual std::vector<ImportInfo> getImports() const = 0;

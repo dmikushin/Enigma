@@ -1,0 +1,194 @@
+/**
+ * Enigma Engine - ELF image base and dynamic relocation test
+ *   - the image base is the page of the lowest PT_LOAD segment: 0 for a PIE,
+ *     the link address for a fixed-address ELF, never the first section;
+ *   - RELATIVE / 64 / GLOB_DAT / JUMP_SLOT / RELR relocations are visible in
+ *     getBytes() and in program memory, while the raw file stays unmodified;
+ *   - rebase() moves sections, symbols, entry point and relocated pointers.
+ * The fixtures keep zeros in the RELA slots (as lld does), so the pointers can
+ * only come from the relocation tables.
+ */
+#include <iostream>
+#include <string>
+#include <vector>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <memory>
+
+#include "ghidra/BinaryLoader.h"
+#include "ghidra/ProgramDB.h"
+#include "ghidra/AddressSpace.h"
+#include "ghidra/ProgramAddressFactory.h"
+#include "ghidra/Memory.h"
+
+int passed = 0, total = 0;
+#define TEST(n, x) do { total++; if(x){std::cout<<"[PASS] "<<n<<"\n"<<std::flush;passed++;}else{std::cout<<"[FAIL] "<<n<<"\n"<<std::flush;} } while(0)
+
+using namespace ghidra;
+
+static void put(std::vector<uint8_t>& b, size_t off, uint64_t v, int n) {
+    for (int i = 0; i < n; ++i) b[off + i] = static_cast<uint8_t>(v >> (8 * i));
+}
+
+// x86-64 ELF: headers and .text in one R+X segment, .data (file offset 0x1000,
+// address 0x2000) in an RW one. The first section is .text at base + 0x388.
+//   0x388 func:  c3                 0x2000 .dynamic
+//   0x2100 dynsym: null, func (defined), ext (undefined), abs (SHN_ABS)
+//   0x2180 dynstr  0x21A0 rela.dyn  0x2220 rela.plt  0x2240 relr.dyn
+//   0x2300 slots
+static std::vector<uint8_t> buildELF(uint64_t base, uint16_t type, uint64_t entry) {
+    std::vector<uint8_t> b(0x1600, 0);
+    std::memcpy(b.data(), "\x7f" "ELF\x02\x01\x01", 7);
+    put(b, 0x10, type, 2);
+    put(b, 0x12, 0x3E, 2);
+    put(b, 0x14, 1, 4);
+    put(b, 0x18, entry, 8);
+    put(b, 0x20, 64, 8);         // e_phoff
+    put(b, 0x28, 0x1400, 8);     // e_shoff
+    put(b, 0x34, 64, 2);
+    put(b, 0x36, 56, 2);
+    put(b, 0x38, 3, 2);
+    put(b, 0x3A, 64, 2);
+    put(b, 0x3C, 4, 2);          // e_shnum
+    put(b, 0x3E, 3, 2);          // e_shstrndx
+
+    auto phdr = [&](int i, uint32_t t, uint32_t flags, uint64_t off, uint64_t va, uint64_t size) {
+        size_t o = 64 + static_cast<size_t>(i) * 56;
+        put(b, o, t, 4);
+        put(b, o + 4, flags, 4);
+        put(b, o + 8, off, 8);
+        put(b, o + 16, va, 8);
+        put(b, o + 32, size, 8);
+        put(b, o + 40, size, 8);
+        put(b, o + 48, 0x1000, 8);
+    };
+    phdr(0, 1, 5, 0, base, 0x400);
+    phdr(1, 1, 6, 0x1000, base + 0x2000, 0x400);
+    phdr(2, 2, 6, 0x1000, base + 0x2000, 0x100);
+
+    b[0x388] = 0xC3;
+
+    const uint64_t dyn[][2] = {
+        {5, base + 0x2180}, {6, base + 0x2100}, {11, 24},       // STRTAB SYMTAB SYMENT
+        {7, base + 0x21A0}, {8, 0x60}, {9, 24},                 // RELA RELASZ RELAENT
+        {23, base + 0x2220}, {2, 24}, {20, 7},                  // JMPREL PLTRELSZ PLTREL
+        {36, base + 0x2240}, {35, 16}, {37, 8}, {0, 0}};        // RELR RELRSZ RELRENT
+    size_t at = 0x1000;
+    for (const auto& d : dyn) { put(b, at, d[0], 8); put(b, at + 8, d[1], 8); at += 16; }
+
+    std::memcpy(b.data() + 0x1180, "\0func\0ext\0abs", 13);
+    auto sym = [&](int i, uint32_t name, uint8_t info, uint16_t shndx, uint64_t value) {
+        size_t o = 0x1100 + static_cast<size_t>(i) * 24;
+        put(b, o, name, 4); b[o + 4] = info; put(b, o + 6, shndx, 2); put(b, o + 8, value, 8);
+    };
+    sym(1, 1, 0x12, 1, base + 0x388);
+    sym(2, 6, 0x12, 0, 0);
+    sym(3, 10, 0x11, 0xFFF1, 0x1234);
+
+    auto rela = [&](size_t o, uint64_t where, uint64_t s, uint32_t t, uint64_t addend) {
+        put(b, o, where, 8); put(b, o + 8, (s << 32) | t, 8); put(b, o + 16, addend, 8);
+    };
+    rela(0x11A0, base + 0x2300, 0, 8, base + 0x388);   // RELATIVE -> func
+    rela(0x11B8, base + 0x2308, 1, 1, 4);              // 64: func + 4
+    rela(0x11D0, base + 0x2310, 2, 6, 0);              // GLOB_DAT ext (undefined)
+    rela(0x11E8, base + 0x2318, 3, 1, 0);              // 64: abs
+    rela(0x1220, base + 0x2320, 1, 7, 0);              // JUMP_SLOT func
+    put(b, 0x1310, 0x7777, 8);                         // contents of the undefined slot
+    put(b, 0x1240, base + 0x2328, 8);                  // RELR: 0x2328 ...
+    put(b, 0x1248, (1u << 1 | 1u << 3) | 1, 8);        // ... then 0x2330 and 0x2340
+    put(b, 0x1328, base + 0x2300, 8);
+    put(b, 0x1330, base + 0x2308, 8);
+    put(b, 0x1338, 0x55, 8);                           // not in the bitmap
+    put(b, 0x1340, base + 0x2310, 8);
+
+    std::memcpy(b.data() + 0x13C0, "\0.text\0.data\0.shstrtab", 23);
+    auto shdr = [&](int i, uint32_t name, uint32_t t, uint64_t flags, uint64_t va, uint64_t off, uint64_t size) {
+        size_t o = 0x1400 + static_cast<size_t>(i) * 64;
+        put(b, o, name, 4); put(b, o + 4, t, 4); put(b, o + 8, flags, 8);
+        put(b, o + 16, va, 8); put(b, o + 24, off, 8); put(b, o + 32, size, 8);
+    };
+    shdr(1, 1, 1, 6, base + 0x388, 0x388, 0x10);
+    shdr(2, 7, 1, 3, base + 0x2000, 0x1000, 0x380);
+    shdr(3, 13, 3, 0, 0, 0x13C0, 23);
+    return b;
+}
+
+static uint64_t u64(const std::vector<uint8_t>& v) {
+    uint64_t r = 0;
+    if (v.size() < 8) return ~r;
+    for (int i = 0; i < 8; ++i) r |= static_cast<uint64_t>(v[i]) << (8 * i);
+    return r;
+}
+
+static std::unique_ptr<BinaryLoader> load(const std::vector<uint8_t>& image, const char* path) {
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(image.data()),
+                                                static_cast<std::streamsize>(image.size()));
+    auto l = createLoader();
+    TEST(std::string("loads ") + path, l->load(path));
+    std::remove(path);
+    return l;
+}
+
+// The image as it must look when it is loaded at `base`.
+static void checkImage(const std::string& n, BinaryLoader& l, uint64_t base) {
+    auto word = [&](uint64_t rva) { return u64(l.getBytes(base + rva, 8)); };
+    TEST(n + " image base", l.getImageBase() == base);
+    TEST(n + " ELF header at the image base", (l.getBytes(base, 4) == std::vector<uint8_t>{0x7F, 'E', 'L', 'F'}));
+    TEST(n + " code at base + 0x388", l.getBytes(base + 0x388, 1) == std::vector<uint8_t>{0xC3});
+    TEST(n + " RELATIVE", word(0x2300) == base + 0x388);
+    TEST(n + " 64 with addend", word(0x2308) == base + 0x38C);
+    TEST(n + " undefined GLOB_DAT keeps the file contents", word(0x2310) == 0x7777);
+    TEST(n + " SHN_ABS does not move", word(0x2318) == 0x1234);
+    TEST(n + " JUMP_SLOT of a defined symbol", word(0x2320) == base + 0x388);
+    TEST(n + " RELR address", word(0x2328) == base + 0x2300);
+    TEST(n + " RELR bitmap", word(0x2330) == base + 0x2308 && word(0x2340) == base + 0x2310);
+    TEST(n + " RELR skips clear bits", word(0x2338) == 0x55);
+    // A read that starts and ends inside pointers.
+    auto whole = l.getBytes(base + 0x2300, 16);
+    TEST(n + " partial read", l.getBytes(base + 0x2303, 9) ==
+         std::vector<uint8_t>(whole.begin() + 3, whole.begin() + 12));
+    bool func = false;
+    for (const auto& s : l.getSections())
+        if (s.name == ".text") func = s.virtualAddress == base + 0x388;
+    TEST(n + " .text address", func);
+}
+
+int main() {
+    std::cout << "=== ELF Image Base Tests ===\n";
+    const auto pieImage = buildELF(0, 3, 0x388);
+
+    auto pie = load(pieImage, "elf_base_pie.tmp");
+    checkImage("PIE", *pie, 0);
+
+    TEST("PIE rebase", pie->rebase(0x100000));
+    checkImage("PIE at 0x100000", *pie, 0x100000);
+    TEST("rebase moves the entry point", pie->getEntryPoint() == 0x100388);
+    TEST("rebase leaves the file alone", pie->getRawDataCopy() == pieImage);
+    TEST("rebase back to 0", pie->rebase(0));
+    checkImage("PIE back at 0", *pie, 0);
+
+    auto exec = load(buildELF(0x400000, 2, 0x400388), "elf_base_exec.tmp");
+    checkImage("EXEC", *exec, 0x400000);
+    TEST("unmapped address has no bytes", exec->getBytes(0x100, 4).empty());
+
+    // onefunc.link_one leaves e_entry == 0; the program still gets its base.
+    auto noEntry = load(buildELF(0x2305000, 2, 0), "elf_base_noentry.tmp");
+    {
+        ProgramDB prog("elfbase", nullptr, nullptr);
+        auto* ram = new GenericAddressSpace("ram", 64, AddressSpace::TYPE_RAM, 1);
+        auto* factory = dynamic_cast<ProgramAddressFactory*>(prog.getAddressFactory());
+        factory->addAddressSpace(ram);
+        factory->setDefaultSpace(ram);
+        TEST("populateProgram", noEntry->populateProgram(&prog));
+        TEST("program image base without e_entry",
+             prog.getImageBase().getOffset() == 0x2305000);
+        std::vector<uint8_t> slot(8);
+        prog.getMemory()->getBytes(Address(ram, 0x2307300), slot.data(), 8);
+        TEST("program memory is relocated", u64(slot) == 0x2305388);
+    }
+
+    std::cout << "ELF Image Base Tests: " << passed << "/" << total << " passed.\n";
+    return passed == total ? 0 : 1;
+}
