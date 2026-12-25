@@ -1741,8 +1741,8 @@ int main(int argc, char** argv) {
                 if (eit->second.find("mainCRTStartup")==0) return "MSVC";
                 if (eit->second=="_start") return "glibc";
             }
-            if (isPE) return "MSVC";
-            return "glibc";
+            if (isPeFormat) return "MSVC";
+            return "unknown";
         };
         const char* detectedRuntime = detectRuntimeEx();
         if (std::getenv("ENIGMA_DEBUG"))
