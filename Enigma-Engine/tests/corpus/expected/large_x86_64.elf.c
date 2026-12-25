@@ -1,4 +1,4 @@
-void __stdcall entry()
+void entry()
 {
     uint64_t v_1;
     uint64_t v_2;
@@ -56,7 +56,7 @@ void __stdcall entry()
 
 
 
-void __stdcall func_0x4bec23(int64_t param_1, char *param_2)
+void func_0x4bec23(int64_t param_1, char *param_2)
 {
     int64_t v_1;
     char v_2;
@@ -147,7 +147,7 @@ void __stdcall func_0x4bec23(int64_t param_1, char *param_2)
     return;
 }
 
-void __stdcall func_0x4bed94()
+void func_0x4bed94()
 {
     uint64_t *v_1;
     func_0x400120();
@@ -160,7 +160,7 @@ void __stdcall func_0x4bed94()
 
 
 
-void __stdcall func_0x400130(uint32_t param_1)
+void func_0x400130(uint32_t param_1)
 {
     func_0x4bf206();
     func_0x4bf207();
@@ -169,12 +169,12 @@ void __stdcall func_0x400130(uint32_t param_1)
     return;
 }
 
-void __stdcall func_0x4bf206()
+void func_0x4bf206()
 {
     return;
 }
 
-void __stdcall func_0x4bf207()
+void func_0x4bf207()
 {
     uint64_t *v_1;
     v_1 = (uint64_t *)0x711fe0;
@@ -186,7 +186,7 @@ void __stdcall func_0x4bf207()
     return;
 }
 
-void __stdcall func_0x4d9612()
+void func_0x4d9612()
 {
     int64_t *v_1;
     int64_t v_2;
@@ -200,7 +200,7 @@ void __stdcall func_0x4d9612()
     return;
 }
 
-void __stdcall func_0x4d6437()
+void func_0x4d6437()
 {
     syscall();
     do {
@@ -208,7 +208,7 @@ void __stdcall func_0x4d6437()
     } while( true );
 }
 
-uint8_t  [16] __stdcall func_0x4cfc86()
+uint8_t  [16] func_0x4cfc86()
 {
     uint64_t arg_rax;
     uint8_t v_1 [16];
@@ -218,7 +218,7 @@ uint8_t  [16] __stdcall func_0x4cfc86()
     return v_1;
 }
 
-void __stdcall func_0x4d95c4(int64_t param_1)
+void func_0x4d95c4(int64_t param_1)
 {
     if (param_1 == 0) {
         return;
@@ -241,8 +241,7 @@ void __stdcall func_0x4d95c4(int64_t param_1)
 
 
 
-uint8_t  [16] __stdcall
-func_0x4ce882(uint64_t param_1, uint64_t param_2, uint64_t param_3)
+uint8_t  [16] func_0x4ce882(uint64_t param_1, uint64_t param_2, uint64_t param_3)
 {
     uint32_t *v_1;
     uint32_t v_2;
@@ -310,7 +309,7 @@ code_0x4ce8f9:
 
 
 
-void __stdcall func_0x4d357d(int32_t *param_1)
+void func_0x4d357d(int32_t *param_1)
 {
     char v_1;
     int32_t v_2;
@@ -372,7 +371,7 @@ void __stdcall func_0x4d357d(int32_t *param_1)
     return;
 }
 
-uint64_t __stdcall func_0x4d9856()
+uint64_t func_0x4d9856()
 {
     uint64_t arg_rax;
     func_0x4001d0();
@@ -383,7 +382,7 @@ uint64_t __stdcall func_0x4d9856()
 
 
 
-void __stdcall func_0x4001d0()
+void func_0x4001d0()
 {
     if (ptr_0x712360 != '\0') {
         return;
@@ -396,12 +395,12 @@ void __stdcall func_0x4001d0()
 
 
 
-void __stdcall func_0x400160()
+void func_0x400160()
 {
     return;
 }
 
-uint64_t __stdcall func_0x400120()
+uint64_t func_0x400120()
 {
     uint64_t arg_rax;
     func_0x400260();
@@ -411,13 +410,13 @@ uint64_t __stdcall func_0x400120()
 
 
 
-void __stdcall func_0x400260()
+void func_0x400260()
 {
     func_0x400190();
     return;
 }
 
-void __stdcall func_0x403870()
+void func_0x403870()
 {
     code *v_1;
     int64_t v_2;
@@ -437,14 +436,14 @@ void __stdcall func_0x403870()
 
 
 
-void __stdcall func_0x400190()
+void func_0x400190()
 {
     return;
 }
 
 
 
-void __stdcall func_0x4d62b5(int64_t param_1)
+void func_0x4d62b5(int64_t param_1)
 {
     bool v_1;
     int32_t v_2;
@@ -513,12 +512,12 @@ void __stdcall func_0x4d62b5(int64_t param_1)
     return;
 }
 
-void __stdcall func_0x4bec22()
+void func_0x4bec22()
 {
     return;
 }
 
-uint8_t  [16] __stdcall
+uint8_t  [16]
 func_0x4d623c(int64_t *param_1, uint64_t param_2, uint64_t param_3,
                       uint64_t param_4)
 {
@@ -542,7 +541,7 @@ func_0x4d623c(int64_t *param_1, uint64_t param_2, uint64_t param_3,
     return v_5;
 }
 
-uint64_t __stdcall func_0x4d61d6(int64_t param_1)
+uint64_t func_0x4d61d6(int64_t param_1)
 {
     int32_t v_1;
     uint64_t v_2;
@@ -567,14 +566,13 @@ uint64_t __stdcall func_0x4d61d6(int64_t param_1)
     return v_2;
 }
 
-uint64_t __stdcall func_0x4d8758()
+uint64_t func_0x4d8758()
 {
     syscall();
     return 0x9e;
 }
 
-uint64_t * __stdcall
-func_0x4d321f(uint64_t *param_1, uint64_t *param_2, uint64_t param_3)
+uint64_t * func_0x4d321f(uint64_t *param_1, uint64_t *param_2, uint64_t param_3)
 {
     uint64_t *v_1;
     uint64_t v_2;
@@ -605,7 +603,7 @@ func_0x4d321f(uint64_t *param_1, uint64_t *param_2, uint64_t param_3)
     return v_1;
 }
 
-uint64_t __stdcall func_0x400290(uint64_t param_1)
+uint64_t func_0x400290(uint64_t param_1)
 {
     int32_t *v_1;
     if (param_1 < 0xfffffffffffff001) {
@@ -616,7 +614,7 @@ uint64_t __stdcall func_0x400290(uint64_t param_1)
     return 0xffffffffffffffff;
 }
 
-int64_t __stdcall func_0x4002d0(uint64_t param_1, uint64_t param_2)
+int64_t func_0x4002d0(uint64_t param_1, uint64_t param_2)
 {
     int64_t v_1;
     uint8_t v_2 [16];
@@ -666,7 +664,7 @@ code_0x400340:
     return 0;
 }
 
-uint64_t * __stdcall func_0x4003c0(uint64_t *param_1, uint8_t param_2, uint64_t param_3)
+uint64_t * func_0x4003c0(uint64_t *param_1, uint8_t param_2, uint64_t param_3)
 {
     uint64_t v_1;
     uint32_t v_2;
@@ -704,7 +702,7 @@ code_0x400453:
     return (uint64_t *)0x0;
 }
 
-int32_t __stdcall func_0x400490(int64_t param_1, int64_t param_2, int64_t param_3)
+int32_t func_0x400490(int64_t param_1, int64_t param_2, int64_t param_3)
 {
     int64_t v_1;
     v_1 = 0;
@@ -721,7 +719,7 @@ int32_t __stdcall func_0x400490(int64_t param_1, int64_t param_2, int64_t param_
     return 0;
 }
 
-char * __stdcall func_0x4004d0(int64_t param_1, char param_2, int64_t param_3)
+char * func_0x4004d0(int64_t param_1, char param_2, int64_t param_3)
 {
     char *v_1;
     char *v_2;
@@ -736,7 +734,7 @@ char * __stdcall func_0x4004d0(int64_t param_1, char param_2, int64_t param_3)
     return v_2;
 }
 
-void __stdcall func_0x400500(uint64_t *param_1, uint64_t *param_2)
+void func_0x400500(uint64_t *param_1, uint64_t *param_2)
 {
     char v_1;
     uint64_t v_2;
@@ -775,8 +773,7 @@ void __stdcall func_0x400500(uint64_t *param_1, uint64_t *param_2)
     return;
 }
 
-uint64_t * __stdcall
-func_0x4005b0(uint64_t *param_1, uint64_t *param_2, uint64_t param_3)
+uint64_t * func_0x4005b0(uint64_t *param_1, uint64_t *param_2, uint64_t param_3)
 {
     uint64_t v_1;
     if ((((uint64_t)param_1 ^ (uint64_t)param_2) & 7) == 0) {
@@ -820,7 +817,7 @@ code_0x4005e9:
     return param_1;
 }
 
-int32_t __stdcall func_0x400690(char *param_1, char *param_2)
+int32_t func_0x400690(char *param_1, char *param_2)
 {
     int32_t v_1;
     int32_t v_2;
@@ -845,7 +842,7 @@ code_0x4006da:
     } while( true );
 }
 
-char * __stdcall func_0x400700(char *param_1, uint64_t param_2)
+char * func_0x400700(char *param_1, uint64_t param_2)
 {
     char v_1;
     int32_t v_2;
@@ -864,7 +861,7 @@ char * __stdcall func_0x400700(char *param_1, uint64_t param_2)
     return param_1;
 }
 
-int64_t __stdcall func_0x400750(int64_t param_1, uint64_t param_2)
+int64_t func_0x400750(int64_t param_1, uint64_t param_2)
 {
     int64_t v_1;
     v_1 = func_0x4009f0();
@@ -872,7 +869,7 @@ int64_t __stdcall func_0x400750(int64_t param_1, uint64_t param_2)
     return param_1;
 }
 
-char * __stdcall func_0x400780(uint64_t param_1, char param_2)
+char * func_0x400780(uint64_t param_1, char param_2)
 {
     char *v_1;
     v_1 = (char *)func_0x4007a0();
@@ -882,7 +879,7 @@ char * __stdcall func_0x400780(uint64_t param_1, char param_2)
     return v_1;
 }
 
-uint64_t * __stdcall func_0x4007a0(uint64_t *param_1, uint32_t param_2)
+uint64_t * func_0x4007a0(uint64_t *param_1, uint32_t param_2)
 {
     uint64_t v_1;
     uint8_t v_2;
@@ -922,7 +919,7 @@ code_0x400870:
     return param_1;
 }
 
-int32_t __stdcall func_0x400890(uint8_t *param_1, uint8_t *param_2)
+int32_t func_0x400890(uint8_t *param_1, uint8_t *param_2)
 {
     uint8_t *v_1;
     int64_t v_2;
@@ -945,13 +942,13 @@ int32_t __stdcall func_0x400890(uint8_t *param_1, uint8_t *param_2)
     return v_4 - v_3;
 }
 
-uint64_t __stdcall func_0x4008d0(uint64_t param_1)
+uint64_t func_0x4008d0(uint64_t param_1)
 {
     func_0x400500();
     return param_1;
 }
 
-int64_t __stdcall func_0x4008e0(uint8_t *param_1, uint8_t *param_2)
+int64_t func_0x4008e0(uint8_t *param_1, uint8_t *param_2)
 {
     uint8_t v_1;
     uint8_t v_2;
@@ -988,7 +985,7 @@ int64_t __stdcall func_0x4008e0(uint8_t *param_1, uint8_t *param_2)
     return v_3;
 }
 
-uint64_t __stdcall func_0x4009a0(uint64_t param_1)
+uint64_t func_0x4009a0(uint64_t param_1)
 {
     int64_t v_1;
     int64_t v_2;
@@ -1002,7 +999,7 @@ uint64_t __stdcall func_0x4009a0(uint64_t param_1)
     return 0;
 }
 
-int64_t __stdcall func_0x4009f0(uint64_t *param_1)
+int64_t func_0x4009f0(uint64_t *param_1)
 {
     uint64_t *v_1;
     uint64_t *v_2;
@@ -1026,7 +1023,7 @@ int64_t __stdcall func_0x4009f0(uint64_t *param_1)
     return (int64_t)v_2 - (int64_t)param_1;
 }
 
-int32_t __stdcall func_0x400a70(char *param_1, char *param_2, int64_t param_3)
+int32_t func_0x400a70(char *param_1, char *param_2, int64_t param_3)
 {
     char v_1;
     int32_t v_2;
@@ -1062,7 +1059,7 @@ int32_t __stdcall func_0x400a70(char *param_1, char *param_2, int64_t param_3)
     return v_2 - v_3;
 }
 
-int32_t __stdcall func_0x400b20(uint8_t *param_1, uint8_t *param_2, int64_t param_3)
+int32_t func_0x400b20(uint8_t *param_1, uint8_t *param_2, int64_t param_3)
 {
     uint8_t v_1;
     uint8_t v_2;
@@ -1102,13 +1099,13 @@ code_0x400b88:
     return v_4;
 }
 
-uint64_t __stdcall func_0x400ba0(uint64_t param_1)
+uint64_t func_0x400ba0(uint64_t param_1)
 {
     func_0x4005b0();
     return param_1;
 }
 
-int64_t __stdcall func_0x400bb0(uint64_t param_1)
+int64_t func_0x400bb0(uint64_t param_1)
 {
     int64_t v_1;
     int64_t v_2;
@@ -1121,7 +1118,7 @@ int64_t __stdcall func_0x400bb0(uint64_t param_1)
     return v_2;
 }
 
-int64_t __stdcall func_0x400bf0(int64_t param_1, int64_t param_2)
+int64_t func_0x400bf0(int64_t param_1, int64_t param_2)
 {
     int64_t v_1;
     v_1 = func_0x4003c0(param_1,0,param_2);
@@ -1131,7 +1128,7 @@ int64_t __stdcall func_0x400bf0(int64_t param_1, int64_t param_2)
     return param_2;
 }
 
-char * __stdcall func_0x400c20(int64_t param_1)
+char * func_0x400c20(int64_t param_1)
 {
     int64_t v_1;
     char *v_2;
@@ -1143,7 +1140,7 @@ char * __stdcall func_0x400c20(int64_t param_1)
     return v_2;
 }
 
-void __stdcall func_0x400c40(uint64_t param_1, uint32_t param_2)
+void func_0x400c40(uint64_t param_1, uint32_t param_2)
 {
     int64_t v_1;
     v_1 = func_0x4009f0();
@@ -1151,7 +1148,7 @@ void __stdcall func_0x400c40(uint64_t param_1, uint32_t param_2)
     return;
 }
 
-int64_t __stdcall func_0x400c70(int64_t *param_1)
+int64_t func_0x400c70(int64_t *param_1)
 {
     int64_t v_1;
     int64_t v_2;

@@ -1,6 +1,6 @@
 
 
-void __stdcall _start()
+void _start()
 {
     int32_t v_1;
     v_1 = 00000000.plt_pic32.fib(10);
@@ -17,7 +17,7 @@ void __stdcall _start()
     return;
 }
 
-void __stdcall 00000000.plt_pic32.fib()
+void 00000000.plt_pic32.fib()
 {
                     
                     
@@ -25,7 +25,7 @@ void __stdcall 00000000.plt_pic32.fib()
     return;
 }
 
-void __stdcall 00000000.plt_pic32.prctl()
+void 00000000.plt_pic32.prctl()
 {
                     
                     
@@ -33,7 +33,7 @@ void __stdcall 00000000.plt_pic32.prctl()
     return;
 }
 
-void __stdcall 00000000.plt_pic32.syscall()
+void 00000000.plt_pic32.syscall()
 {
                     
                     
@@ -41,7 +41,7 @@ void __stdcall 00000000.plt_pic32.syscall()
     return;
 }
 
-void __stdcall 00000000.plt_pic32.ptrace()
+void 00000000.plt_pic32.ptrace()
 {
                     
                     
@@ -49,7 +49,7 @@ void __stdcall 00000000.plt_pic32.ptrace()
     return;
 }
 
-void __stdcall 00000000.plt_pic32.scanf()
+void 00000000.plt_pic32.scanf()
 {
                     
                     
@@ -57,7 +57,7 @@ void __stdcall 00000000.plt_pic32.scanf()
     return;
 }
 
-void __stdcall 00000000.plt_pic32.malloc()
+void 00000000.plt_pic32.malloc()
 {
                     
                     
@@ -65,7 +65,7 @@ void __stdcall 00000000.plt_pic32.malloc()
     return;
 }
 
-void __stdcall 00000000.plt_pic32.free()
+void 00000000.plt_pic32.free()
 {
                     
                     
@@ -73,7 +73,7 @@ void __stdcall 00000000.plt_pic32.free()
     return;
 }
 
-void __stdcall 00000000.plt_pic32.setvbuf()
+void 00000000.plt_pic32.setvbuf()
 {
                     
                     
@@ -81,7 +81,7 @@ void __stdcall 00000000.plt_pic32.setvbuf()
     return;
 }
 
-void __stdcall 00000000.plt_pic32.write()
+void 00000000.plt_pic32.write()
 {
                     
                     
@@ -89,7 +89,7 @@ void __stdcall 00000000.plt_pic32.write()
     return;
 }
 
-void __stdcall 00000000.plt_pic32.getenv()
+void 00000000.plt_pic32.getenv()
 {
                     
                     
@@ -97,7 +97,7 @@ void __stdcall 00000000.plt_pic32.getenv()
     return;
 }
 
-int32_t __stdcall fib(int32_t param_1)
+int32_t fib(int32_t param_1)
 {
     int32_t v_1;
     int32_t v_2;

@@ -1,7 +1,6 @@
 
 
-void __stdcall
-_start(uint64_t param_1, char *param_2, uint64_t param_3, uint64_t param_4)
+void _start(uint64_t param_1, char *param_2, uint64_t param_3, uint64_t param_4)
 {
     uint32_t v_1;
     int32_t out_edx;
@@ -27,7 +26,7 @@ _start(uint64_t param_1, char *param_2, uint64_t param_3, uint64_t param_4)
 
 
 
-void __stdcall fib()
+void fib()
 {
                     
                     
@@ -37,7 +36,7 @@ void __stdcall fib()
 
 
 
-void __stdcall prctl()
+void prctl()
 {
                     
                     
@@ -47,7 +46,7 @@ void __stdcall prctl()
 
 
 
-void __stdcall syscall()
+void syscall()
 {
                     
                     
@@ -57,7 +56,7 @@ void __stdcall syscall()
 
 
 
-void __stdcall ptrace()
+void ptrace()
 {
                     
                     
@@ -67,7 +66,7 @@ void __stdcall ptrace()
 
 
 
-int32_t __stdcall scanf(char *param_1,...)
+int32_t scanf(char *param_1,...)
 {
     int32_t v_1;
                     
@@ -78,7 +77,7 @@ int32_t __stdcall scanf(char *param_1,...)
 
 
 
-void * __stdcall malloc(uint64_t param_1)
+void * malloc(uint64_t param_1)
 {
     void *v_1;
                     
@@ -89,7 +88,7 @@ void * __stdcall malloc(uint64_t param_1)
 
 
 
-void __stdcall free(void *param_1)
+void free(void *param_1)
 {
                     
                     
@@ -99,8 +98,7 @@ void __stdcall free(void *param_1)
 
 
 
-int32_t __stdcall
-setvbuf(void *param_1, char *param_2, int32_t param_3, uint64_t param_4)
+int32_t setvbuf(void *param_1, char *param_2, int32_t param_3, uint64_t param_4)
 {
     int32_t v_1;
                     
@@ -111,7 +109,7 @@ setvbuf(void *param_1, char *param_2, int32_t param_3, uint64_t param_4)
 
 
 
-void __stdcall write()
+void write()
 {
                     
                     
@@ -121,7 +119,7 @@ void __stdcall write()
 
 
 
-void __stdcall getenv()
+void getenv()
 {
                     
                     
@@ -129,7 +127,7 @@ void __stdcall getenv()
     return;
 }
 
-int32_t __stdcall fib(int32_t param_1)
+int32_t fib(int32_t param_1)
 {
     int32_t v_1;
     int32_t v_2;
@@ -141,7 +139,7 @@ int32_t __stdcall fib(int32_t param_1)
     return param_1 + v_2;
 }
 
-void __stdcall func_0x1550()
+void func_0x1550()
 {
                     
                     

@@ -1,6 +1,6 @@
 
 
-void __stdcall entry()
+void entry()
 {
                     
     halt_missing_0x1001();

@@ -1,4 +1,4 @@
-uint64_t __stdcall entry()
+uint64_t entry()
 {
     return 1;
 }

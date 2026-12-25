@@ -133,6 +133,9 @@ int main(int argc, char** argv) {
                         TEST("decompile succeeded", res.decompiled);
                         if (res.decompiled) {
                             TEST("function name populated", !res.functionName.empty());
+                            TEST("default calling convention is not printed",
+                                 !res.conventionName.empty() &&
+                                 res.cCode.find(res.conventionName) == std::string::npos);
                             TEST("callCount matches calls vector",
                                  res.callCount == static_cast<int>(res.calls.size()));
                             std::cout << "  Decompiled: " << res.functionName

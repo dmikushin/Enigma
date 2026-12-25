@@ -1,4 +1,4 @@
-void __stdcall _start()
+void _start()
 {
     int32_t v_1;
     int32_t v_2;
@@ -10,12 +10,12 @@ void __stdcall _start()
     } while( true );
 }
 
-uint32_t __stdcall sum()
+uint32_t sum()
 {
     return 0x6f;
 }
 
-int32_t __stdcall fib(uint32_t param_1)
+int32_t fib(uint32_t param_1)
 {
     int32_t v_1;
     int32_t v_2;

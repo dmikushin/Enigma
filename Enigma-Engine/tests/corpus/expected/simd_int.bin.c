@@ -1,4 +1,4 @@
-uint16_t __stdcall entry(uint64_t param_1, uint64_t param_2)
+uint16_t entry(uint64_t param_1, uint64_t param_2)
 {
     int32_t v_1;
     int32_t v_3;

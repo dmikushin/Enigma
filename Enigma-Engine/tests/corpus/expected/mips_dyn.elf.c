@@ -1,6 +1,6 @@
 
 
-void __stdcall _start()
+void _start()
 {
     int32_t v_1;
     v_1 = (*_fib)(10);
@@ -19,7 +19,7 @@ void __stdcall _start()
 
 
 
-int32_t __stdcall fib(int32_t param_1)
+int32_t fib(int32_t param_1)
 {
     int32_t v_1;
     int32_t v_2;

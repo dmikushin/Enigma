@@ -1,10 +1,10 @@
-void __cdecl entry()
+void entry()
 {
     func_0xc8c();
     return;
 }
 
-void __cdecl func_0xc8c(uint64_t param_1)
+void func_0xc8c(uint64_t param_1)
 {
     code *UNRECOVERED_JUMPTABLE;
     uint64_t local_0x40;
@@ -34,7 +34,7 @@ void __cdecl func_0xc8c(uint64_t param_1)
 
 
 
-void __cdecl __libc_init()
+void __libc_init()
 {
                     
                     
@@ -42,7 +42,7 @@ void __cdecl __libc_init()
     return;
 }
 
-void __cdecl func_0xce4(code *UNRECOVERED_JUMPTABLE)
+void func_0xce4(code *UNRECOVERED_JUMPTABLE)
 {
     if (UNRECOVERED_JUMPTABLE != (code *)0x0) {
                     
@@ -53,19 +53,19 @@ void __cdecl func_0xce4(code *UNRECOVERED_JUMPTABLE)
     return;
 }
 
-void __cdecl func_0xcf8(uint64_t param_1)
+void func_0xcf8(uint64_t param_1)
 {
     __cxa_atexit(0xce4,param_1,0x9828);
     return;
 }
 
-void __cdecl func_0xd14()
+void func_0xd14()
 {
     __register_atfork();
     return;
 }
 
-void __cdecl func_0xd24()
+void func_0xd24()
 {
     int64_t v_1;
     int64_t v_2;
@@ -82,7 +82,7 @@ void __cdecl func_0xd24()
     return;
 }
 
-void __cdecl _INIT_0()
+void _INIT_0()
 {
     int64_t v_1;
     int64_t v_2;
@@ -115,7 +115,7 @@ void __cdecl _INIT_0()
     __stack_chk_fail();
 }
 
-void __cdecl func_0xe24()
+void func_0xe24()
 {
     int64_t v_1;
     uint8_t local_0x48 [32];
@@ -132,7 +132,7 @@ void __cdecl func_0xe24()
     __stack_chk_fail();
 }
 
-void __cdecl func_0xea8()
+void func_0xea8()
 {
     int64_t v_1;
     uint64_t v_2;
@@ -168,7 +168,7 @@ void __cdecl func_0xea8()
     __stack_chk_fail(v_5);
 }
 
-void __cdecl func_0xfa4()
+void func_0xfa4()
 {
     int64_t v_1;
     uint32_t local_0x2c;
@@ -187,7 +187,7 @@ void __cdecl func_0xfa4()
     __stack_chk_fail();
 }
 
-void __cdecl func_0x1024()
+void func_0x1024()
 {
     int64_t v_1;
     uint32_t v_2;
@@ -212,7 +212,7 @@ void __cdecl func_0x1024()
     __stack_chk_fail(v_3);
 }
 
-void __cdecl func_0x10bc()
+void func_0x10bc()
 {
     int64_t v_1;
     uint32_t v_2;
@@ -239,7 +239,7 @@ void __cdecl func_0x10bc()
 
 
 
-uint64_t __cdecl func_0x1184()
+uint64_t func_0x1184()
 {
     int64_t v_1;
     int32_t v_2;
@@ -348,7 +348,7 @@ uint64_t __cdecl func_0x1184()
     __stack_chk_fail();
 }
 
-void __cdecl func_0x14b0()
+void func_0x14b0()
 {
                     
                     
@@ -358,7 +358,7 @@ void __cdecl func_0x14b0()
 
 
 
-void __cdecl __cxa_atexit()
+void __cxa_atexit()
 {
                     
                     
@@ -368,7 +368,7 @@ void __cdecl __cxa_atexit()
 
 
 
-void __cdecl __register_atfork()
+void __register_atfork()
 {
                     
                     
@@ -378,7 +378,7 @@ void __cdecl __register_atfork()
 
 
 
-void __cdecl ptrace()
+void ptrace()
 {
                     
                     
@@ -388,7 +388,7 @@ void __cdecl ptrace()
 
 
 
-void __cdecl syscall()
+void syscall()
 {
                     
                     
@@ -398,7 +398,7 @@ void __cdecl syscall()
 
 
 
-void __cdecl getenv()
+void getenv()
 {
                     
                     
@@ -408,7 +408,7 @@ void __cdecl getenv()
 
 
 
-void __cdecl __stack_chk_fail()
+void __stack_chk_fail()
 {
                     
                     
@@ -418,7 +418,7 @@ void __cdecl __stack_chk_fail()
 
 
 
-void __cdecl write()
+void write()
 {
                     
                     
@@ -428,7 +428,7 @@ void __cdecl write()
 
 
 
-void __cdecl __read_chk()
+void __read_chk()
 {
                     
                     
@@ -438,7 +438,7 @@ void __cdecl __read_chk()
 
 
 
-int32_t __cdecl scanf(char *param_1,...)
+int32_t scanf(char *param_1,...)
 {
     int32_t v_1;
                     
@@ -449,7 +449,7 @@ int32_t __cdecl scanf(char *param_1,...)
 
 
 
-void * __cdecl malloc(uint64_t param_1)
+void * malloc(uint64_t param_1)
 {
     void *v_1;
                     
@@ -460,7 +460,7 @@ void * __cdecl malloc(uint64_t param_1)
 
 
 
-void __cdecl free(void *param_1)
+void free(void *param_1)
 {
                     
                     
@@ -470,7 +470,7 @@ void __cdecl free(void *param_1)
 
 
 
-void __cdecl __write_chk()
+void __write_chk()
 {
                     
                     
@@ -480,7 +480,7 @@ void __cdecl __write_chk()
 
 
 
-int32_t __cdecl setvbuf(void *param_1, char *param_2, int32_t param_3, uint64_t param_4)
+int32_t setvbuf(void *param_1, char *param_2, int32_t param_3, uint64_t param_4)
 {
     int32_t v_1;
                     
@@ -491,7 +491,7 @@ int32_t __cdecl setvbuf(void *param_1, char *param_2, int32_t param_3, uint64_t 
 
 
 
-void __cdecl prctl()
+void prctl()
 {
                     
                     

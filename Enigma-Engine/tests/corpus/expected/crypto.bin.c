@@ -1,4 +1,4 @@
-uint64_t __stdcall entry()
+uint64_t entry()
 {
     uint8_t arg_xmm0 [16];
     uint8_t v_1 [16];

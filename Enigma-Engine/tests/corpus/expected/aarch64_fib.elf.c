@@ -1,4 +1,4 @@
-uint64_t __cdecl _start()
+uint64_t _start()
 {
     int64_t *v_1;
     uint64_t v_2;
@@ -19,7 +19,7 @@ uint64_t __cdecl _start()
     return v_2;
 }
 
-int64_t __cdecl fib(uint64_t param_1)
+int64_t fib(uint64_t param_1)
 {
     int64_t v_1;
     int64_t v_2;

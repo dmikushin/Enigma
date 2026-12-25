@@ -915,13 +915,6 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Calling convention models are created with isPrinted=false when set as default.
-        // Enable printing so convention names appear in function declarations.
-        for (auto& mp : arch->protoModels)
-            mp.second->setPrintInDecl(true);
-        if (arch->defaultfp)
-            arch->defaultfp->setPrintInDecl(true);
-
         if (PrintC* pc = dynamic_cast<PrintC*>(arch->print)) {
             pc->setInplaceOps(true);
             pc->setBraceFormatFunction(Emit::next_line);
