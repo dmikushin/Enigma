@@ -591,10 +591,15 @@ target_compile_definitions(enigma_test_assembler_patching PRIVATE ENIGMA_SLEIGH_
 enigma_apply_warning_policy(enigma_test_assembler_patching)
 add_test(NAME enigma_test_assembler_patching COMMAND enigma_test_assembler_patching)
 
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
-add_test(NAME enigma_test_cli_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_regression.py)
-add_test(NAME enigma_test_corpus_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_corpus_regression.py)
-add_test(NAME enigma_test_determinism_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_determinism_regression.py)
+# Python runs three regression tests; nothing that is built needs it.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME enigma_test_cli_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_regression.py)
+    add_test(NAME enigma_test_corpus_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_corpus_regression.py)
+    add_test(NAME enigma_test_determinism_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_determinism_regression.py)
+else()
+    message(STATUS "Python3 not found: the Python regression tests are not registered")
+endif()
 
 # ÔöÇÔöÇ FKS index rebuild tool ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
 add_executable(enigma_rebuild_fks_index tools/rebuild_fks_index.cpp)
