@@ -1,4 +1,5 @@
 #include "DecompilerView.h"
+#include <QRegularExpression>
 #include <QXmlStreamReader>
 #include <QSet>
 #include <unordered_map>
@@ -163,23 +164,19 @@ static TokenKind classifyDecompilerWord(const QString& id) {
         id.startsWith(QStringLiteral("ord_0x")))
         return TokenKind::Label;
 
-    if (id.startsWith(QStringLiteral("local_0x")) ||
-        id.startsWith(QStringLiteral("ptr_0x")))
+    // iVar1, local_48, auStack_20, uRam0000000000601040
+    static const QRegularExpression variable(QStringLiteral(
+        "^(local_[0-9a-f]+|[A-Za-z]+Var[0-9]+|[A-Za-z]+Stack[XY]?_[0-9a-f]+|[A-Za-z]+Ram[0-9a-f]+)$"));
+    if (variable.match(id).hasMatch() || id.startsWith(QStringLiteral("ptr_0x")))
         return TokenKind::Variable;
 
     if (id.startsWith(QStringLiteral("param_")))
         return TokenKind::Variable;
 
-    if (id.startsWith(QStringLiteral("arg_")) ||
-        id.startsWith(QStringLiteral("out_")) ||
+    if (id.startsWith(QStringLiteral("in_")) ||
+        id.startsWith(QStringLiteral("extraout_")) ||
         id.startsWith(QStringLiteral("unaff_")))
         return TokenKind::Register;
-
-    if (id.startsWith(QStringLiteral("v_")) && id.length() > 2) {
-        bool ok = false;
-        id.mid(2).toInt(&ok);
-        if (ok) return TokenKind::Variable;
-    }
 
     return TokenKind::Plain;
 }
