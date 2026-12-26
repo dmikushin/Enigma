@@ -35,7 +35,7 @@ AddressRangeImpl::AddressRangeImpl(const Address& start, int64_t length)
     : AddressRange(start, start.addNoWrap(length - 1)) {}
 
 int64_t AddressRangeImpl::getLength() const {
-    return maxAddr_.getOffset() - minAddr_.getOffset() + 1;
+    return static_cast<int64_t>(getBigLength());
 }
 
 uint64_t AddressRangeImpl::getBigLength() const {

@@ -4,10 +4,12 @@
 //
 //     enigma_test_elf_ub [ELF...] [--decompile ELF ADDRESS]...
 #include "ghidra/Address.h"
+#include "ghidra/AddressSet.h"
 #include "ghidra/AddressSpace.h"
 #include "ghidra/AutoAnalysisManager.h"
 #include "ghidra/BinaryLoader.h"
 #include "ghidra/DecompInterface.h"
+#include "ghidra/Memory.h"
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/ProgramDB.h"
 #include "ghidra/TaskMonitor.h"
@@ -68,6 +70,15 @@ int main(int argc, char** argv) {
     ghidra::GenericAddressSpace stack("stack", 64, ghidra::AddressSpace::TYPE_STACK, 5);
     check("stack address", ghidra::Address(&stack, least).toString() == "Stack[-0x8000000000000000]" &&
                                ghidra::Address(&stack, -16).toString() == "Stack[-0x10]");
+
+    // Two ranges and two blocks that together span more than 2^63 bytes, as a damaged header can declare.
+    ghidra::AddressSet set(ghidra::Address(&ram, 0), ghidra::Address(&ram, most));
+    set.add(higher, ghidra::Address(&ram, -16));
+    check("address count wraps", set.getNumAddresses() == -15);
+    ghidra::DefaultMemory memory(false);
+    memory.createUninitializedBlock("a", ghidra::Address(&ram, 0), most - 1, false);
+    memory.createUninitializedBlock("b", higher, 4096, false);
+    check("memory size stops at the largest value", memory.getSize() == most);
 
     const std::string path = "enigma_test_elf_ub.elf";
     std::ofstream(path, std::ios::binary) << misalignedElf();

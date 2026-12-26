@@ -20,7 +20,7 @@ public:
 
     virtual int64_t getLength() const {
         if (!minAddr_.getAddressSpace() || !maxAddr_.getAddressSpace()) return 0;
-        return maxAddr_.subtract(minAddr_) + 1;
+        return static_cast<int64_t>(static_cast<uint64_t>(maxAddr_.subtract(minAddr_)) + 1);
     }
 
     virtual uint64_t getBigLength() const {

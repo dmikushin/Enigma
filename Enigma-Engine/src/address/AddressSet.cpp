@@ -373,7 +373,7 @@ Address AddressSet::getMaxAddress() const {
 
 int AddressSet::getNumAddressRanges() const { return rbTree.size(); }
 
-int64_t AddressSet::getNumAddresses() const { return addressCount; }
+int64_t AddressSet::getNumAddresses() const { return static_cast<int64_t>(addressCount); }
 
 AddressRangeIterator* AddressSet::getAddressRanges() const {
     return getAddressRanges(true);
@@ -428,35 +428,35 @@ Address AddressSet::findFirstAddressInCommon(const AddressSetView& set) const {
 }
 
 long AddressSet::getAddressCountBefore(const Address& address) const {
-    long count = 0;
+    uint64_t count = 0; // wraps like the offsets it adds up
     auto ranges = toList();
     for (const auto& range : ranges) {
-        if (range.getMinAddress().compareTo(address) > 0) return count;
+        if (range.getMinAddress().compareTo(address) > 0) return static_cast<long>(count);
         if (range.contains(address)) {
-            count += address.subtract(range.getMinAddress());
-            return count;
+            count += static_cast<uint64_t>(address.subtract(range.getMinAddress()));
+            return static_cast<long>(count);
         }
-        count += range.getLength();
+        count += static_cast<uint64_t>(range.getLength());
     }
-    return count;
+    return static_cast<long>(count);
 }
 
 // Internal Helpers
 RedBlackEntry<Address, Address>* AddressSet::createRangeNode(const Address& start, const Address& end) {
     RedBlackEntry<Address, Address>* newEntry = rbTree.getOrCreateEntry(start);
     newEntry->setValue(end);
-    addressCount += (end.subtract(start) + 1);
+    addressCount += static_cast<uint64_t>(end.subtract(start)) + 1;
     return newEntry;
 }
 
 void AddressSet::updateRangeEndAddress(RedBlackEntry<Address, Address>* entry, const Address& newEnd) {
-    addressCount += newEnd.subtract(entry->getValue());
+    addressCount += static_cast<uint64_t>(newEnd.subtract(entry->getValue()));
     entry->setValue(newEnd);
 }
 
 RedBlackEntry<Address, Address>* AddressSet::deleteRangeNode(RedBlackEntry<Address, Address>* entry) {
     RedBlackEntry<Address, Address>* successor = entry->getSuccessor();
-    addressCount -= (entry->getValue().subtract(entry->getKey()) + 1);
+    addressCount -= static_cast<uint64_t>(entry->getValue().subtract(entry->getKey())) + 1;
     if (entry == lastNode) lastNode = nullptr;
     rbTree.removeNode(entry);
     return successor;

@@ -32,7 +32,7 @@ private:
     static constexpr double LOGBASE2 = 0.6931471805599453; // ln(2)
     RedBlackTree<Address, Address> rbTree;
     RedBlackEntry<Address, Address>* lastNode = nullptr;
-    int64_t addressCount = 0;
+    uint64_t addressCount = 0; // modulo 2^64, like the offsets
 
     // Internal helpers for Red-Black Tree management
     RedBlackEntry<Address, Address>* createRangeNode(const Address& start, const Address& end);

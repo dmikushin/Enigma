@@ -384,7 +384,8 @@ add_test(NAME enigma_test_symbol_table COMMAND enigma_test_symbol_table)
 
 # The files in which UBSan found undefined behaviour on the ELF path compiled again, with a trap on it
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    add_executable(enigma_test_elf_ub tests/test_elf_ub.cpp src/address/Address.cpp src/core/BinaryLoader.cpp
+    add_executable(enigma_test_elf_ub tests/test_elf_ub.cpp src/address/Address.cpp
+        src/address/AddressRangeImpl.cpp src/address/AddressSet.cpp src/core/BinaryLoader.cpp
         src/core/EmbeddedMediaAnalyzer.cpp src/core/FragmentMergeAnalyzer.cpp src/core/FunctionStartAnalyzer.cpp
         src/core/Memory.cpp src/decompiler/double.cc src/decompiler/pcodecompile.cc src/decompiler/pcodeparse.cc
         src/decompiler/prettyprint.cc src/decompiler/semantics.cc src/decompiler/slghpatexpress.cc

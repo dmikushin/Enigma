@@ -10,6 +10,7 @@
 /// \file Memory.cpp
 /// \brief Memory model implementation
 #include <ghidra/Memory.h>
+#include <limits>
 
 namespace ghidra {
 
@@ -226,7 +227,7 @@ const Address& DefaultMemoryBlock::getStart() const { return start_; }
 const Address& DefaultMemoryBlock::getEnd() const { return end_; }
 
 long long DefaultMemoryBlock::getSize() const {
-    return end_.subtract(start_) + 1;
+    return static_cast<long long>(static_cast<uint64_t>(end_.subtract(start_)) + 1);
 }
 
 std::string DefaultMemoryBlock::getName() const { return name_; }
@@ -336,9 +337,13 @@ DefaultMemory::DefaultMemory(bool bigEndian) : bigEndian_(bigEndian) {}
 bool DefaultMemory::isBigEndian() const { return bigEndian_; }
 
 long long DefaultMemory::getSize() const {
+    // A damaged file can declare blocks of almost 2^63 bytes each: stop at the largest value.
+    constexpr long long most = std::numeric_limits<long long>::max();
     long long total = 0;
     for (const auto& entry : blocks_) {
-        total += entry.second->getSize();
+        const long long size = entry.second->getSize();
+        if (size < 0 || size > most - total) return most;
+        total += size;
     }
     return total;
 }
