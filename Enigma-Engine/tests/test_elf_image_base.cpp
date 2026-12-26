@@ -8,6 +8,8 @@
  * The fixtures keep zeros in the RELA slots (as lld does), so the pointers can
  * only come from the relocation tables.
  */
+#include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -23,6 +25,8 @@
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/Memory.h"
 #include "ghidra/SymbolTable.h"
+#include "ghidra/FunctionManager.h"
+#include "ghidra/Function.h"
 #include "ghidra/ElfAnalyzer.h"
 #include "ghidra/TaskMonitor.h"
 #include "ghidra/MessageLog.h"
@@ -193,6 +197,42 @@ static void testSizes(const std::vector<uint8_t>& good) {
 
     b = good;
     put(b, dataHeader + 4, 8, 4); // SHT_NOBITS
+    p = populate(b, "elf_size_bss.tmp", ram);
+    std::vector<uint8_t> zeros(8, 0xFF);
+    if (p) p->getMemory()->getBytes(Address(ram, 0x2000), zeros.data(), 8);
+    TEST("NOBITS reads as zeros, not as the file bytes at its offset",
+         u64(zeros) == 0 && u64(load(b, "elf_size_bss.tmp")->getBytes(0x2000, 8)) == 0);
+
+    auto debug = b;                      // 2000 .debug_ sections that are the whole file
+    const size_t table = debug.size();
+    debug.resize(table + 2000 * 64 + 2000 * 16, 0);
+    for (size_t i = 1; i < 2000; ++i) {
+        const size_t o = table + 64 * i, name = table + 2000 * 64 + 16 * i;
+        std::snprintf(reinterpret_cast<char*>(debug.data() + name), 16, ".debug_%zu", i);
+        put(debug, o, 16 * i, 4);
+        put(debug, o + 4, i == 1999 ? 3 : 1, 4);
+        put(debug, o + 24, i == 1999 ? table + 2000 * 64 : 0, 8);
+        put(debug, o + 32, i == 1999 ? 2000 * 16 : debug.size(), 8);
+    }
+    put(debug, 0x28, table, 8);
+    put(debug, 0x3C, 2000, 2);
+    put(debug, 0x3E, 1999, 2);
+    p = populate(debug, "elf_size_debug.tmp", ram);
+    size_t held = 0;
+    for (size_t i = 1; p && i < 2000; ++i)
+        held += p->getDebugSection(".debug_" + std::to_string(i)).size();
+    TEST("debug sections share the budget of the file bytes",
+         held >= debug.size() && held <= debug.size() + (64 << 20));
+
+    // .tbss is only a template size: the section after it has the same address.
+    auto tls = b;
+    put(tls, dataHeader + 4, 1, 4);      // SHT_PROGBITS again
+    put(tls, textHeader + 4, 8, 4);      // .text becomes .tbss
+    put(tls, textHeader + 8, 0x403, 8);  // SHF_WRITE | SHF_ALLOC | SHF_TLS
+    put(tls, textHeader + 16, 0x2000, 8);
+    TEST(".tbss does not cover the section at its address",
+         load(tls, "elf_size_tbss.tmp")->getBytes(0x2000, 1) == std::vector<uint8_t>{5});
+
     put(b, dataHeader + 32, huge, 8);
     p = populate(b, "elf_size_hugebss.tmp", ram);
     put(b, dataHeader + 32, UINT64_MAX, 8);
@@ -291,6 +331,18 @@ static void testHeaderBlock() {
     };
     TEST("ElfAnalyzer returns false without a mapped header", p && analyze(*p) == 0);
 
+    // A block at address 0 that starts like an ELF but ends inside its header.
+    for (int size : {16, 40, 63}) {
+        ProgramDB prog("elfcut", nullptr, nullptr);
+        ram = new GenericAddressSpace("ram", 64, AddressSpace::TYPE_RAM, 1);
+        auto* factory = dynamic_cast<ProgramAddressFactory*>(prog.getAddressFactory());
+        factory->addAddressSpace(ram);
+        factory->setDefaultSpace(ram);
+        dynamic_cast<DefaultMemory*>(prog.getMemory())->createInitializedBlock("cut", Address(ram, 0), size, false);
+        prog.getMemory()->setBytes(Address(ram, 0), buildELF(0, 3, 0x388).data(), size);
+        TEST("ElfAnalyzer returns false for a header of " + std::to_string(size) + " bytes", analyze(prog) == 0);
+    }
+
     // Section header table: 4 entries of 64 bytes at 0x1400 by default.
     b = buildELF(0x2305000, 2, 0);
     std::memmove(b.data() + 0x300, b.data() + 0x1400, 4 * 64);
@@ -305,6 +357,154 @@ static void testHeaderBlock() {
     p = populate(b, "elf_header_names.tmp", ram);
     TEST("ElfAnalyzer accepts section headers without mapped names",
          p && analyze(*p) == 1 && p->getSymbolTable()->hasSymbol(Address(ram, 0x2305100)));
+}
+
+// A section table can hold 65535 entries, and the loader writes each block as
+// soon as it has created it.
+static void testManyBlocks() {
+    GenericAddressSpace ram("ram", 64, AddressSpace::TYPE_RAM, 1);
+    DefaultMemory mem(false);
+    const int n = 32768;
+    auto at = [&](int i) { return Address(&ram, 0x1000 + int64_t{16} * i); };
+    const auto start = std::chrono::steady_clock::now();
+    int created = 0;
+    for (; created < n; ++created) {
+        if (std::chrono::steady_clock::now() - start > std::chrono::seconds(20)) break;
+        const int i = (created * 7919) % n;       // every index once, out of order
+        const uint8_t value = static_cast<uint8_t>(i);
+        mem.createInitializedBlock("b", at(i), 16, false);
+        mem.setBytes(at(i), &value, 1);
+    }
+    TEST("32768 blocks are created and written in 20 seconds", created == n);
+    bool found = created == n;
+    for (int i = 0; found && i < n; ++i)
+        found = mem.getByte(at(i)) == static_cast<uint8_t>(i) && mem.getBlock(at(i))->getStart() == at(i);
+    TEST("each block is found at its address", found);
+    const auto blocks = mem.getBlocks();
+    TEST("blocks are in address order", std::is_sorted(blocks.begin(), blocks.end(),
+         [](MemoryBlock* a, MemoryBlock* b) { return a->getStart() < b->getStart(); }));
+    TEST("a removed block is not found",
+         created == n && mem.removeBlock(mem.getBlock(at(5))) && !mem.getBlock(at(5)) && mem.getBlock(at(6)));
+}
+
+// 4000 symbols of one 100000-byte name in a 200 KB file.
+static void testLongNames() {
+    const size_t count = 4000, length = 100000;
+    const size_t strings = 64, symbols = strings + length, headers = symbols + 24 * count;
+    std::vector<uint8_t> b(headers + 3 * 64, 0);
+    std::memcpy(b.data(), "\x7f" "ELF\x02\x01\x01", 7);
+    put(b, 0x10, 2, 2);
+    put(b, 0x12, 0x3E, 2);
+    put(b, 0x28, headers, 8);
+    put(b, 0x3A, 64, 2);
+    put(b, 0x3C, 3, 2);
+    std::fill_n(b.begin() + strings + 1, length - 2, 'A');
+    for (size_t i = 0; i < count; ++i) {
+        put(b, symbols + 24 * i, 1, 4);
+        b[symbols + 24 * i + 4] = 0x12;
+        put(b, symbols + 24 * i + 6, 1, 2);
+        put(b, symbols + 24 * i + 8, 0x1000 + i, 8);
+    }
+    auto shdr = [&](int i, uint32_t type, size_t off, size_t size, uint32_t link) {
+        const size_t o = headers + 64 * static_cast<size_t>(i);
+        put(b, o + 4, type, 4); put(b, o + 24, off, 8); put(b, o + 32, size, 8);
+        put(b, o + 40, link, 4);
+    };
+    shdr(1, 2, symbols, 24 * count, 2);
+    shdr(2, 3, strings, length, 0);
+    auto bytes = [](const BinaryLoader& l) {
+        size_t total = 0;
+        for (const auto& s : l.getSymbols()) total += s.name.size();
+        return total;
+    };
+    auto l = load(b, "elf_long_names.tmp");
+    TEST("shared long names do not multiply the file", bytes(*l) >= length - 2 && bytes(*l) <= 5 * b.size() + (1 << 20));
+
+    std::fill_n(b.begin() + strings + 1, length - 2, 0);
+    b[strings + 1] = 'f';
+    TEST("shared short names are all kept", load(b, "elf_short_names.tmp")->getSymbols().size() == count);
+}
+
+// Names and function extents that the program cannot hold must not stop the load.
+static void testBadSymbols() {
+    auto b = buildELF(0, 3, 0x388);      // plus a symbol table and its names
+    b.resize(0x1800, 0);
+    const size_t sym = 0x1600, str = 0x1700, table = 0x1400;
+    put(b, 0x3C, 6, 2);
+    std::memcpy(b.data() + str, "\0a b\0outer\0inner\0next\0o\tbject\0huge", 35);
+    auto add = [&](int i, uint32_t name, uint8_t info, uint64_t value, uint64_t size) {
+        const size_t o = sym + 24 * static_cast<size_t>(i);
+        put(b, o, name, 4); b[o + 4] = info; put(b, o + 6, 1, 2); put(b, o + 8, value, 8); put(b, o + 16, size, 8);
+    };
+    add(1, 1, 0x12, 0x388, 2);            // "a b"
+    add(2, 5, 0x12, 0x38A, 4);            // outer
+    add(3, 11, 0x12, 0x38C, 1);           // inner, inside outer
+    add(4, 17, 0x12, 0x390, 0x100);       // next, larger than .text
+    add(5, 22, 0x11, 0x2000, 8);          // object with a tab
+    add(6, 30, 0x12, 0x391, uint64_t{1} << 63);  // huge
+    put(b, table + 4 * 64 + 4, 2, 4);     // SHT_SYMTAB
+    put(b, table + 4 * 64 + 24, sym, 8);
+    put(b, table + 4 * 64 + 32, 7 * 24, 8);
+    put(b, table + 4 * 64 + 40, 5, 4);
+    put(b, table + 5 * 64 + 4, 3, 4);     // SHT_STRTAB
+    put(b, table + 5 * 64 + 24, str, 8);
+    put(b, table + 5 * 64 + 32, 35, 8);
+    put(b, 64 + 2 * 56, 1, 4);            // a third PT_LOAD maps the header at 2^64 - 1
+    put(b, 64 + 2 * 56 + 8, 0, 8);
+    put(b, 64 + 2 * 56 + 16, UINT64_MAX, 8);
+    put(b, 64 + 8, 0x388, 8);             // and the first one no longer does
+    put(b, 64 + 16, 0x388, 8);
+    AddressSpace* ram = nullptr;
+    std::unique_ptr<ProgramDB> p;
+    try { p = populate(b, "elf_bad_symbols.tmp", ram); } catch (const std::exception& e) { std::cout << e.what() << "\n"; }
+    TEST("bad symbols do not stop the load", p != nullptr);
+    auto name = [&](uint64_t va) {
+        auto* f = p ? p->getFunctionManager()->getFunctionAt(Address(ram, va)) : nullptr;
+        return f ? f->getName() : std::string();
+    };
+    TEST("whitespace in a function name is replaced", name(0x388) == "a_b");
+    TEST("whitespace in a label is replaced", p && p->getSymbolTable()->hasSymbol(Address(ram, 0x2000)));
+    TEST("a function inside another one is skipped", name(0x38A) == "outer" && name(0x38C).empty());
+    TEST("a size beyond the section is not taken for the extent",
+         name(0x390) == "next" && name(0x391) == "huge");
+}
+
+// The first PLT entry has no symbol and no relocation; the lazy stubs jump to it.
+static void testPltHeader() {
+    const std::string src = ENIGMA_SOURCE_DIR;
+    for (const char* file : {"/tests/corpus/x64_dyn.elf", "/test_binaries/x64_dyn_stripped.elf"}) {
+        for (uint64_t base : {0, 0x100000}) {
+            auto l = createLoader();
+            ProgramDB prog("elfplt", nullptr, nullptr);
+            auto* ram = new GenericAddressSpace("ram", 64, AddressSpace::TYPE_RAM, 1);
+            auto* factory = dynamic_cast<ProgramAddressFactory*>(prog.getAddressFactory());
+            factory->addAddressSpace(ram);
+            factory->setDefaultSpace(ram);
+            const bool ok = l->load(src + file) && l->rebase(base) && l->populateProgram(&prog);
+            TEST(std::string("PLT0 is a function: ") + file + (base ? " rebased" : ""),
+                 ok && prog.getFunctionManager()->getFunctionAt(Address(ram, base + 0x1550)));
+        }
+    }
+
+    // One JUMP_SLOT whose lazy stub is `stub`, with `plt0` at 0x388.
+    auto header = [](std::vector<uint8_t> stub, std::vector<uint8_t> plt0) {
+        auto b = buildELF(0, 3, 0);
+        std::copy(plt0.begin(), plt0.end(), b.begin() + 0x388);
+        std::copy(stub.begin(), stub.end(), b.begin() + 0x3A0);
+        put(b, 0x1400 + 64 + 32, 0x40, 8);         // .text covers both
+        put(b, 0x1100 + 24 + 8, 0x3B8, 8);         // func is elsewhere
+        put(b, 0x1220 + 8, (uint64_t{2} << 32) | 7, 8);  // the slot belongs to ext
+        put(b, 0x1320, 0x3A0, 8);
+        AddressSpace* ram = nullptr;
+        auto p = populate(b, "elf_plt.tmp", ram);
+        return p && p->getFunctionManager()->getFunctionAt(Address(ram, 0x388));
+    };
+    const std::vector<uint8_t> plt0 = {0xFF, 0x35, 0, 0, 0, 0, 0xFF, 0x25, 0, 0, 0, 0};
+    TEST("PLT0 behind a plain stub", header({0x68, 0, 0, 0, 0, 0xE9, 0xDE, 0xFF, 0xFF, 0xFF}, plt0));
+    TEST("PLT0 behind an IBT stub",
+         header({0xF3, 0x0F, 0x1E, 0xFA, 0x68, 0, 0, 0, 0, 0xE9, 0xDA, 0xFF, 0xFF, 0xFF}, plt0));
+    TEST("a jump to other code is not PLT0",
+         !header({0x68, 0, 0, 0, 0, 0xE9, 0xDE, 0xFF, 0xFF, 0xFF}, {0x90, 0xC3}));
 }
 
 int main() {
@@ -324,6 +524,10 @@ int main() {
     testSizes(pieImage);
     testSymtabWrap();
     testHeaderBlock();
+    testManyBlocks();
+    testLongNames();
+    testBadSymbols();
+    testPltHeader();
 
     auto exec = load(buildELF(0x400000, 2, 0x400388), "elf_base_exec.tmp");
     checkImage("EXEC", *exec, 0x400000);

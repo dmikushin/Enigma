@@ -300,59 +300,42 @@ bool DefaultMemory::isBigEndian() const { return bigEndian_; }
 
 long long DefaultMemory::getSize() const {
     long long total = 0;
-    for (const auto& block : blocks_) {
-        total += block->getSize();
+    for (const auto& entry : blocks_) {
+        total += entry.second->getSize();
     }
     return total;
 }
 
 MemoryBlock* DefaultMemory::getBlock(const Address& addr) {
-    int idx = findBlockIndex(addr);
-    return (idx >= 0) ? blocks_[idx].get() : nullptr;
+    if (lastFound_ && lastFound_->contains(addr)) return lastFound_;
+    auto it = blocks_.upper_bound(addr);
+    if (it == blocks_.begin()) return nullptr;
+    --it;
+    if (!it->second->contains(addr)) return nullptr;
+    lastFound_ = it->second.get();
+    return lastFound_;
 }
 
 MemoryBlock* DefaultMemory::getBlock(const std::string& blockName) {
-    for (const auto& block : blocks_) {
-        if (block->getName() == blockName) return block.get();
+    for (const auto& entry : blocks_) {
+        if (entry.second->getName() == blockName) return entry.second.get();
     }
     return nullptr;
 }
 
 std::vector<MemoryBlock*> DefaultMemory::getBlocks() {
     std::vector<MemoryBlock*> result;
-    for (const auto& block : blocks_) {
-        result.push_back(block.get());
+    result.reserve(blocks_.size());
+    for (const auto& entry : blocks_) {
+        result.push_back(entry.second.get());
     }
     return result;
 }
 
-int DefaultMemory::findBlockIndex(const Address& addr) {
-    if (lastFoundIndex_ >= 0 && lastFoundIndex_ < static_cast<int>(blocks_.size()) &&
-        blocks_[lastFoundIndex_]->contains(addr)) {
-        return lastFoundIndex_;
-    }
-    // Binary search: relies on blocks being sorted by start address.
-    // Sort on first access (or after any block mutation sets lastFoundIndex_ = -1).
-    if (blocksSorted_ == -1) {
-        std::sort(blocks_.begin(), blocks_.end(),
-            [](const std::unique_ptr<DefaultMemoryBlock>& a,
-               const std::unique_ptr<DefaultMemoryBlock>& b) {
-                return a->getStart() < b->getStart();
-            });
-        blocksSorted_ = 1;
-    }
-    auto it = std::upper_bound(blocks_.begin(), blocks_.end(), addr,
-        [](const Address& a, const std::unique_ptr<DefaultMemoryBlock>& b) {
-            return a < b->getStart();
-        });
-    if (it != blocks_.begin()) {
-        --it;
-        if ((*it)->contains(addr)) {
-            lastFoundIndex_ = static_cast<int>(it - blocks_.begin());
-            return lastFoundIndex_;
-        }
-    }
-    return -1;
+DefaultMemoryBlock* DefaultMemory::insertBlock(std::unique_ptr<DefaultMemoryBlock> block) {
+    lastFound_ = nullptr;
+    const Address start = block->getStart();
+    return blocks_.emplace(start, std::move(block))->second.get();
 }
 
 DefaultMemoryBlock* DefaultMemory::createInitializedBlock(const std::string& name, const Address& start,
@@ -364,11 +347,7 @@ DefaultMemoryBlock* DefaultMemory::createInitializedBlock(const std::string& nam
         throw std::invalid_argument("Block size must be positive");
     }
     auto block = std::make_unique<DefaultMemoryBlock>(name, start, size, true, 0, overlay);
-    DefaultMemoryBlock* raw = block.get();
-    blocks_.push_back(std::move(block));
-    lastFoundIndex_ = -1;
-    blocksSorted_ = -1;
-    return raw;
+    return insertBlock(std::move(block));
 }
 
 DefaultMemoryBlock* DefaultMemory::createInitializedBlock(const std::string& name, const Address& start,
@@ -381,11 +360,7 @@ DefaultMemoryBlock* DefaultMemory::createInitializedBlock(const std::string& nam
         throw std::invalid_argument("Block size must be positive");
     }
     auto block = std::make_unique<DefaultMemoryBlock>(name, start, size, true, initialValue, overlay);
-    DefaultMemoryBlock* raw = block.get();
-    blocks_.push_back(std::move(block));
-    lastFoundIndex_ = -1;
-    blocksSorted_ = -1;
-    return raw;
+    return insertBlock(std::move(block));
 }
 
 DefaultMemoryBlock* DefaultMemory::createUninitializedBlock(const std::string& name, const Address& start,
@@ -397,33 +372,26 @@ DefaultMemoryBlock* DefaultMemory::createUninitializedBlock(const std::string& n
         throw std::invalid_argument("Block size must be positive");
     }
     auto block = std::make_unique<DefaultMemoryBlock>(name, start, size, false, 0, overlay);
-    DefaultMemoryBlock* raw = block.get();
-    blocks_.push_back(std::move(block));
-    lastFoundIndex_ = -1;
-    blocksSorted_ = -1;
-    return raw;
+    return insertBlock(std::move(block));
+}
+
+template <class Match>
+bool DefaultMemory::removeIf(Match match) {
+    const size_t before = blocks_.size();
+    for (auto it = blocks_.begin(); it != blocks_.end();) {
+        it = match(*it->second) ? blocks_.erase(it) : std::next(it);
+    }
+    if (blocks_.size() == before) return false;
+    lastFound_ = nullptr;
+    return true;
 }
 
 bool DefaultMemory::removeBlock(MemoryBlock* block) {
-    auto it = std::remove_if(blocks_.begin(), blocks_.end(),
-        [block](const std::unique_ptr<DefaultMemoryBlock>& b) {
-            return b.get() == block;
-        });
-    bool removed = (it != blocks_.end());
-    blocks_.erase(it, blocks_.end());
-    if (removed) { lastFoundIndex_ = -1; blocksSorted_ = -1; }
-    return removed;
+    return removeIf([block](const DefaultMemoryBlock& b) { return &b == block; });
 }
 
 bool DefaultMemory::removeBlock(const std::string& name) {
-    auto it = std::remove_if(blocks_.begin(), blocks_.end(),
-        [&name](const std::unique_ptr<DefaultMemoryBlock>& b) {
-            return b->getName() == name;
-        });
-    bool removed = (it != blocks_.end());
-    blocks_.erase(it, blocks_.end());
-    if (removed) { lastFoundIndex_ = -1; blocksSorted_ = -1; }
-    return removed;
+    return removeIf([&name](const DefaultMemoryBlock& b) { return b.getName() == name; });
 }
 
 } // namespace ghidra

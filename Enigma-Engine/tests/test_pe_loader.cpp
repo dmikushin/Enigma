@@ -12,7 +12,11 @@
 #include <vector>
 #include <cstdint>
 #include <fstream>
+#include <algorithm>
 #include <cstring>
+#include <cstdlib>
+#include <new>
+#include <sys/mman.h>
 
 #include "ghidra/BinaryLoader.h"
 #include "ghidra/ProgramDB.h"
@@ -118,6 +122,36 @@ static std::vector<uint8_t> buildForwarderPE() {
     return b;
 }
 
+// While guardedSize is set, a new allocation of that size ends at an unreadable
+// page, so a read past the loaded file crashes instead of passing unnoticed.
+static size_t guardedSize = 0;
+static void* guardedBlock = nullptr;
+static const size_t PAGE = 4096;
+
+void* operator new(size_t size) {
+    if (size == guardedSize && !guardedBlock) {
+        const size_t body = (size + PAGE - 1) / PAGE * PAGE;
+        void* map = mmap(nullptr, body + PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (map == MAP_FAILED) throw std::bad_alloc();
+        mprotect(static_cast<char*>(map) + body, PAGE, PROT_NONE);
+        guardedBlock = static_cast<char*>(map) + body - size;
+        return guardedBlock;
+    }
+    if (void* p = std::malloc(size ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept {
+    if (p && p == guardedBlock) {
+        const uintptr_t at = reinterpret_cast<uintptr_t>(p);
+        const size_t body = (guardedSize + PAGE - 1) / PAGE * PAGE;
+        guardedBlock = nullptr;
+        munmap(reinterpret_cast<void*>(at + guardedSize - body), body + PAGE);
+        return;
+    }
+    std::free(p);
+}
+void operator delete(void* p, size_t) noexcept { operator delete(p); }
+
 struct TestProgram {
     GenericAddressSpace ramSpace;
     GenericAddressSpace constSpace;
@@ -149,7 +183,166 @@ struct TestProgram {
     }
 };
 
+// Load and map `image`; -1: the loader refused it, else the bytes held in memory.
+// `blocks` receives (start address, holds bytes) of each block.
+static long long mapPE(const std::vector<uint8_t>& image, std::vector<std::pair<uint64_t, bool>>* blocks = nullptr) {
+    const char* path = "pe_bounds.tmp";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(image.data()),
+                                                static_cast<std::streamsize>(image.size()));
+    long long held = -1;
+    {
+        auto loader = createLoader();
+        guardedSize = image.size();
+        const bool ok = loader->load(path);
+        if (ok) {
+            TestProgram program;
+            if (loader->populateProgram(&program.prog)) {
+                held = 0;
+                for (auto* block : program.prog.getMemory()->getBlocks()) {
+                    if (block->isInitialized()) held += block->getSize();
+                    if (blocks) blocks->push_back({block->getStart().getOffset(), block->isInitialized()});
+                }
+            }
+        }
+    }
+    guardedSize = 0;
+    std::remove(path);
+    return held;
+}
+
+static void testBounds() {
+    std::vector<uint8_t> b(64, 0);       // hand_pe_lfanew_wrap
+    putU16(b, 0, 0x5A4D);
+    putU32(b, 0x3C, 0xFFFFFFF0);
+    TEST("e_lfanew + 24 that wraps is refused", mapPE(b) == -1);
+
+    b.assign(88, 0);                     // hand_pe32_opt0_exact
+    putU16(b, 0, 0x5A4D);
+    putU32(b, 0x3C, 0x40);
+    putU32(b, 0x40, 0x00004550);
+    putU16(b, 0x44, 0x14C);
+    TEST("a file that ends before the optional header loads", mapPE(b) == 0);
+
+    const auto good = buildForwarderPE();
+    for (size_t n = 64; n < good.size(); ++n)
+        mapPE(std::vector<uint8_t>(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(n)));
+    TEST("every truncation of the file stays inside it", true);
+
+    const long long limit = (256LL << 20) + 2 * static_cast<long long>(good.size());
+    b = good;
+    putU32(b, 0x150, 0xFFFFFFFF);        // VirtualSize
+    std::vector<std::pair<uint64_t, bool>> blocks;
+    long long held = mapPE(b, &blocks);
+    TEST("a 4 GiB VirtualSize holds no 4 GiB", held >= 0 && held <= limit);
+    auto has = [&](uint64_t va, bool bytes) {
+        return std::find(blocks.begin(), blocks.end(), std::make_pair(va, bytes)) != blocks.end();
+    };
+    TEST("its file part is in memory, its zero tail holds no bytes",
+         has(0x140001000, true) && has(0x140001200, false));
+    putU32(b, 0x150, 0x80);
+    putU32(b, 0x158, 0xFFFFFFFF);        // SizeOfRawData
+    held = mapPE(b);
+    TEST("a 4 GiB SizeOfRawData holds no 4 GiB", held >= 0 && held <= limit);
+
+    // 60 sections of 16 MiB each: only their sum is too large.
+    b = good;
+    b.resize(0x1000, 0);
+    putU16(b, 0x46, 60);
+    for (size_t i = 0; i < 60; ++i) {
+        std::memcpy(b.data() + 0x148 + 40 * i, ".bss", 4);
+        putU32(b, 0x150 + 40 * i, 16u << 20);
+        putU32(b, 0x154 + 40 * i, 0x1000 + static_cast<uint32_t>(i) * (16u << 20));
+    }
+    held = mapPE(b);
+    TEST("the sum of the sections is bounded", held >= 0 && held <= (256LL << 20) + 2 * 0x1000);
+
+    // A .bss that leaves 256 bytes of the budget, then a section with file bytes.
+    b = good;
+    b.resize(0x1000, 0);
+    putU16(b, 0x46, 2);
+    std::memcpy(b.data() + 0x148, ".bss", 5);
+    putU32(b, 0x150, (256u << 20) + 0x1000 - 0x100);
+    putU32(b, 0x158, 0);
+    std::memcpy(b.data() + 0x170, ".text", 5);
+    putU32(b, 0x178, 0x800);
+    putU32(b, 0x17C, 0x20000000);
+    putU32(b, 0x180, 0x800);
+    putU32(b, 0x184, 0x800);
+    putU32(b, 0xC8, 0);
+    blocks.clear();
+    held = mapPE(b, &blocks);
+    TEST("a large .bss does not take the memory of file bytes",
+         has(0x160000000, true) && held <= (256LL << 20) + 2 * 0x1000);
+
+    b = good;
+    putStr(b, 0x240, "Normal Func");     // an export
+    putStr(b, 0x250, "KER NEL32.dll");   // the library of the forwarder
+    putStr(b, 0x270, "NT DLL.Rtl Heap"); // its target
+    bool loads = false;
+    try { loads = mapPE(b) > 0; } catch (const std::exception& e) { std::cout << e.what() << "\n"; }
+    guardedSize = 0;
+    TEST("whitespace in export names does not stop the load", loads);
+
+    // 4000 import descriptors that share one array of 3000 thunks.
+    b = good;
+    b.resize(0x200 + 0x20000, 0);
+    putU32(b, 0xC8, 0);                  // no exports
+    putU32(b, 0xD0, 0x1000);             // import directory (opt+120)
+    putU32(b, 0x150, 0x20000);
+    putU32(b, 0x158, 0x20000);
+    for (uint32_t i = 0; i < 4000; ++i) {
+        putU32(b, 0x200 + 20 * i, 0x15000);       // ILT
+        putU32(b, 0x200 + 20 * i + 12, 0x1D000);  // name
+        putU32(b, 0x200 + 20 * i + 16, 0x15000);  // IAT
+    }
+    for (uint32_t i = 0; i < 3000; ++i) putU64(b, 0x14200 + 8 * i, 0x1D010);
+    putStr(b, 0x1C200, "a.dll");
+    putStr(b, 0x1C212, "f");
+    std::ofstream("pe_bounds.tmp", std::ios::binary).write(reinterpret_cast<const char*>(b.data()),
+                                                           static_cast<std::streamsize>(b.size()));
+    auto loader = createLoader();
+    const bool loaded = loader->load("pe_bounds.tmp");
+    std::remove("pe_bounds.tmp");
+    const size_t imports = loader->getImports().size();
+    TEST("shared thunk arrays do not multiply the imports",
+         loaded && imports >= 3000 && imports <= b.size() / 4);
+
+    // One 40000-byte library name, copied into each of 3000 imports.
+    auto nameBytes = [&](const std::vector<uint8_t>& image) {
+        std::ofstream("pe_names.tmp", std::ios::binary).write(reinterpret_cast<const char*>(image.data()),
+                                                              static_cast<std::streamsize>(image.size()));
+        auto l = createLoader();
+        size_t bytes = l->load("pe_names.tmp") ? 0 : SIZE_MAX;
+        std::remove("pe_names.tmp");
+        for (const auto& i : l->getImports()) bytes += i.libraryName.size() + i.functionName.size();
+        for (const auto& e : l->getExports()) bytes += e.name.size() + e.dllName.size() + e.forwarderString.size();
+        return bytes;
+    };
+    std::memset(b.data() + 0x200, 0, 0x14000);
+    putU32(b, 0x200, 0x15000);
+    putU32(b, 0x200 + 12, 0x2000);
+    putU32(b, 0x200 + 16, 0x15000);
+    std::memset(b.data() + 0x1200, 'L', 40000);
+    const size_t nameLimit = 5 * b.size() + (1 << 20);
+    size_t names = nameBytes(b);
+    TEST("a long library name does not multiply the file", names >= 40000 && names <= nameLimit);
+
+    // 3000 exports of one 40000-byte name.
+    putU32(b, 0xD0, 0);
+    putU32(b, 0xC8, 0x1000);
+    std::memset(b.data() + 0x200, 0, 40);
+    putU32(b, 0x20C, 0x2000);            // DLL name
+    putU32(b, 0x218, 3000);              // NumberOfNames
+    putU32(b, 0x21C, 0x15000);           // functions
+    putU32(b, 0x220, 0xF000);            // names
+    putU32(b, 0x224, 0x1D800);           // ordinals, all 0
+    for (uint32_t i = 0; i < 3000; ++i) putU32(b, 0xE200 + 4 * i, 0x2000);
+    names = nameBytes(b);
+    TEST("a long export name does not multiply the file", names >= 40000 && names <= nameLimit);
+}
+
 int main() {
+    testBounds();
     const std::string path = "test_pe_forwarder.bin";
     {
         std::ofstream out(path, std::ios::binary);
