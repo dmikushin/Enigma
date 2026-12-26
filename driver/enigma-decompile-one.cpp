@@ -26,6 +26,9 @@
 #include <ghidra/ProgramDB.h>
 #include <ghidra/TaskMonitor.h>
 
+#include <error.hh>
+#include <marshal.hh>
+
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
@@ -221,6 +224,9 @@ int main(int argc, char** argv) {
     // Several analyzers report on std::cout; only the C text may appear there.
     std::streambuf* const output = std::cout.rdbuf(std::cerr.rdbuf());
     int status = 1;
+    const auto fail = [&](const std::string& reason) {
+        std::cerr << "enigma-decompile-one: " << argv[1] << " at " << argv[2] << ": " << reason << "\n";
+    };
     try {
         useInstalledSpecifications();
         const std::string text = decompileOne(argv[1], offset);
@@ -229,7 +235,13 @@ int main(int argc, char** argv) {
         status = std::cout ? 0 : 1;
         if (status) std::cerr << "enigma-decompile-one: cannot write to standard output\n";
     } catch (const std::exception& e) {
-        std::cerr << "enigma-decompile-one: " << argv[1] << " at " << argv[2] << ": " << e.what() << "\n";
+        fail(e.what());
+    } catch (const ghidra_decompiler::LowlevelError& e) { // the decompiler's errors are not std::exceptions
+        fail("decompiler error: " + e.explain);
+    } catch (const ghidra_decompiler::DecoderError& e) {
+        fail("the decompiler cannot read its specification files: " + e.explain);
+    } catch (...) {
+        fail("unknown exception");
     }
     std::cout.rdbuf(output);
     return status;

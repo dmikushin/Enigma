@@ -945,7 +945,8 @@ void OperandSymbol::defineOperand(TripleSymbol *tri)
 OperandSymbol::~OperandSymbol(void)
 
 {
-  PatternExpression::release(localexp);
+  if (localexp != (OperandValue *)0)	// Null if decoding stopped before the body
+    PatternExpression::release(localexp);
   if (defexp != (PatternExpression *)0)
     PatternExpression::release(defexp);
 }

@@ -6,6 +6,7 @@ file(RELATIVE_PATH ENIGMA_DRIVER_SPECS_FROM_BIN
 
 add_executable(enigma-decompile-one enigma-decompile-one.cpp)
 target_link_libraries(enigma-decompile-one PRIVATE enigma_engine)
+target_include_directories(enigma-decompile-one SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/src/decompiler)
 target_compile_definitions(enigma-decompile-one PRIVATE
     ENIGMA_DRIVER_SPECS_FROM_BIN="${ENIGMA_DRIVER_SPECS_FROM_BIN}")
 enigma_apply_warning_policy(enigma-decompile-one)
@@ -21,6 +22,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_6
         -DNM=${CMAKE_NM}
         -DELF=$<TARGET_FILE:enigma_driver_sample>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/test/driver.cmake)
+    add_test(NAME enigma_driver_damaged_specs COMMAND ${CMAKE_COMMAND}
+        -DDRIVER=$<TARGET_FILE:enigma-decompile-one>
+        -DNM=${CMAKE_NM}
+        -DELF=$<TARGET_FILE:enigma_driver_sample>
+        -DSPECS=${ENIGMA_SLEIGH_DIR}/x86
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/damaged_specs
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/test/damaged_specs.cmake)
 endif()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/install.cmake)

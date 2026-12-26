@@ -624,9 +624,8 @@ void Architecture::postSpecFile(void)
 void Architecture::restoreFromSpec(DocumentStorage &store)
 
 {
-  unique_ptr<Translate> utrans(buildTranslator(store)); // Once language is described we can build translator
-  utrans->initialize(store);
-  Translate *newtrans = utrans.release();
+  Translate *newtrans = buildTranslator(store); // Once language is described we can build translator
+  newtrans->initialize(store);	// If this throws, the owner (SleighArchitecture::translators) still holds newtrans
   translate = newtrans;
   modifySpaces(newtrans);	// Give architecture chance to modify spaces, before copying
   copySpaces(newtrans);
