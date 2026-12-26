@@ -212,8 +212,10 @@ void AnalysisBridge::bridgeImports() {
         target = mapAddress(target);
         ghidra_decompiler::Address at(getCodeSpace(), target);
         if (globalScope->queryFunction(at)) continue;
-        globalScope->addFunction(at, symbol->getName());
+        ghidra_decompiler::Funcdata* fd = globalScope->addFunction(at, symbol->getName())->getFunction();
         symbolNames_[target] = symbol->getName();
+        applyLibraryPrototype(fd);
+        if (typeDB_ && typeDB_->isNoReturn(symbol->getName())) fd->getFuncProto().setNoReturn(true);
     }
 }
 
@@ -826,6 +828,53 @@ static std::string cleanImportName(const std::string& raw) {
     return name;
 }
 
+// Lock the prototype the TypeDatabase has for the name of the function.
+bool AnalysisBridge::applyLibraryPrototype(ghidra_decompiler::Funcdata* fd) {
+    if (!typeDB_) return false;
+    // Strip import name decorations for TypeDatabase lookup
+    std::string cleanName = cleanImportName(fd->getName());
+    if (cleanName.empty()) return false;
+
+    std::string returnTypeStr;
+    std::vector<std::string> paramTypes;
+    if (!typeDB_->getFunctionType(cleanName, returnTypeStr, paramTypes))
+        return false;
+
+    // Resolve return type
+    ghidra_decompiler::Datatype* retType = resolveTypeName(returnTypeStr);
+    if (!retType) return false;
+
+    // Resolve parameter types
+    std::vector<ghidra_decompiler::Datatype*> resolvedParams;
+    bool allResolved = true;
+    for (const auto& pt : paramTypes) {
+        ghidra_decompiler::Datatype* pdt = resolveTypeName(pt);
+        if (!pdt) { allResolved = false; break; }
+        resolvedParams.push_back(pdt);
+    }
+    if (!allResolved) return false;
+
+    // Build PrototypePieces
+    ghidra_decompiler::PrototypePieces pieces;
+    pieces.name = cleanName;
+    pieces.outtype = retType;
+    pieces.intypes = resolvedParams;
+    pieces.firstVarArgSlot = typeDB_->isVariadic(cleanName)
+        ? static_cast<int>(paramTypes.size()) : -1;
+
+    for (size_t i = 0; i < paramTypes.size(); i++)
+        pieces.innames.push_back("param_" + std::to_string(i + 1));
+
+    pieces.model = arch_->defaultfp;
+
+    try {
+        fd->getFuncProto().setPieces(pieces);
+    } catch (const ghidra_decompiler::LowlevelError&) {
+        return false;
+    }
+    return true;
+}
+
 void AnalysisBridge::bridgeImportSignatures() {
     if (!program_ || !arch_ || !typeDB_) return;
 
@@ -897,47 +946,7 @@ void AnalysisBridge::bridgeImportSignatures() {
                 continue;
         }
 
-        // Strip import name decorations for TypeDatabase lookup
-        std::string cleanName = cleanImportName(funcName);
-        if (cleanName.empty()) continue;
-
-        std::string returnTypeStr;
-        std::vector<std::string> paramTypes;
-        if (!typeDB_->getFunctionType(cleanName, returnTypeStr, paramTypes))
-            continue;
-
-        // Resolve return type
-        ghidra_decompiler::Datatype* retType = resolveTypeName(returnTypeStr);
-        if (!retType) continue;
-
-        // Resolve parameter types
-        std::vector<ghidra_decompiler::Datatype*> resolvedParams;
-        bool allResolved = true;
-        for (const auto& pt : paramTypes) {
-            ghidra_decompiler::Datatype* pdt = resolveTypeName(pt);
-            if (!pdt) { allResolved = false; break; }
-            resolvedParams.push_back(pdt);
-        }
-        if (!allResolved) continue;
-
-        // Build PrototypePieces
-        ghidra_decompiler::PrototypePieces pieces;
-        pieces.name = cleanName;
-        pieces.outtype = retType;
-        pieces.intypes = resolvedParams;
-        pieces.firstVarArgSlot = typeDB_->isVariadic(cleanName)
-            ? static_cast<int>(paramTypes.size()) : -1;
-
-        for (size_t i = 0; i < paramTypes.size(); i++)
-            pieces.innames.push_back("param_" + std::to_string(i + 1));
-
-        pieces.model = arch_->defaultfp;
-
-        try {
-            fd->getFuncProto().setPieces(pieces);
-            typeApplied++;
-        } catch (const ghidra_decompiler::LowlevelError&) {
-        }
+        if (applyLibraryPrototype(fd)) typeApplied++;
     }
 
     if (std::getenv("ENIGMA_DEBUG"))

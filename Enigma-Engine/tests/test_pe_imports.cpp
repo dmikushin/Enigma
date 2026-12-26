@@ -54,8 +54,9 @@ int main(int argc, char** argv) {
     if (opened)
         checkEntry("DecompInterface", compact(decomp.decompileFunction(Address(&ram, 0x1400010a2), nullptr).cCode));
 
-    if (argc > 1) {
-        std::string text, command = "'" + std::string(argv[1]) + "' -max-func 1 '" ENIGMA_PE_TEST "' 2>&1";
+    for (const std::string option : {"", " -no-bridge"}) {
+        if (argc < 2) break;
+        std::string text, command = "'" + std::string(argv[1]) + "'" + option + " -max-func 1 '" ENIGMA_PE_TEST "' 2>&1";
 #ifdef _WIN32
         FILE* tool = _popen(command.c_str(), "r");
 #else
@@ -70,7 +71,7 @@ int main(int argc, char** argv) {
 #endif
         }
         size_t start = text.find("void entry(");
-        checkEntry("enigma_decompile_full", compact(start == std::string::npos ? text : text.substr(start)));
+        checkEntry("enigma_decompile_full" + option, compact(start == std::string::npos ? text : text.substr(start)));
     }
     std::cout << passed << "/" << total << " tests passed\n";
     return passed == total ? 0 : 1;

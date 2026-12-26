@@ -23,6 +23,7 @@ namespace ghidra_decompiler {
 class Architecture;
 class AddrSpace;
 class Scope;
+class Funcdata;
 class Datatype;
 class TypeFactory;
 }
@@ -44,8 +45,9 @@ public:
         const std::function<uint64_t(uint64_t)>& mapAddress);
     void bridgeTypes();
 
-    /// Register the imports of a PE file as functions, where calls through its
-    /// import address table arrive once the table's constant entries are folded
+    /// Register the imports of a PE file as functions, with their library prototype and
+    /// no-return flag, where calls through its import address table arrive once the
+    /// table's constant entries are folded. Needs only the loaded file, no analysis.
     void bridgeImports();
 
     /// Lock the prototypes that debug information or the user declared
@@ -79,6 +81,7 @@ private:
     ghidra_decompiler::Scope* getGlobalScope() const;
     ghidra_decompiler::Datatype* toDecompilerDatatype(DataType* dt);
     ghidra_decompiler::Datatype* resolveTypeName(const std::string& typeName);
+    bool applyLibraryPrototype(ghidra_decompiler::Funcdata* fd);
 };
 
 } // namespace ghidra
