@@ -13,6 +13,7 @@
 #include "ghidra/ProgramDB.h"
 #include "ghidra/Memory.h"
 #include "ghidra/SymbolTable.h"
+#include "ghidra/SymbolUtilities.h"
 #include "ghidra/FunctionManager.h"
 #include "ghidra/AddressFactory.h"
 #include "ghidra/AddressSpace.h"
@@ -436,7 +437,8 @@ public:
             for (const auto& p : phdrs_) {
                 if (p.type != 1 || p.offset != 0 || p.filesz == 0) continue; // PT_LOAD
                 hdrVa = p.vaddr;
-                hdrSize = std::min(hdrEnd, p.filesz);
+                // A segment at the end of the address space must not wrap around.
+                hdrSize = std::min({hdrEnd, p.filesz, UINT64_MAX - hdrVa});
                 break;
             }
             for (const auto& section : sections_) {
@@ -558,7 +560,7 @@ public:
                 block = mem->createInitializedBlock(blockName, startAddr,
                     static_cast<long long>(bytes.size()), false);
                 if (block) {
-                    mem->setBytes(startAddr, bytes.data(), static_cast<int>(bytes.size()));
+                    block->putBytes(startAddr, bytes.data(), static_cast<int>(bytes.size()));
                 }
             } else {
                 block = mem->createUninitializedBlock(blockName, startAddr,
@@ -583,8 +585,16 @@ public:
                 Address entryAddr(ramSpace, static_cast<int64_t>(sym.address));
                 uint64_t bodyEnd = sym.size > 0 ? sym.address + sym.size - 1 : sym.address;
                 Address endAddr(ramSpace, static_cast<int64_t>(bodyEnd));
-                AddressSet body(entryAddr, endAddr);
-                funcMgr->createFunction(sym.name, entryAddr, body, SourceType::IMPORTED);
+                // st_size is untrusted: an extent that leaves the block, or runs
+                // into another function, is replaced by the entry alone. An entry
+                // inside another function (also an alias of it) gets no function.
+                MemoryBlock* block = mem->getBlock(entryAddr);
+                if (!block || endAddr < entryAddr || !block->contains(endAddr)) endAddr = entryAddr;
+                const std::string name = symbolName(sym.name);
+                if (!funcMgr->createFunction(name, nullptr, entryAddr, AddressSet(entryAddr, endAddr),
+                                             SourceType::IMPORTED))
+                    funcMgr->createFunction(name, nullptr, entryAddr, AddressSet(entryAddr, entryAddr),
+                                            SourceType::IMPORTED);
                 // GP-6766: STO_MIPS16 functions decode with 16-bit tables
                 // (SLEIGH MIPS16e via ISA_MODE context; native Capstone
                 // decodes them as microMIPS - lengths plausible, names differ).
@@ -604,9 +614,9 @@ public:
             Address symAddr(ramSpace, static_cast<int64_t>(sym.address));
             if (!mem->getBlock(symAddr)) continue;
             if (formatName_ == "COFF") {
-                symTable->createLabel(symAddr, sym.name, SourceType::IMPORTED);
+                symTable->createLabel(symAddr, symbolName(sym.name), SourceType::IMPORTED);
             } else if (formatName_ == "ELF" && sym.elfSymbolType == 1 && !sym.name.empty()) {  // STT_OBJECT
-                Symbol* object = symTable->createLabel(symAddr, sym.name, SourceType::IMPORTED);
+                Symbol* object = symTable->createLabel(symAddr, symbolName(sym.name), SourceType::IMPORTED);
                 if (object) object->setSymbolType(SymbolType::GLOBAL_VARIABLE);
             }
         }
@@ -614,7 +624,7 @@ public:
         for (const auto& imp : imports_) {
             if (imp.address > 0) {
                 Address impAddr(ramSpace, static_cast<int64_t>(imp.address));
-                symTable->createLabel(impAddr, imp.functionName, SourceType::IMPORTED);
+                symTable->createLabel(impAddr, symbolName(imp.functionName), SourceType::IMPORTED);
             }
         }
 
@@ -682,18 +692,18 @@ public:
                         functionImports.find(imp.functionName) == functionImports.end())
                         continue;
                     const std::string library = imp.libraryName.empty()
-                        ? "(unknown)" : imp.libraryName;
-                    ExternalLocation* externalLocation = externalAddressFor(
-                        library, imp.functionName);
+                        ? "(unknown)" : symbolName(imp.libraryName);
+                    const std::string name = symbolName(imp.functionName);
+                    ExternalLocation* externalLocation = externalAddressFor(library, name);
                     if (!externalLocation) continue;
                     externalNames.insert(imp.functionName);
                     Address imageAddress(ramSpace, static_cast<int64_t>(imp.address));
-                    elfSymbols->createLabel(imageAddress, imp.functionName,
+                    elfSymbols->createLabel(imageAddress, name,
                                             SourceType::IMPORTED);
                     elfExternals->addExternalLocation(
-                        library, imp.functionName, externalLocation->getAddress(),
+                        library, name, externalLocation->getAddress(),
                         externalLocation->getSymbolID(),
-                        imp.functionName, true);
+                        name, true);
                 }
 
                 // Some linkers resolve a PLT JUMP_SLOT relocation to a
@@ -713,7 +723,7 @@ public:
         for (const auto& exp : exports_) {
             if (exp.address > 0) {
                 Address expAddr(ramSpace, static_cast<int64_t>(exp.address));
-                symTable->createLabel(expAddr, exp.name, SourceType::IMPORTED);
+                symTable->createLabel(expAddr, symbolName(exp.name), SourceType::IMPORTED);
                 continue;
             }
             if (!exp.isForwarder || exp.forwarderString.empty()) continue;
@@ -728,6 +738,9 @@ public:
                 symName = exp.forwarderString;
             }
             if (libName.empty() || symName.empty()) continue;
+            libName = symbolName(libName);
+            symName = symbolName(symName);
+            const std::string exportName = symbolName(exp.name);
 
             if (!externalSpace) {
                 externalSpace =
@@ -772,23 +785,23 @@ public:
             if (!target) continue;
 
             // Thunk: the forwarded export itself, in the exporting DLL's library.
-            std::string thunkLib = exp.dllName.empty() ? "UNKNOWN" : exp.dllName;
+            std::string thunkLib = exp.dllName.empty() ? "UNKNOWN" : symbolName(exp.dllName);
             if (externals) {
-                if (ExternalLocation* el = externals->getExternalLocation(thunkLib, exp.name)) {
+                if (ExternalLocation* el = externals->getExternalLocation(thunkLib, exportName)) {
                     if (funcMgr->getFunctionAt(el->getAddress())) continue;
                 }
             }
             Address thunkAddr(externalSpace, static_cast<int64_t>(nextExternalOffset++));
             Namespace* thunkNs = ensureLibrary(thunkLib);
             long thunkSymId = nextExternalSymbolId++;
-            symTable->createExternalSymbol(thunkSymId, exp.name, thunkAddr, thunkNs,
+            symTable->createExternalSymbol(thunkSymId, exportName, thunkAddr, thunkNs,
                                            SourceType::IMPORTED, true);
             if (externals) {
-                externals->addExternalLocation(thunkLib, exp.name, thunkAddr, thunkSymId,
+                externals->addExternalLocation(thunkLib, exportName, thunkAddr, thunkSymId,
                                                exp.forwarderString, true);
             }
             AddressSet body(thunkAddr, thunkAddr);
-            Function* thunk = funcMgr->createFunction(exp.name, thunkAddr, body,
+            Function* thunk = funcMgr->createFunction(exportName, thunkAddr, body,
                                                       SourceType::IMPORTED);
             if (thunk) {
                 thunk->setExternal(true);
@@ -825,6 +838,11 @@ public:
     }
 
 private:
+    // A name as the symbol table accepts it; Ghidra's replacement for the rest.
+    static std::string symbolName(const std::string& name) {
+        return SymbolUtilities::replaceInvalidChars(name, true);
+    }
+
     static constexpr uint64_t INVALID_FILE_OFFSET = std::numeric_limits<uint64_t>::max();
 
     void reset() {

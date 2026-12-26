@@ -274,6 +274,15 @@ static void testBounds() {
     TEST("a large .bss does not take the memory of file bytes",
          has(0x160000000, true) && held <= (256LL << 20) + 2 * 0x1000);
 
+    b = good;
+    putStr(b, 0x240, "Normal Func");     // an export
+    putStr(b, 0x250, "KER NEL32.dll");   // the library of the forwarder
+    putStr(b, 0x270, "NT DLL.Rtl Heap"); // its target
+    bool loads = false;
+    try { loads = mapPE(b) > 0; } catch (const std::exception& e) { std::cout << e.what() << "\n"; }
+    guardedSize = 0;
+    TEST("whitespace in export names does not stop the load", loads);
+
     // 4000 import descriptors that share one array of 3000 thunks.
     b = good;
     b.resize(0x200 + 0x20000, 0);

@@ -25,6 +25,8 @@
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/Memory.h"
 #include "ghidra/SymbolTable.h"
+#include "ghidra/FunctionManager.h"
+#include "ghidra/Function.h"
 #include "ghidra/ElfAnalyzer.h"
 #include "ghidra/TaskMonitor.h"
 #include "ghidra/MessageLog.h"
@@ -423,6 +425,50 @@ static void testLongNames() {
     TEST("shared short names are all kept", load(b, "elf_short_names.tmp")->getSymbols().size() == count);
 }
 
+// Names and function extents that the program cannot hold must not stop the load.
+static void testBadSymbols() {
+    auto b = buildELF(0, 3, 0x388);      // plus a symbol table and its names
+    b.resize(0x1800, 0);
+    const size_t sym = 0x1600, str = 0x1700, table = 0x1400;
+    put(b, 0x3C, 6, 2);
+    std::memcpy(b.data() + str, "\0a b\0outer\0inner\0next\0o\tbject\0huge", 35);
+    auto add = [&](int i, uint32_t name, uint8_t info, uint64_t value, uint64_t size) {
+        const size_t o = sym + 24 * static_cast<size_t>(i);
+        put(b, o, name, 4); b[o + 4] = info; put(b, o + 6, 1, 2); put(b, o + 8, value, 8); put(b, o + 16, size, 8);
+    };
+    add(1, 1, 0x12, 0x388, 2);            // "a b"
+    add(2, 5, 0x12, 0x38A, 4);            // outer
+    add(3, 11, 0x12, 0x38C, 1);           // inner, inside outer
+    add(4, 17, 0x12, 0x390, 0x100);       // next, larger than .text
+    add(5, 22, 0x11, 0x2000, 8);          // object with a tab
+    add(6, 30, 0x12, 0x391, uint64_t{1} << 63);  // huge
+    put(b, table + 4 * 64 + 4, 2, 4);     // SHT_SYMTAB
+    put(b, table + 4 * 64 + 24, sym, 8);
+    put(b, table + 4 * 64 + 32, 7 * 24, 8);
+    put(b, table + 4 * 64 + 40, 5, 4);
+    put(b, table + 5 * 64 + 4, 3, 4);     // SHT_STRTAB
+    put(b, table + 5 * 64 + 24, str, 8);
+    put(b, table + 5 * 64 + 32, 35, 8);
+    put(b, 64 + 2 * 56, 1, 4);            // a third PT_LOAD maps the header at 2^64 - 1
+    put(b, 64 + 2 * 56 + 8, 0, 8);
+    put(b, 64 + 2 * 56 + 16, UINT64_MAX, 8);
+    put(b, 64 + 8, 0x388, 8);             // and the first one no longer does
+    put(b, 64 + 16, 0x388, 8);
+    AddressSpace* ram = nullptr;
+    std::unique_ptr<ProgramDB> p;
+    try { p = populate(b, "elf_bad_symbols.tmp", ram); } catch (const std::exception& e) { std::cout << e.what() << "\n"; }
+    TEST("bad symbols do not stop the load", p != nullptr);
+    auto name = [&](uint64_t va) {
+        auto* f = p ? p->getFunctionManager()->getFunctionAt(Address(ram, va)) : nullptr;
+        return f ? f->getName() : std::string();
+    };
+    TEST("whitespace in a function name is replaced", name(0x388) == "a_b");
+    TEST("whitespace in a label is replaced", p && p->getSymbolTable()->hasSymbol(Address(ram, 0x2000)));
+    TEST("a function inside another one is skipped", name(0x38A) == "outer" && name(0x38C).empty());
+    TEST("a size beyond the section is not taken for the extent",
+         name(0x390) == "next" && name(0x391) == "huge");
+}
+
 int main() {
     std::cout << "=== ELF Image Base Tests ===\n";
     const auto pieImage = buildELF(0, 3, 0x388);
@@ -442,6 +488,7 @@ int main() {
     testHeaderBlock();
     testManyBlocks();
     testLongNames();
+    testBadSymbols();
 
     auto exec = load(buildELF(0x400000, 2, 0x400388), "elf_base_exec.tmp");
     checkImage("EXEC", *exec, 0x400000);
