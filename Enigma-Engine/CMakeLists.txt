@@ -875,11 +875,13 @@ enigma_apply_warning_policy(enigma_rebuild_fks_index)
 # test_binaries/. Both are produced by the Windows toolchain/corpus setup.
 set(ENIGMA_TEST_PE "" CACHE FILEPATH "PE binary used by self-loading tests on non-Windows hosts")
 if(NOT WIN32 AND NOT ENIGMA_TEST_PE)
+    # Ghidra's samples come first: they are PE32 with resources and hundreds of
+    # functions. The checked-in PE32+ is tiny and serves where Ghidra is absent.
     foreach(candidate
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/pe_test.bin"
         "$ENV{GHIDRA_DIR}/docs/GhidraClass/ExerciseFiles/WinhelloCPP/WinHelloCPP.exe"
         "/opt/ghidra/docs/GhidraClass/ExerciseFiles/WinhelloCPP/WinHelloCPP.exe"
-        "/opt/ghidra/docs/GhidraClass/ExerciseFiles/VersionTracking/WallaceSrc.exe")
+        "/opt/ghidra/docs/GhidraClass/ExerciseFiles/VersionTracking/WallaceSrc.exe"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/pe_test.bin")
         if(EXISTS "${candidate}")
             set(ENIGMA_TEST_PE "${candidate}" CACHE FILEPATH "PE binary used by self-loading tests" FORCE)
             break()
