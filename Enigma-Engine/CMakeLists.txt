@@ -362,6 +362,12 @@ add_executable(enigma_test_demangled_name tests/test_demangled_name.cpp)
 target_link_libraries(enigma_test_demangled_name PRIVATE enigma_engine)
 enigma_apply_warning_policy(enigma_test_demangled_name)
 add_test(NAME enigma_test_demangled_name COMMAND enigma_test_demangled_name)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # malloc_usable_size
+    add_executable(enigma_test_freed_memory tests/test_freed_memory.cpp)
+    target_link_libraries(enigma_test_freed_memory PRIVATE enigma_engine ${CAPSTONE_LIBRARY})
+    enigma_apply_warning_policy(enigma_test_freed_memory)
+    add_test(NAME enigma_test_freed_memory COMMAND enigma_test_freed_memory ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/onefunc.elf)
+endif()
 
 # Flow into absent memory, through DecompInterface and enigma_decompile_full
 add_executable(enigma_test_unmapped_flow tests/test_unmapped_flow.cpp)

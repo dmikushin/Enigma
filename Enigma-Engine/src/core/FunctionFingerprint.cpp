@@ -42,7 +42,7 @@ bool isArm64Program(Program* program) {
 // Disassemble up to maxInstr instructions from entry point using Capstone.
 struct CsInstr {
     std::string mnemonic;
-    const uint8_t* bytes;
+    const uint8_t* bytes; // in the buffer given to capstoneDisassemble()
     int length;
 };
 
@@ -63,7 +63,7 @@ std::vector<CsInstr> capstoneDisassemble(const uint8_t* codeBuf, int bytesRead,
     for (size_t i = 0; i < count; i++) {
         CsInstr ci;
         ci.mnemonic = insns[i].mnemonic;
-        ci.bytes = insns[i].bytes;
+        ci.bytes = codeBuf + (insns[i].address - baseAddr); // insns is freed below
         ci.length = static_cast<int>(insns[i].size);
         result.push_back(ci);
     }
