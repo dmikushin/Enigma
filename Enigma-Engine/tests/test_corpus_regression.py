@@ -123,12 +123,9 @@ for name in ("x64_dyn.elf", "arm_dyn.elf", "ppc_dyn.elf", "mips_dyn.elf"):
     run_corpus_test(name, ["-all", "-max-func", "50", elf], expected, timeout=120)
 
 # === PE binary corpus test ===
-ldr_exe = os.path.join(ENGINE_ROOT, "build-cmake", "enigma_test_loader.exe")
-if os.path.exists(ldr_exe):
-    expected = os.path.join(EXPECTED, "pe_test.bin.c")
-    run_corpus_test("pe_test.bin", ["-max-func", "5", ldr_exe], expected, timeout=120)
-else:
-    print("  [SKIP] pe_test.bin: enigma_test_loader.exe not found")
+# The input is checked in (source: tests/data/pe_test.c), like every other one.
+expected = os.path.join(EXPECTED, "pe_test.bin.c")
+run_corpus_test("pe_test.bin", ["-max-func", "5", corpus_bin("pe_test.bin")], expected, timeout=120)
 
 # === Regeneration helper ===
 print("\nTo regenerate expected outputs, run this from the project root:")

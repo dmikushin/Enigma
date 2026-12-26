@@ -69,10 +69,7 @@ regen("aarch64_pie_dyn.elf", ["-all", "-max-func", "50", corpus_bin("aarch64_pie
 for name in ("x64_dyn.elf", "arm_dyn.elf", "ppc_dyn.elf", "mips_dyn.elf"):
     regen(name, ["-all", "-max-func", "50", corpus_bin(name)], timeout=120)
 
-ldr_exe = os.path.join(ENGINE_ROOT, "build-cmake", "enigma_test_loader.exe")
-if os.path.exists(ldr_exe):
-    regen("pe_test.bin", ["-max-func", "5", ldr_exe], timeout=120)
-else:
-    print("  [SKIP] pe_test.bin: enigma_test_loader.exe not found")
+# Small x86-64 PE built from tests/data/pe_test.c.
+regen("pe_test.bin", ["-max-func", "5", corpus_bin("pe_test.bin")], timeout=120)
 
 print("Done. Expected outputs regenerated.")
