@@ -145,11 +145,13 @@ public:
  */
 class DefaultMemory : public Memory {
 private:
-    std::vector<std::unique_ptr<DefaultMemoryBlock>> blocks_;
+    // Keyed by start address: loaders create a block and fill it at once, so an
+    // insertion must not cost the next lookup a sort of all blocks.
+    std::multimap<Address, std::unique_ptr<DefaultMemoryBlock>> blocks_;
     bool bigEndian_;
-    mutable int lastFoundIndex_ = -1;
-    mutable int blocksSorted_ = -1;
-    int findBlockIndex(const Address& addr);
+    DefaultMemoryBlock* lastFound_ = nullptr;
+    DefaultMemoryBlock* insertBlock(std::unique_ptr<DefaultMemoryBlock> block);
+    template <class Match> bool removeIf(Match match);
 
 public:
     explicit DefaultMemory(bool bigEndian = true);

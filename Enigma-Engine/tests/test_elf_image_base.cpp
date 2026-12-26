@@ -8,6 +8,8 @@
  * The fixtures keep zeros in the RELA slots (as lld does), so the pointers can
  * only come from the relocation tables.
  */
+#include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -322,6 +324,34 @@ static void testHeaderBlock() {
          p && analyze(*p) == 1 && p->getSymbolTable()->hasSymbol(Address(ram, 0x2305100)));
 }
 
+// A section table can hold 65535 entries, and the loader writes each block as
+// soon as it has created it.
+static void testManyBlocks() {
+    GenericAddressSpace ram("ram", 64, AddressSpace::TYPE_RAM, 1);
+    DefaultMemory mem(false);
+    const int n = 32768;
+    auto at = [&](int i) { return Address(&ram, 0x1000 + int64_t{16} * i); };
+    const auto start = std::chrono::steady_clock::now();
+    int created = 0;
+    for (; created < n; ++created) {
+        if (std::chrono::steady_clock::now() - start > std::chrono::seconds(20)) break;
+        const int i = (created * 7919) % n;       // every index once, out of order
+        const uint8_t value = static_cast<uint8_t>(i);
+        mem.createInitializedBlock("b", at(i), 16, false);
+        mem.setBytes(at(i), &value, 1);
+    }
+    TEST("32768 blocks are created and written in 20 seconds", created == n);
+    bool found = created == n;
+    for (int i = 0; found && i < n; ++i)
+        found = mem.getByte(at(i)) == static_cast<uint8_t>(i) && mem.getBlock(at(i))->getStart() == at(i);
+    TEST("each block is found at its address", found);
+    const auto blocks = mem.getBlocks();
+    TEST("blocks are in address order", std::is_sorted(blocks.begin(), blocks.end(),
+         [](MemoryBlock* a, MemoryBlock* b) { return a->getStart() < b->getStart(); }));
+    TEST("a removed block is not found",
+         created == n && mem.removeBlock(mem.getBlock(at(5))) && !mem.getBlock(at(5)) && mem.getBlock(at(6)));
+}
+
 int main() {
     std::cout << "=== ELF Image Base Tests ===\n";
     const auto pieImage = buildELF(0, 3, 0x388);
@@ -339,6 +369,7 @@ int main() {
     testSizes(pieImage);
     testSymtabWrap();
     testHeaderBlock();
+    testManyBlocks();
 
     auto exec = load(buildELF(0x400000, 2, 0x400388), "elf_base_exec.tmp");
     checkImage("EXEC", *exec, 0x400000);
