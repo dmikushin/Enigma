@@ -1,4 +1,4 @@
-// Malformed Mach-O files: every read stays inside the file, and memory and time
+// Malformed Mach-O and COFF files: every read stays inside the file, and memory and time
 // stay in proportion to its size.
 //
 // Each check runs in its own process, so a crash fails that check alone. The loader is compiled with
@@ -151,6 +151,29 @@ static void chains(Bytes& b, size_t at, uint32_t segments, uint16_t pageSize, ui
     b.resize((b.size() + 7) / 8 * 8); // the guarded copy is then aligned
 }
 
+struct CoffSection { std::string name; uint32_t size, offset, relocations, count; };
+
+static Bytes coff(const std::vector<CoffSection>& sections, uint32_t symbols, uint32_t count, size_t size) {
+    Bytes b;
+    b.add(0x8664, 2).add(sections.size(), 2).add(0, 4).add(symbols, 4).add(count, 4).add(0, 4);
+    for (const auto& s : sections) {
+        b.text(s.name, 8).add(0, 8).add(s.size, 4).add(s.offset, 4).add(s.relocations, 4).add(0, 4);
+        b.add(s.count, 2).add(0, 2).add(0x60000020, 4);
+    }
+    if (b.size() < size) b.resize(size);
+    return b;
+}
+static Bytes archive(const std::string& memberSize, const std::string& member) {
+    Bytes b;
+    b += "!<arch>\n";
+    std::string header = "a.obj/";
+    header.resize(48, ' ');
+    header += memberSize;
+    header.resize(58, ' ');
+    b += header + "`\n" + member;
+    return b;
+}
+
 // ---- loading them ----
 static std::string path;
 
@@ -300,10 +323,46 @@ static void dyldChecks() {
     });
 }
 
+static void coffChecks() {
+    check("COFF: a symbol table that leaves the file", [] {
+        return load(coff({{".text", 16, 0x100, 0, 0}}, PAGE - 10, 1, PAGE)) != nullptr;
+    });
+    check("COFF: 2^32 - 1 symbols", [] { return staysSmall(coff({{".text", 16, 0x100, 0, 0}}, 0x200, 0xFFFFFFFF, PAGE)); });
+    check("COFF: a section of 4 GiB keeps the bytes that exist", [] {
+        Bytes b = coff({{".text", 0xFFFFFFFF, 0x800, 0, 0}}, 0, 0, PAGE);
+        b.at(0x800, 0xC3, 1);
+        auto l = load(b);
+        return l && Mapped(l.get()).holds(0, 0xC3);
+    });
+    check("COFF: 4000 symbols of one 100000-byte name", [] {
+        Bytes b = coff({{".text", 16, 0x100, 0, 0}}, 0x200, 4000, 0x12000);
+        for (int i = 0; i < 4000; ++i)
+            b.at(0x204 + 18 * i, 0x12000, 4).at(0x208 + 18 * i, i, 4).at(0x20C + 18 * i, 1, 2).at(0x210 + 18 * i, 2, 1);
+        b.append(100000, 'n');
+        return staysSmall(b);
+    });
+    check("COFF: 200 sections of one 1000000-byte name", [] {
+        Bytes b = coff(std::vector<CoffSection>(200, {"/32768", 16, 0x100, 0, 0}), 0, 0, 0x8000);
+        b.append(1000000, 'n');
+        return staysSmall(b);
+    });
+    for (const char* size : {"-60", "-1"})
+        check(std::string("COFF archive: a member of ") + size + " bytes", [size] {
+            Bytes member = coff({{".text", 16, 0x100, 0, 0}}, 0xF000, 1, PAGE);
+            load(archive(size, member));
+            return true;
+        });
+    check("COFF archive: 60000 sections share 65535 relocations", [] {
+        Bytes member = coff(std::vector<CoffSection>(60000, {".text", 16, 0x100, 3000000, 65535}), 0, 0, 3655356);
+        return load(archive(std::to_string(member.size()), member)) != nullptr;
+    });
+}
+
 int main() {
     path = "enigma_test_loader_bounds." + std::to_string(getpid()) + ".tmp";
     machOChecks();
     dyldChecks();
+    coffChecks();
     std::remove(path.c_str());
     std::cout << failures << " failed" << std::endl;
     return failures != 0;

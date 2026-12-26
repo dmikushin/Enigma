@@ -3726,18 +3726,17 @@ private:
             std::memcpy(sizeBuf, rawData_.data() + pos + 48, 10);
             uint64_t memberSize = static_cast<uint64_t>(std::strtoul(sizeBuf, nullptr, 10));
             uint64_t dataOff = pos + 60;
-            if (dataOff + memberSize > rawData_.size()) break;
+            if (memberSize > rawData_.size() - dataOff) break; // "-60" reads as 2^64 - 60
 
             if (!name.empty() && name != "/" && name != "//" && memberSize >= 20 + 40 &&
                 isCoffMachine(coff16(dataOff)) && coff16(dataOff + 2) > 0 &&
                 coff16(dataOff + 16) == 0) {
+                const size_t firstSection = sections_.size();
                 any = parseCOFFBytes(dataOff, memberSize, nextVa, name) || any;
-                uint64_t memberEnd = 0;
-                for (const auto& s : sections_) {
-                    memberEnd = std::max(memberEnd,
-                                         s.virtualAddress + std::max(s.virtualSize, s.fileSize));
+                for (size_t i = firstSection; i < sections_.size(); ++i) {
+                    const uint64_t end = sections_[i].virtualAddress + getSectionSpan(sections_[i]);
+                    nextVa = std::max(nextVa, (end + 0xFFF) & ~uint64_t{0xFFF});
                 }
-                nextVa = (memberEnd + 0xFFF) & ~0xFFFULL;
             }
 
             pos = dataOff + memberSize;
@@ -3973,12 +3972,7 @@ private:
 
         const uint64_t strTabOff = static_cast<uint64_t>(symTabOff) + static_cast<uint64_t>(numSyms) * 18;
         auto strAt = [&](uint64_t off) -> std::string {
-            if (off >= size || base + off >= rawData_.size()) return "";
-            const char* p = reinterpret_cast<const char*>(rawData_.data() + base + off);
-            size_t maxLen = std::min<uint64_t>(size - off, rawData_.size() - base - off);
-            size_t len = 0;
-            while (len < maxLen && p[len] != '\0') ++len;
-            return std::string(p, len);
+            return off < size ? readStringAtOffset(base + off, base + size) : std::string();
         };
         auto secName = [&](uint64_t so) -> std::string {
             // NOTE: callers pass an absolute file offset (secHdr = base + 20),
@@ -4043,6 +4037,7 @@ private:
             sec.isReadable = true;
             sec.isWritable = (chars & 0x80000000u) != 0;
             sec.isExecutable = (chars & 0x20u) != 0;
+            boundSection(sec, bitness_ == 32 ? UINT32_MAX : UINT64_MAX);
             sections_.push_back(sec);
 
             uint64_t span = std::max<uint64_t>(sec.virtualSize, 1);
@@ -4062,7 +4057,8 @@ private:
         std::vector<int> symAtPos;
         for (uint32_t i = 0; i < numSyms;) {
             uint64_t so = symTabOff + static_cast<uint64_t>(i) * 18;
-            uint8_t numAux = (so + 18 <= size) ? rawData_[base + so + 17] : 0;
+            if (so + 18 > size) break;
+            uint8_t numAux = rawData_[base + so + 17];
             symAtPos.push_back(static_cast<int>(syms.size()));
             CoffSymbol s{};
             s.name = symName(so);
@@ -4112,9 +4108,10 @@ private:
         auto put64 = [&](uint64_t off, uint64_t v) {
             for (int b = 0; b < 8; ++b) rawData_[off + b] = static_cast<uint8_t>((v >> (8 * b)) & 0xFF);
         };
+        uint64_t relocsLeft = size / 10; // sections of a crafted file can share a table
         for (const auto& cs : coffSecs) {
             if (cs.numRelocs == 0 || cs.relocOff == 0) continue;
-            for (uint32_t j = 0; j < cs.numRelocs; ++j) {
+            for (uint32_t j = 0; j < cs.numRelocs && relocsLeft != 0; ++j, --relocsLeft) {
                 uint64_t r = cs.relocOff + static_cast<uint64_t>(j) * 10;
                 if (r + 10 > size) break;
                 uint32_t relVa = coff32(base + r);
@@ -4231,11 +4228,12 @@ private:
     }
 
     // Bounded NUL-terminated string read from a raw file offset.
-    // Returns "" when offset is out of range; never reads past rawData_.
-    std::string readStringAtOffset(uint64_t offset) const {
-        if (offset >= rawData_.size()) return "";
+    // Returns "" when offset is out of range; never reads past `end` or rawData_.
+    std::string readStringAtOffset(uint64_t offset, uint64_t end = UINT64_MAX) const {
+        end = std::min<uint64_t>(end, rawData_.size());
+        if (offset >= end) return "";
         const char* str = reinterpret_cast<const char*>(rawData_.data() + offset);
-        size_t maxLen = std::min<uint64_t>(rawData_.size() - static_cast<size_t>(offset), nameBudget_);
+        size_t maxLen = std::min<uint64_t>(end - offset, nameBudget_);
         size_t len = 0;
         while (len < maxLen && str[len] != '\0') len++;
         return spendNameBytes(len) ? std::string(str, len) : std::string();
