@@ -221,10 +221,8 @@ static void testSizes(const std::vector<uint8_t>& good) {
     put(debug, 0x3E, 1999, 2);
     p = populate(debug, "elf_size_debug.tmp", ram);
     size_t held = 0;
-    for (size_t i = 1; p && i < 2000; ++i)
-        held += p->getDebugSection(".debug_" + std::to_string(i)).size();
-    TEST("debug sections share the budget of the file bytes",
-         held >= debug.size() && held <= debug.size() + (64 << 20));
+    for (size_t i = 1; p && i < 2000; ++i) held += p->getDebugSection(".debug_" + std::to_string(i)).size();
+    TEST("sections that only look like debug sections are not copied", p && held == 0);
 
     // .tbss is only a template size: the section after it has the same address.
     auto tls = b;
@@ -563,7 +561,7 @@ static void testPltHeader() {
 // 2000 sections that all map the whole 300 KB file, then one with 16 bytes of it.
 static void testSharedFileParts() {
     auto b = buildELF(0, 3, 0x388);
-    const size_t table = b.size(), count = 2002;
+    const size_t table = b.size(), count = 2004;
     b.resize(table + count * 64 + 0x28000, 0);
     b[0x500] = 0xA5;
     auto shdr = [&](size_t i, uint64_t flags, uint64_t va, uint64_t off, uint64_t size) {
@@ -581,9 +579,15 @@ static void testSharedFileParts() {
     put(b, 0x11B8 + 16, 0x1234, 8);
     const uint64_t last = uint64_t{1} << 40;
     shdr(2001, 7, last, 0x500, 16);
+    // Behind them all, .debug_info, which is the whole file too, and the names.
+    const char names[] = "\0.debug_info";
+    std::memcpy(b.data() + 0x520, names, sizeof(names));
+    shdr(2002, 0, 0, 0, b.size());
+    put(b, table + 2002 * 64, 1, 4);
+    shdr(2003, 0, 0, 0x520, sizeof(names));
     put(b, 0x28, table, 8);
     put(b, 0x3C, count, 2);
-    put(b, 0x3E, 0, 2);
+    put(b, 0x3E, 2003, 2);
 
     AddressSpace* ram = nullptr;
     auto p = populate(b, "elf_shared_parts.tmp", ram);
@@ -593,6 +597,8 @@ static void testSharedFileParts() {
     TEST("a section behind 600 MB of repeated file bytes keeps its bytes", p && read(last) == 0xA5 && read(last + 1) == 0);
     TEST("so does each of the repeated sections", p && read((uint64_t{2000} << 24) + 0x500) == 0xA5 &&
          read((uint64_t{2000} << 24) + 1) == 'E');
+    const auto info = p ? p->getDebugSection(".debug_info") : std::vector<uint8_t>();
+    TEST(".debug_info behind them keeps its bytes", info == b);
     long pages = 0, resident = 0;
     std::ifstream("/proc/self/statm") >> pages >> resident;
     TEST("without a copy for each", resident > 0 && resident * 4 < 300 * 1024);

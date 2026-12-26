@@ -524,11 +524,9 @@ public:
         int unnamedCounter = 0;
         for (const auto& section : sections_) {
             if (section.virtualSize == 0) continue;
-            if (formatName_ == "ELF" && !section.isAllocated && section.name.rfind(".debug_", 0) == 0 &&
+            if (formatName_ == "ELF" && !section.isAllocated && isDwarfSection(section.name) &&
                 section.fileOffset <= rawData_.size() &&
-                section.fileSize <= rawData_.size() - section.fileOffset &&
-                section.fileSize <= fileBudget) {
-                fileBudget -= section.fileSize;
+                section.fileSize <= rawData_.size() - section.fileOffset) {
                 auto first = rawData_.begin() + static_cast<std::ptrdiff_t>(section.fileOffset);
                 program->setDebugSection(section.name,
                     std::vector<uint8_t>(first, first + static_cast<std::ptrdiff_t>(section.fileSize)));
@@ -2036,6 +2034,16 @@ private:
         else s.virtualSize = std::min<uint64_t>(s.fileSize,
             s.fileOffset < rawData_.size() ? rawData_.size() - s.fileOffset : 0);
         boundSection(s, bitness_ == 32 ? UINT32_MAX : UINT64_MAX);
+    }
+
+    // The program keeps one section per name, so this list also limits the copies.
+    static bool isDwarfSection(const std::string& name) {
+        static const std::unordered_set<std::string> names = {
+            ".debug_abbrev", ".debug_addr", ".debug_aranges", ".debug_frame", ".debug_info", ".debug_line",
+            ".debug_line_str", ".debug_loc", ".debug_loclists", ".debug_macinfo", ".debug_macro",
+            ".debug_names", ".debug_pubnames", ".debug_pubtypes", ".debug_ranges", ".debug_rnglists",
+            ".debug_str", ".debug_str_offsets", ".debug_types"};
+        return names.count(name) != 0;
     }
 
     // SHF_ALLOC, except .tbss (SHF_TLS and SHT_NOBITS): it takes no addresses,
