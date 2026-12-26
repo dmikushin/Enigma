@@ -394,6 +394,21 @@ if(ENABLE_GUI AND Qt6_FOUND)
     target_compile_definitions(enigma_test_gui_smoke PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
     enigma_apply_warning_policy(enigma_test_gui_smoke)
     add_test(NAME enigma_test_gui_smoke COMMAND enigma_test_gui_smoke)
+
+    # The whole main window; main.cpp only adds the entry point and crash handlers
+    set(GUI_WINDOW_SOURCES ${GUI_SOURCES})
+    list(FILTER GUI_WINDOW_SOURCES EXCLUDE REGEX "/main\\.cpp$")
+    add_executable(enigma_test_gui_open_program tests/test_gui_open_program.cpp
+        ${GUI_WINDOW_SOURCES} ${GUI_HEADERS} src/gui/resources.qrc)
+    set_target_properties(enigma_test_gui_open_program PROPERTIES AUTORCC ON)
+    target_include_directories(enigma_test_gui_open_program PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/gui ${CMAKE_SOURCE_DIR}/src/include)
+    target_link_libraries(enigma_test_gui_open_program PRIVATE
+        enigma_engine Qt6::Widgets Qt6::Concurrent Qt6::Svg ${GUI_PLATFORM_LIBS})
+    target_compile_definitions(enigma_test_gui_open_program PRIVATE
+        ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}" ENIGMA_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    enigma_apply_warning_policy(enigma_test_gui_open_program)
+    add_test(NAME enigma_test_gui_open_program COMMAND enigma_test_gui_open_program)
 endif()
 
 add_executable(enigma_test_apply_known_signature tests/test_apply_known_signature.cpp)

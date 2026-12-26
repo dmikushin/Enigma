@@ -1513,7 +1513,7 @@ void MainWindow::onOpenProject() {
     decompInterface_->closeProgram();
     program_.reset(prog.release());
 
-    if (!decompInterface_->openProgram(program_.get())) {
+    if (!decompInterface_->openProgram(program_.get(), false)) {  // runAnalysisAsync() follows
         QMessageBox::warning(this, tr("Error"),
             tr("Failed to open program in decompiler."));
         program_.reset();
@@ -1692,7 +1692,7 @@ void MainWindow::onImportFinished() {
     disasmView_->setDecompInterface(decompInterface_.get());
     decompView_->setProgram(program_.get());
     structureEditor_->setProgram(program_.get());
-    if (!decompInterface_->openProgram(program_.get())) {
+    if (!decompInterface_->openProgram(program_.get(), false)) {  // runAnalysisAsync() follows
         QMessageBox::warning(this, tr("Error"),
             tr("Failed to open imported program in decompiler."));
         program_.reset();
@@ -3128,7 +3128,7 @@ void MainWindow::onCommitHistory() {
             QMessageBox::warning(this, tr("Error"), tr("Failed to load program from snapshot."));
             return;
         }
-        if (!decompInterface_->openProgram(program_.get())) {
+        if (!decompInterface_->openProgram(program_.get(), false)) {  // runAnalysisAsync() follows
             QMessageBox::warning(this, tr("Error"), tr("Failed to open program in decompiler."));
             return;
         }
@@ -3239,7 +3239,7 @@ void MainWindow::onSwitchBranch() {
             QMessageBox::warning(this, tr("Error"), tr("Failed to load program from snapshot."));
             return;
         }
-        if (!decompInterface_->openProgram(program_.get())) {
+        if (!decompInterface_->openProgram(program_.get(), false)) {  // runAnalysisAsync() follows
             QMessageBox::warning(this, tr("Error"), tr("Failed to open program in decompiler."));
             return;
         }
