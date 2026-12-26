@@ -107,20 +107,8 @@ raw_tests = [
 for name, args in raw_tests:
     test_deterministic(name, args)
 
-# === PE binary test (single run only; full 10-run determinism is too expensive) ===
-ldr_exe = os.path.join(ENGINE_ROOT, "build-cmake", "enigma_test_loader.exe")
-if os.path.exists(ldr_exe):
-    print(f"  Testing pe_test.bin (1 run)...", end=" ")
-    ref, err = run_decompile(["-max-func", "5", ldr_exe], timeout=120)
-    if err:
-        print(f"[FAIL] {err}")
-        tests_failed += 1
-    elif not ref or len(ref.splitlines()) < 3:
-        print(f"[FAIL] no output")
-        tests_failed += 1
-    else:
-        print(f"[PASS] ({len(ref)}b, {len(ref.splitlines())} lines)")
-        tests_passed += 1
+# === PE binary test ===
+test_deterministic("pe_test.bin", ["-max-func", "5", os.path.join(CORPUS, "pe_test.bin")])
 
 print(f"\nDeterminism Test Summary: {tests_passed} passed, {tests_failed} failed")
 if tests_failed > 0:

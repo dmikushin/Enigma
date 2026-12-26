@@ -113,22 +113,16 @@ run_test("timing-flag", ["-base", "1000", "-entry", "1000", "-time",
          bin_path("simple.bin")], expect_in_stderr=[r"Timing:", r"total:"],
          expect_in_stdout=[r"return\s+0x2a"])
 
-# === 4. PE auto-detection (on the loader test executable) ===
-ldr_exe = os.path.join(ENGINE_ROOT, "build-cmake", "enigma_test_loader.exe")
-if os.path.exists(ldr_exe):
-    run_test("PE-auto-detect", ["-max-func", "5", ldr_exe],
-             expect_in_stdout=[r"entry\(", r"func_0x", r"return"],
-             timeout=120)
-    # Symbol resolution: known import names should appear
-    run_test("PE-imports", ["-max-func", "3", ldr_exe],
-             expect_in_stdout=[r"Sleep\("],
-             timeout=120)
-    # Empty entry (defaults to base) should still work
-    run_test("PE-auto-entry", ["-max-func", "2", ldr_exe],
-             expect_in_stdout=[r"entry\(", r"return"],
-             timeout=120)
-else:
-    print("  [SKIP] PE tests: enigma_test_loader.exe not found")
+# === 4. PE auto-detection (on the checked-in PE, source: tests/data/pe_test.c) ===
+pe_test = bin_path("tests/corpus/pe_test.bin")
+run_test("PE-auto-detect", ["-max-func", "5", pe_test],
+         expect_in_stdout=[r"entry\(", r"func_0x", r"return"])
+# Symbol resolution: known import names should appear
+run_test("PE-imports", ["-max-func", "3", pe_test],
+         expect_in_stdout=[r"Sleep\("])
+# Empty entry (defaults to base) should still work
+run_test("PE-auto-entry", ["-max-func", "2", pe_test],
+         expect_in_stdout=[r"entry\(", r"return"])
 
 # === 5. ELF image base: -entry names the same function wherever the image is ===
 x64_dyn = bin_path("tests/corpus/x64_dyn.elf")          # shared object, base 0
