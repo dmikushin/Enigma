@@ -1211,8 +1211,9 @@ if (!dt) continue;
         }
     }
 
-    // A snapshot carries the stored analysis results and the user's edits.
-    program->setAnalyzed(true);
+    // An analyzed snapshot carries the results and the user's edits: DecompInterface
+    // must not analyze it again.
+    program->setAnalyzed(snapshot->analyzed());
     return program;
 }
 

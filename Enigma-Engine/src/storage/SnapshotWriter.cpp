@@ -836,7 +836,8 @@ std::vector<uint8_t> SnapshotWriter::serialize(const ProgramDB& program) {
         treeFragmentRanges.empty() ? nullptr : &treeFragmentRanges,
         entryPoints.empty() ? nullptr : &entryPoints,
         sourceFileNames.empty() ? nullptr : &sourceFileNames,
-        dataOrg);
+        dataOrg,
+        program.isAnalyzed());
 
     builder.Finish(snapshot);
 

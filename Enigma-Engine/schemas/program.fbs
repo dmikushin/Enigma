@@ -306,6 +306,10 @@ table ProgramSnapshot {
     // Data organization settings (pointer size, machine alignment, MS
     // bitfield convention, size-alignment table).
     data_org: DataOrgRecord;
+    // --- appended ---
+    // False for a program saved before its analysis ended. Older files, which
+    // lack the field, count as analyzed.
+    analyzed: bool = true;
 }
 
 root_type ProgramSnapshot;

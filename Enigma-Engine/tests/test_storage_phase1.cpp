@@ -124,6 +124,15 @@ int main() {
         }
     }
 
+    // The reader must not claim an analysis that never ran
+    for (bool analyzed : {false, true}) {
+        ProgramDB program("flag", nullptr, nullptr);
+        program.setAnalyzed(analyzed);
+        auto data = SnapshotWriter::serialize(program);
+        TEST((analyzed ? "analyzed snapshot stays analyzed" : "unanalyzed snapshot stays unanalyzed"),
+             SnapshotReader::deserialize(data.data(), data.size())->isAnalyzed() == analyzed);
+    }
+
     // === test 4: SnapshotReader::validateSchemaVersion ===
     {
         ProgramDB program;
