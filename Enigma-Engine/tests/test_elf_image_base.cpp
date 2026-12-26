@@ -193,6 +193,21 @@ static void testSizes(const std::vector<uint8_t>& good) {
 
     b = good;
     put(b, dataHeader + 4, 8, 4); // SHT_NOBITS
+    p = populate(b, "elf_size_bss.tmp", ram);
+    std::vector<uint8_t> zeros(8, 0xFF);
+    if (p) p->getMemory()->getBytes(Address(ram, 0x2000), zeros.data(), 8);
+    TEST("NOBITS reads as zeros, not as the file bytes at its offset",
+         u64(zeros) == 0 && u64(load(b, "elf_size_bss.tmp")->getBytes(0x2000, 8)) == 0);
+
+    // .tbss is only a template size: the section after it has the same address.
+    auto tls = b;
+    put(tls, dataHeader + 4, 1, 4);      // SHT_PROGBITS again
+    put(tls, textHeader + 4, 8, 4);      // .text becomes .tbss
+    put(tls, textHeader + 8, 0x403, 8);  // SHF_WRITE | SHF_ALLOC | SHF_TLS
+    put(tls, textHeader + 16, 0x2000, 8);
+    TEST(".tbss does not cover the section at its address",
+         load(tls, "elf_size_tbss.tmp")->getBytes(0x2000, 1) == std::vector<uint8_t>{5});
+
     put(b, dataHeader + 32, huge, 8);
     p = populate(b, "elf_size_hugebss.tmp", ram);
     put(b, dataHeader + 32, UINT64_MAX, 8);

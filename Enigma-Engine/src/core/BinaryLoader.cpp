@@ -1463,8 +1463,10 @@ private:
 
     // Header sizes are untrusted and later size allocations: keep the file part
     // inside the file and the section inside the address space. Only SHT_NOBITS
-    // (.bss) may be larger than its file part.
+    // (.bss) may be larger than its file part: it has none, and sh_offset points
+    // at the bytes of another section.
     void boundELFSection(SectionInfo& s) const {
+        if (s.type == 8) s.fileSize = 0;
         s.fileSize = s.fileOffset < rawData_.size()
             ? std::min<uint64_t>(s.fileSize, rawData_.size() - s.fileOffset) : 0;
         if (s.type != 8) s.virtualSize = s.fileSize;
@@ -1472,6 +1474,12 @@ private:
         s.virtualSize = std::min(s.virtualSize, top - std::min(s.virtualAddress, top));
         // Memory blocks count bytes in a signed 64-bit integer.
         s.virtualSize = std::min<uint64_t>(s.virtualSize, INT64_MAX);
+    }
+
+    // SHF_ALLOC, except .tbss (SHF_TLS and SHT_NOBITS): it takes no addresses,
+    // and the sections after it start at the same sh_addr.
+    static bool isELFSectionInImage(uint32_t type, uint64_t flags) {
+        return (flags & 0x2) != 0 && !(type == 8 && (flags & 0x400) != 0);
     }
 
     void parseELF32() {
@@ -1499,7 +1507,7 @@ private:
             section.isReadable = (flags & 0x2) != 0;
             section.isWritable = (flags & 0x1) != 0;
             section.isExecutable = (flags & 0x4) != 0;
-            section.isAllocated = (flags & 0x2) != 0;
+            section.isAllocated = isELFSectionInImage(section.type, flags);
 
             sectionNames[i] = nameIdx;
             sections_.push_back(section);
@@ -1547,7 +1555,7 @@ private:
             section.isReadable = (flags & 0x2) != 0;
             section.isWritable = (flags & 0x1) != 0;
             section.isExecutable = (flags & 0x4) != 0;
-            section.isAllocated = (flags & 0x2) != 0;
+            section.isAllocated = isELFSectionInImage(section.type, flags);
 
             sectionNames[i] = nameIdx;
             sections_.push_back(section);
