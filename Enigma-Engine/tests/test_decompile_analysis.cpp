@@ -1,19 +1,25 @@
 // Decompiles tests/data/onefunc.elf through the library path
 // BinaryLoader -> ProgramDB/AutoAnalysisManager -> DecompInterface.
+#include <ghidra/AutoAnalysisManager.h>
 #include <ghidra/BinaryLoader.h>
 #include <ghidra/DataType.h>
+#include <ghidra/DataTypeManager.h>
 #include <ghidra/DecompInterface.h>
 #include <ghidra/Function.h>
 #include <ghidra/FunctionManager.h>
+#include <ghidra/ParameterImpl.h>
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/ProgramDB.h>
 #include <ghidra/ReferenceManager.h>
+#include <ghidra/SignatureSource.h>
+#include <ghidra/TaskMonitor.h>
 #include <ghidra/Variable.h>
 
 #include <cctype>
 #include <iostream>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace ghidra;
 
@@ -113,6 +119,33 @@ int main() {
         Function* panic = image.function(0x405c00);
         TEST("panic() comes from the debug information", panic && panic->getName() == "panic");
         TEST("panic() does not return", panic && panic->hasNoReturn());
+    }
+
+    {
+        // The archive declares size_t by the "uint" of a 32-bit target. With that size
+        // the pointer in RDI would not fit the parameter.
+        Image image(path);
+        AutoAnalysisManager analysis(&image.program);
+        analysis.initializeDefaultAnalyzers();
+        analysis.analyze(&getDummyMonitor());
+        DataTypeManager* types = image.program.getDataTypeManager();
+        auto declare = [&](Function* function, const char* result, std::vector<std::pair<const char*, const char*>> list,
+                           SignatureSource source) {
+            auto type = [&](const char* name) -> DataType* {
+                for (DataType* t : types->getDataTypes())
+                    if (t->getName() == name) return t;
+                return nullptr;
+            };
+            function->setReturnType(type(result), source);
+            for (const auto& p : list)
+                function->addParameter(new ParameterImpl(p.first, type(p.second), &image.program), source);
+        };
+        declare(image.function(0x404000), "int", {{"address", "size_t"}}, SignatureSource::USER);
+
+        DecompInterface decomp;
+        decomp.openProgram(&image.program);
+        std::string untyped = decompile(decomp, image.at(0x404000));
+        TEST("size_t has the size of a pointer", has(untyped, "(size_taddress)") && has(untyped, "return*(int*)address;"));
     }
 
     std::cout << passed << "/" << total << " tests passed\n";

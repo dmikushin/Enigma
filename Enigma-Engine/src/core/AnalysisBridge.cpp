@@ -300,13 +300,6 @@ void AnalysisBridge::bridgeTypes() {
 
     int bridgedCount = 0;
     for (DataType* dt : dtm->getDataTypes()) {
-        // The standard archives alias every number type; the core's own names for
-        // these stay unless a signature uses the alias.
-        auto* alias = dynamic_cast<TypeDef*>(dt);
-        DataType* base = alias ? alias->getBaseDataType() : nullptr;
-        if (dynamic_cast<AbstractFloatDataType*>(base) ||
-            (dynamic_cast<AbstractIntegerDataType*>(base) && base->getName() != "char"))
-            continue;
         if (dt && dt->getLength() != 0 && toDecompilerDatatype(dt)) bridgedCount++;
     }
 
