@@ -43,7 +43,22 @@ namespace ghidra {
 static std::mutex s_initMutex;
 static bool s_libraryInitialized = false;
 
+static std::mutex s_specificationMutex;
+static std::string s_specificationDirectory;
+
+void DecompInterface::setSpecificationDirectory(const std::string& directory) {
+    std::lock_guard<std::mutex> lock(s_specificationMutex);
+    s_specificationDirectory = directory;
+}
+
+std::string DecompInterface::specificationDirectory() {
+    std::lock_guard<std::mutex> lock(s_specificationMutex);
+    return s_specificationDirectory;
+}
+
 static std::string findSleighDir() {
+    if (std::string directory = DecompInterface::specificationDirectory(); !directory.empty())
+        return directory;
     if (const char* envPath = std::getenv("ENIGMA_SLEIGH_DIR")) {
         if (*envPath && std::filesystem::exists(envPath))
             return envPath;

@@ -1,4 +1,5 @@
 #include <ghidra/SleighLanguageProvider.h>
+#include <ghidra/DecompInterface.h>
 #include <ghidra/SleighLanguage.h>
 #include <ghidra/SleighCompilerSpecDescription.h>
 #include <ghidra/SleighLanguageFile.h>
@@ -82,6 +83,8 @@ bool SleighLanguageProvider::isLanguageLoaded(const LanguageID& languageId) {
 }
 
 static std::vector<std::filesystem::path> getSleighCandidates() {
+    if (std::string directory = DecompInterface::specificationDirectory(); !directory.empty())
+        return {directory};
     std::vector<std::filesystem::path> candidates;
     auto addUnique = [&](const std::filesystem::path& p) {
         std::error_code ec;

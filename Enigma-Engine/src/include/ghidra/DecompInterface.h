@@ -80,6 +80,13 @@ public:
     /// Call after any rename/edit that affects function or symbol names visible to the decompiler.
     void refreshFunctionSymbols();
 
+    /// Read the SLEIGH specifications from this directory and nowhere else. Call before the
+    /// first use of the engine. An embedding program with threads cannot set
+    /// ENIGMA_SLEIGH_DIR instead: setenv() races with every getenv().
+    static void setSpecificationDirectory(const std::string& directory);
+    /// The directory set above; empty when the engine searches for one itself.
+    static std::string specificationDirectory();
+
     static bool initializeLibrary();
     static void shutdownLibrary();
 
