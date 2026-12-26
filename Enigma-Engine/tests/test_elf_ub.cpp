@@ -1,12 +1,16 @@
-// The ELF readers and the arithmetic of Address, compiled with traps on undefined behaviour:
-// a misaligned load or a signed overflow kills this test.
+// Source files in which UBSan found undefined behaviour on the way from an ELF file to C text, compiled
+// with traps (the list is in CMakeLists.txt): a misaligned load, an overflow, a shift of a negative value,
+// an enumeration without a value or a reference to null kills this test.
 //
-//     enigma_test_elf_ub [ELF...]    # also loads the given files
+//     enigma_test_elf_ub [ELF...] [--decompile ELF ADDRESS]...
 #include "ghidra/Address.h"
 #include "ghidra/AddressSpace.h"
+#include "ghidra/AutoAnalysisManager.h"
 #include "ghidra/BinaryLoader.h"
+#include "ghidra/DecompInterface.h"
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/ProgramDB.h"
+#include "ghidra/TaskMonitor.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -74,7 +78,10 @@ int main(int argc, char** argv) {
     for (const auto& s : loader->getSymbols()) found = found || (s.name == "odd" && s.address == 0x401000);
     check("its symbol is read", found);
 
-    for (int i = 1; i < argc; ++i) {
+    int split = argc;
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--decompile") { split = i; break; }
+    for (int i = 1; i < split; ++i) {
         std::cout << argv[i] << std::endl;
         check("the file is there", static_cast<bool>(std::ifstream(argv[i])));
         try {
@@ -86,6 +93,30 @@ int main(int argc, char** argv) {
             spaces->addAddressSpace(&space);
             spaces->setDefaultSpace(&space);
             fuzzed->populateProgram(&program);
+        } catch (const std::exception& e) {
+            std::cout << "  " << e.what() << std::endl;
+        }
+    }
+    for (int i = split + 1; i + 1 < argc; i += 2) {
+        std::cout << argv[i] << " @ " << argv[i + 1] << std::endl;
+        try {
+            auto fuzzed = ghidra::createLoader();
+            if (!fuzzed->load(argv[i])) { check("loaded", false); continue; }
+            ghidra::GenericAddressSpace space("ram", 64, ghidra::AddressSpace::TYPE_RAM, 1);
+            ghidra::ProgramDB program("fuzzed", nullptr, nullptr);
+            auto* spaces = dynamic_cast<ghidra::ProgramAddressFactory*>(program.getAddressFactory());
+            spaces->addAddressSpace(&space);
+            spaces->setDefaultSpace(&space);
+            fuzzed->populateProgram(&program);
+            ghidra::StubTaskMonitor monitor;
+            ghidra::AutoAnalysisManager analysis(&program);
+            analysis.initializeDefaultAnalyzers();
+            analysis.startAnalysis(&monitor);
+            analysis.waitForAnalysis(0, &monitor);
+            ghidra::DecompInterface decompiler;
+            decompiler.openProgram(&program);
+            const ghidra::Address entry(&space, static_cast<int64_t>(std::stoull(argv[i + 1], nullptr, 16)));
+            check("decompiled", decompiler.decompileFunction(entry, &monitor).decompiled);
         } catch (const std::exception& e) {
             std::cout << "  " << e.what() << std::endl;
         }

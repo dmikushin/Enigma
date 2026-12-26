@@ -427,7 +427,7 @@ static int findPatternStarts(Program* program, TaskMonitor* monitor, int maxPerP
         Address start = block->getStart();
         Address end = block->getEnd();
         if (!start.isValid() || !end.isValid()) continue;
-        uint64_t size = (end.getOffset() - start.getOffset() + 1);
+        uint64_t size = static_cast<uint64_t>(end.subtract(start)) + 1;
         if (size > 8 * 1024 * 1024) size = 8 * 1024 * 1024;
         std::vector<uint8_t> buf(static_cast<size_t>(size));
         int read = block->getBytes(start, buf.data(), static_cast<int>(buf.size()));
@@ -435,7 +435,7 @@ static int findPatternStarts(Program* program, TaskMonitor* monitor, int maxPerP
         size = static_cast<uint64_t>(read);
         bytesExamined += size;
         for (uint64_t off = 0; off < size && found < maxPerPass && !monitor->isCancelled(); ++off) {
-            Address addr(start.getAddressSpace(), start.getOffset() + static_cast<int64_t>(off));
+            Address addr(start.getAddressSpace(), start.add(static_cast<int64_t>(off)).getOffset());
             bool defined = !listing->isUndefined(addr);
             bool strongHit = false;
             if (checkLandingPads && !isInFunctionRanges(funcRanges, static_cast<uint64_t>(addr.getOffset()))) {
@@ -555,7 +555,7 @@ static int findCallDestinations(Program* program, TaskMonitor* monitor, int maxP
         Address start = block->getStart();
         Address end = block->getEnd();
         if (!start.isValid() || !end.isValid()) continue;
-        uint64_t size = (end.getOffset() - start.getOffset() + 1);
+        uint64_t size = static_cast<uint64_t>(end.subtract(start)) + 1;
         if (size > 8 * 1024 * 1024) size = 8 * 1024 * 1024;
         std::vector<uint8_t> buf(static_cast<size_t>(size));
         int read = block->getBytes(start, buf.data(), static_cast<int>(buf.size()));
@@ -566,7 +566,8 @@ static int findCallDestinations(Program* program, TaskMonitor* monitor, int maxP
         for (uint64_t off = 0; off <= size - 5 && found < maxPerPass && !monitor->isCancelled(); ++off) {
             if (buf[off] != 0xE8) continue; // CALL rel32
 
-            int32_t rel = *reinterpret_cast<const int32_t*>(buf.data() + off + 1);
+            int32_t rel;
+            std::memcpy(&rel, buf.data() + off + 1, sizeof(rel)); // not aligned
             uint64_t callAddr = start.getOffset() + off;
             uint64_t targetAddr = callAddr + 5 + static_cast<uint64_t>(static_cast<int64_t>(rel));
 
@@ -686,7 +687,7 @@ static int findCrossFunctionJumpTargets(Program* program, TaskMonitor* monitor,
         Address start = block->getStart();
         Address end = block->getEnd();
         if (!start.isValid() || !end.isValid()) continue;
-        uint64_t size = (end.getOffset() - start.getOffset() + 1);
+        uint64_t size = static_cast<uint64_t>(end.subtract(start)) + 1;
         if (size > 8 * 1024 * 1024) size = 8 * 1024 * 1024;
         std::vector<uint8_t> buf(static_cast<size_t>(size));
         int read = block->getBytes(start, buf.data(), static_cast<int>(buf.size()));
@@ -705,7 +706,7 @@ static int findCrossFunctionJumpTargets(Program* program, TaskMonitor* monitor,
             DisassembledInstruction di{};
             try {
                 di = disassembler->disassembleOne(
-                    chunk, start.getOffset() + static_cast<int64_t>(off));
+                    chunk, start.add(static_cast<int64_t>(off)).getOffset());
             } catch (...) {
                 ++off;
                 continue;
@@ -732,8 +733,8 @@ static int findCrossFunctionJumpTargets(Program* program, TaskMonitor* monitor,
                     continue;
                 }
 
-                int64_t srcOff = start.getOffset() + static_cast<int64_t>(off);
-                int64_t targetOff = srcOff + di.length + rel;
+                int64_t srcOff = start.add(static_cast<int64_t>(off)).getOffset();
+                int64_t targetOff = static_cast<int64_t>(static_cast<uint64_t>(srcOff) + static_cast<uint64_t>(di.length + rel));
                 if (targetOff >= 0) {
                     Address target(start.getAddressSpace(), targetOff);
                     MemoryBlock* targetBlock = memory->getBlock(target);
@@ -880,7 +881,7 @@ static int findJmpThunks(Program* program, TaskMonitor* monitor, int maxPerPass,
         Address start = block->getStart();
         Address end = block->getEnd();
         if (!start.isValid() || !end.isValid()) continue;
-        uint64_t size = (end.getOffset() - start.getOffset() + 1);
+        uint64_t size = static_cast<uint64_t>(end.subtract(start)) + 1;
         if (size > 8 * 1024 * 1024) size = 8 * 1024 * 1024;
         std::vector<uint8_t> buf(static_cast<size_t>(size));
         int read = block->getBytes(start, buf.data(), static_cast<int>(buf.size()));
@@ -891,7 +892,7 @@ static int findJmpThunks(Program* program, TaskMonitor* monitor, int maxPerPass,
         for (uint64_t off = 0; off <= size - 5 && found < maxPerPass && !monitor->isCancelled(); ++off) {
             if (buf[off] != 0xE9) continue; // JMP rel32
 
-            Address addr(start.getAddressSpace(), start.getOffset() + static_cast<int64_t>(off));
+            Address addr(start.getAddressSpace(), start.add(static_cast<int64_t>(off)).getOffset());
 
             // Must be at an undefined/function-boundary location
             if (!listing->isUndefined(addr)) continue;
@@ -977,7 +978,7 @@ static int findMultiInstructionPatterns(Program* program, TaskMonitor* monitor, 
         Address start = block->getStart();
         Address end = block->getEnd();
         if (!start.isValid() || !end.isValid()) continue;
-        uint64_t size = (end.getOffset() - start.getOffset() + 1);
+        uint64_t size = static_cast<uint64_t>(end.subtract(start)) + 1;
         if (size > 8 * 1024 * 1024) size = 8 * 1024 * 1024;
         std::vector<uint8_t> buf(static_cast<size_t>(size));
         int read = block->getBytes(start, buf.data(), static_cast<int>(buf.size()));
@@ -986,7 +987,7 @@ static int findMultiInstructionPatterns(Program* program, TaskMonitor* monitor, 
         bytesExamined += size;
 
         for (uint64_t off = 0; off < size && found < maxPerPass && !monitor->isCancelled(); ++off) {
-            Address addr(start.getAddressSpace(), start.getOffset() + static_cast<int64_t>(off));
+            Address addr(start.getAddressSpace(), start.add(static_cast<int64_t>(off)).getOffset());
             if (!listing->isUndefined(addr)) continue;
             if (isInFunctionRanges(funcRanges, static_cast<uint64_t>(addr.getOffset()))) continue;
             if (funcMgr->getFunctionAt(addr)) continue;
@@ -1025,7 +1026,7 @@ static int findMultiInstructionPatterns(Program* program, TaskMonitor* monitor, 
                     std::vector<uint8_t> subBytes(buf.data() + curOff, buf.data() + curOff + maxLen);
                     auto di = disassembler->disassembleOne(
                         subBytes,
-                        start.getOffset() + static_cast<int64_t>(curOff));
+                        start.add(static_cast<int64_t>(curOff)).getOffset());
                     if (di.length <= 0 || di.length > maxLen) break;
                     const std::string& mnem = di.mnemonic;
                     ++instrCount;
@@ -1125,7 +1126,7 @@ static int findFunctionsFromPdata(Program* program, TaskMonitor* monitor, int ma
     Address end = pdataBlock->getEnd();
     if (!start.isValid() || !end.isValid()) return 0;
 
-    uint64_t size = end.getOffset() - start.getOffset() + 1;
+    uint64_t size = static_cast<uint64_t>(end.subtract(start)) + 1;
     if (size < 12) return 0;
     if (size > 1024 * 1024) size = 1024 * 1024;
 
@@ -1265,7 +1266,7 @@ static int findTailCallWrappers(Program* program, TaskMonitor* monitor, int maxP
         Address bstart = block->getStart();
         Address bend = block->getEnd();
         if (!bstart.isValid() || !bend.isValid()) continue;
-        uint64_t bsize = (bend.getOffset() - bstart.getOffset() + 1);
+        uint64_t bsize = static_cast<uint64_t>(bend.subtract(bstart)) + 1;
         if (bsize > 8 * 1024 * 1024) bsize = 8 * 1024 * 1024;
         std::vector<uint8_t> buf(static_cast<size_t>(bsize));
         int bread = block->getBytes(bstart, buf.data(), static_cast<int>(buf.size()));
@@ -1276,7 +1277,8 @@ static int findTailCallWrappers(Program* program, TaskMonitor* monitor, int maxP
         for (uint64_t off = 0; off <= bsize - 5 && found < maxPerPass && !monitor->isCancelled(); ++off) {
             if (buf[off] != 0xE8) continue;
 
-            int32_t rel = *reinterpret_cast<const int32_t*>(buf.data() + off + 1);
+            int32_t rel;
+            std::memcpy(&rel, buf.data() + off + 1, sizeof(rel)); // not aligned
             uint64_t callAddr = bstart.getOffset() + off;
             uint64_t targetAddr = callAddr + 5 + static_cast<uint64_t>(static_cast<int64_t>(rel));
 
@@ -1352,7 +1354,7 @@ static int findZeroPrologueFunctions(Program* program, TaskMonitor* monitor, int
         Address start = block->getStart();
         Address end = block->getEnd();
         if (!start.isValid() || !end.isValid()) continue;
-        uint64_t size = (end.getOffset() - start.getOffset() + 1);
+        uint64_t size = static_cast<uint64_t>(end.subtract(start)) + 1;
         if (size > 8 * 1024 * 1024) size = 8 * 1024 * 1024;
         std::vector<uint8_t> buf(static_cast<size_t>(size));
         int read = block->getBytes(start, buf.data(), static_cast<int>(buf.size()));
@@ -1362,7 +1364,8 @@ static int findZeroPrologueFunctions(Program* program, TaskMonitor* monitor, int
 
         for (uint64_t off = 0; off <= size - 5 && found < maxPerPass && !monitor->isCancelled(); ++off) {
             if (buf[off] != 0xE8) continue; // CALL rel32
-            int32_t rel = *reinterpret_cast<const int32_t*>(buf.data() + off + 1);
+            int32_t rel;
+            std::memcpy(&rel, buf.data() + off + 1, sizeof(rel)); // not aligned
             uint64_t callAddr = start.getOffset() + off;
             uint64_t targetAddr = callAddr + 5 + static_cast<uint64_t>(static_cast<int64_t>(rel));
             Address target(start.getAddressSpace(), static_cast<int64_t>(targetAddr));

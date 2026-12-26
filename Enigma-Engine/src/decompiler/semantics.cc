@@ -22,6 +22,9 @@ ConstTpl::ConstTpl(const_type tp)
 
 {				// Constructor for relative jump constants and uniques
   type = tp;
+  value.handle_index = 0;
+  value_real = 0;
+  select = v_space;
 }
 
 ConstTpl::ConstTpl(const_type tp,uintb val)
@@ -56,6 +59,8 @@ ConstTpl::ConstTpl(AddrSpace *sid)
 {
   type = spaceid;
   value.spaceid = sid;
+  value_real = 0;
+  select = v_space;
 }
 
 bool ConstTpl::isConstSpace(void) const

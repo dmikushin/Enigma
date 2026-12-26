@@ -587,8 +587,7 @@ inline intb sign_extend(intb val,int4 bit)
 
 {
   int4 sa = 8*sizeof(intb) - (bit+1);
-  val = (val << sa) >> sa;
-  return val;
+  return (intb)((uintb)val << sa) >> sa;
 }
 
 /// \brief Clear all bits above given bit

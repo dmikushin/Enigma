@@ -382,15 +382,24 @@ target_link_libraries(enigma_test_symbol_table PRIVATE enigma_engine)
 enigma_apply_warning_policy(enigma_test_symbol_table)
 add_test(NAME enigma_test_symbol_table COMMAND enigma_test_symbol_table)
 
-# The ELF loader and Address compiled again, with a trap on undefined behaviour
+# The files in which UBSan found undefined behaviour on the ELF path compiled again, with a trap on it
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    add_executable(enigma_test_elf_ub tests/test_elf_ub.cpp src/address/Address.cpp src/core/BinaryLoader.cpp)
+    add_executable(enigma_test_elf_ub tests/test_elf_ub.cpp src/address/Address.cpp src/core/BinaryLoader.cpp
+        src/core/EmbeddedMediaAnalyzer.cpp src/core/FragmentMergeAnalyzer.cpp src/core/FunctionStartAnalyzer.cpp
+        src/core/Memory.cpp src/decompiler/double.cc src/decompiler/pcodecompile.cc src/decompiler/pcodeparse.cc
+        src/decompiler/prettyprint.cc src/decompiler/semantics.cc src/decompiler/slghpatexpress.cc
+        src/decompiler/varmap.cc)
+    # No vptr check: it needs the runtime library.
     target_compile_options(enigma_test_elf_ub PRIVATE
-        -fsanitize=alignment,signed-integer-overflow -fsanitize-undefined-trap-on-error)
+        -fsanitize=undefined -fno-sanitize=vptr -fsanitize-undefined-trap-on-error)
+    target_include_directories(enigma_test_elf_ub PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/decompiler)
     target_link_libraries(enigma_test_elf_ub PRIVATE enigma_engine)
     # Mutated files in which e_shstrndx * e_shentsize does not fit into an int
     file(GLOB elf_overflows ${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/loader/overflow/*.elf)
-    add_test(NAME enigma_test_elf_ub COMMAND enigma_test_elf_ub ${elf_overflows})
+    add_test(NAME enigma_test_elf_ub COMMAND enigma_test_elf_ub ${elf_overflows} --decompile
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/onefunc.elf 402000
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/i386.elf 804b000
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/aarch64_fib.elf 2101ac)
 endif()
 
 # The Mach-O, COFF and firmware loaders on malformed files, with the same traps

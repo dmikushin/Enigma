@@ -66,10 +66,11 @@ void SplitVarnode::initPartial(int4 sz,Varnode *l,Varnode *h)
       lo = l;
   }
   else {
-    if (l->isConstant() && h->isConstant()) {
-      val = h->getOffset();
-      val <<= (l->getSize()*8);
-      val |= l->getOffset();
+    // A constant whole must fit in -val-
+    if (l->isConstant() && h->isConstant() && (l->getSize() < sizeof(uintb) || h->getOffset() == 0)) {
+      val = l->getOffset();
+      if (h->getOffset() != 0)
+	val |= h->getOffset() << (l->getSize()*8);
       lo = (Varnode *)0;
       hi = (Varnode *)0;
     }

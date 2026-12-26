@@ -194,12 +194,6 @@ void Memory::setLong(const Address& addr, uint64_t value, bool bigEndian) {
 
 // DefaultMemoryBlock implementations
 
-// Bytes from a to b. Unsigned: a block may reach across the middle of the
-// address space, where the difference of the signed offsets overflows.
-static long long distance(const Address& a, const Address& b) {
-    return static_cast<long long>(static_cast<uint64_t>(b.getOffset()) - static_cast<uint64_t>(a.getOffset()));
-}
-
 DefaultMemoryBlock::DefaultMemoryBlock(const std::string& name, const Address& start, long long size,
                                        bool initialized, uint8_t initialValue,
                                        bool overlay, bool loaded)
@@ -232,7 +226,7 @@ const Address& DefaultMemoryBlock::getStart() const { return start_; }
 const Address& DefaultMemoryBlock::getEnd() const { return end_; }
 
 long long DefaultMemoryBlock::getSize() const {
-    return distance(start_, end_) + 1;
+    return end_.subtract(start_) + 1;
 }
 
 std::string DefaultMemoryBlock::getName() const { return name_; }
@@ -280,7 +274,7 @@ uint8_t DefaultMemoryBlock::getByte(const Address& addr) const {
     if (!initialized_) {
         throw MemoryAccessException("Block is uninitialized");
     }
-    long long offset = distance(start_, addr);
+    long long offset = addr.subtract(start_);
     if (source_) {
         uint8_t value = 0;
         source_(static_cast<uint64_t>(offset), &value, 1);
@@ -296,7 +290,7 @@ int DefaultMemoryBlock::getBytes(const Address& addr, uint8_t* buf, int len) con
     if (!initialized_) {
         throw MemoryAccessException("Block is uninitialized");
     }
-    long long offset = distance(start_, addr);
+    long long offset = addr.subtract(start_);
     long long available = (source_ ? getSize() : static_cast<long long>(data_.size())) - offset;
     int toRead = static_cast<int>(std::min(static_cast<long long>(len), available));
     if (source_) {
@@ -314,7 +308,7 @@ void DefaultMemoryBlock::putByte(const Address& addr, uint8_t value) {
     if (!isWrite()) {
         throw MemoryAccessException("Block is not writable");
     }
-    long long offset = distance(start_, addr);
+    long long offset = addr.subtract(start_);
     writableData()[static_cast<size_t>(offset)] = value;
     initialized_ = true;
 }
@@ -326,7 +320,7 @@ int DefaultMemoryBlock::putBytes(const Address& addr, const uint8_t* buf, int le
     if (!isWrite()) {
         throw MemoryAccessException("Block is not writable");
     }
-    long long offset = distance(start_, addr);
+    long long offset = addr.subtract(start_);
     std::vector<uint8_t>& data = writableData();
     long long available = static_cast<long long>(data.size()) - offset;
     int toWrite = static_cast<int>(std::min(static_cast<long long>(len), available));

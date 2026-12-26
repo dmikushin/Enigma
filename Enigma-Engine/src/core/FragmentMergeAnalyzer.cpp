@@ -477,7 +477,8 @@ bool FragmentMergeAnalyzer::added(Program* program, const AddressSetView& set,
                     if (blockBuf[callOff] != 0xE8) continue;
                     totalCallsFound++;
 
-                    int32_t rel = *reinterpret_cast<const int32_t*>(blockBuf.data() + callOff + 1);
+                    int32_t rel;
+                    std::memcpy(&rel, blockBuf.data() + callOff + 1, sizeof(rel)); // not aligned
                     uint64_t callSrc = blockStart + callOff;
                     uint64_t callTgt = callSrc + 5 + static_cast<uint64_t>(static_cast<int64_t>(rel));
 

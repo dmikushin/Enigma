@@ -121,7 +121,7 @@ bool EmbeddedMediaAnalyzer::added(Program* program, const AddressSetView& set,
             while (addr <= scanEnd) {
                 if (monitor && monitor->isCancelled()) break;
 
-                int64_t remaining = scanEnd.getOffset() - addr.getOffset() + 1;
+                int64_t remaining = scanEnd.subtract(addr) + 1;
                 if (remaining < maxNeed) break;
 
                 int n = block->getBytes(addr, buf, (std::min)(static_cast<int64_t>(sizeof(buf)), remaining));
