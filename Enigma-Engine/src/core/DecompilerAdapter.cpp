@@ -13,6 +13,7 @@
 #include "ghidra/DecompilerAdapter.h"
 #include "ghidra/ProgramDB.h"
 #include "ghidra/Function.h"
+#include "ghidra/LoadImageFill.h"
 #include "ghidra/Memory.h"
 #include "ghidra/Msg.h"
 #include "ghidra/AnalysisBridge.h"
@@ -142,29 +143,16 @@ public:
     }
 
     void loadFill(ghidra_decompiler::uint1* ptr, ghidra_decompiler::int4 size, const ghidra_decompiler::Address &addr) override {
-        if (!program_ || !ramSpace_) {
-            std::memset(ptr, 0, size);
-            return;
-        }
-        auto* memory = program_->getMemory();
-        if (!memory) {
-            std::memset(ptr, 0, size);
-            return;
-        }
-        ghidra_decompiler::uintb currentOffset = addr.getOffset();
-        ghidra_decompiler::int4 remaining = size;
-        while (remaining > 0) {
-            Address readAddr(ramSpace_, static_cast<int64_t>(currentOffset));
-            ghidra_decompiler::int4 chunk = std::min(remaining, 4096);
-            int got = memory->getBytes(readAddr, ptr, chunk);
-            if (got < 0) got = 0;
-            if (got < chunk) {
-                std::memset(ptr + got, 0, chunk - got);
+        auto* memory = program_ ? program_->getMemory() : nullptr;
+        int got = 0;
+        if (memory && ramSpace_) {
+            try {
+                got = memory->getBytes(Address(ramSpace_, static_cast<int64_t>(addr.getOffset())), ptr, size);
+            } catch (const std::exception&) {
+                got = 0; // no block at this address, or a block without contents
             }
-            ptr += chunk;
-            currentOffset += chunk;
-            remaining -= chunk;
         }
+        finishLoadFill(ptr, size, got, addr);
     }
 
     std::string getArchType(void) const override { return "enigma"; }

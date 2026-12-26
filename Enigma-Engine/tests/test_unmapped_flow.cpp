@@ -1,0 +1,166 @@
+// Flow and jump tables that leave the bytes of the file, as in an ELF that holds one function,
+// a one-byte stub per callee and a few table entries. Like Ghidra, the decompiler must stop there
+// ("Bad instruction", an unrecovered jump); it must not decode zeros in place of absent memory.
+//
+//     enigma_test_unmapped_flow ENIGMA_DECOMPILE_FULL WORK_DIRECTORY
+//
+// Each ELF goes through both front ends: DecompInterface and the command line tool, whose load
+// images are different classes.
+#include "ghidra/Address.h"
+#include "ghidra/AddressSpace.h"
+#include "ghidra/BinaryLoader.h"
+#include "ghidra/DecompInterface.h"
+#include "ghidra/ProgramAddressFactory.h"
+#include "ghidra/ProgramDB.h"
+#include "ghidra/TaskMonitor.h"
+
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr uint64_t codeAddress = 0x401000, stubAddress = 0x402000, tableAddress = 0x403000;
+int failures = 0;
+std::string tool, work;
+
+void check(const std::string& name, bool ok, const std::string& detail) {
+    std::cout << (ok ? "[PASS] " : "[FAIL] ") << name << "\n";
+    if (!ok) std::cout << detail << "\n";
+    failures += !ok;
+}
+
+struct Section { uint64_t address; std::string bytes; bool code; };
+
+// ET_EXEC for x86-64: one PT_LOAD and one section for each entry, a symbol for the function and the stub.
+std::string elf(const std::vector<Section>& sections, const std::string& stubName) {
+    std::string file(64, '\0');
+    const auto put = [&](size_t at, uint64_t value, int size) {
+        for (int i = 0; i < size; ++i) file[at + i] = static_cast<char>(value >> (8 * i));
+    };
+    const auto append = [&](std::initializer_list<std::pair<uint64_t, int>> fields) {
+        for (const auto& f : fields) {
+            file.resize(file.size() + f.second);
+            put(file.size() - f.second, f.first, f.second);
+        }
+    };
+    const size_t count = sections.size();
+    std::vector<uint64_t> offsets;
+    std::memcpy(&file[0], "\177ELF\2\1\1", 7);
+    file.resize(64 + 56 * count);
+    for (const auto& s : sections) {
+        offsets.push_back(file.size());
+        file += s.bytes;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const size_t h = 64 + 56 * i, size = sections[i].bytes.size();
+        put(h, 1, 4); put(h + 4, sections[i].code ? 5 : 4, 4);
+        put(h + 8, offsets[i], 8); put(h + 16, sections[i].address, 8); put(h + 24, sections[i].address, 8);
+        put(h + 32, size, 8); put(h + 40, size, 8); put(h + 48, 1, 8);
+    }
+    const uint64_t symbols = file.size();
+    file.resize(file.size() + 24);
+    append({{1, 4}, {0x12, 1}, {0, 1}, {1, 2}, {codeAddress, 8}, {sections[0].bytes.size(), 8}});
+    append({{10, 4}, {0x12, 1}, {0, 1}, {2, 2}, {stubAddress, 8}, {1, 8}});
+    const uint64_t strings = file.size();
+    file += std::string("\0function\0", 10) + stubName + '\0';
+    const uint64_t names = file.size();
+    file += std::string("\0.s\0.symtab\0.strtab\0", 20);
+    const uint64_t headers = file.size();
+    file.resize(file.size() + 64);
+    for (size_t i = 0; i < count; ++i)
+        append({{1, 4}, {1, 4}, {sections[i].code ? 6u : 2u, 8}, {sections[i].address, 8}, {offsets[i], 8},
+                {sections[i].bytes.size(), 8}, {0, 8}, {1, 8}, {0, 8}});
+    append({{4, 4}, {2, 4}, {0, 8}, {0, 8}, {symbols, 8}, {strings - symbols, 8}, {count + 2, 4}, {1, 4}, {1, 8}, {24, 8}});
+    append({{12, 4}, {3, 4}, {0, 8}, {0, 8}, {strings, 8}, {names - strings, 8}, {0, 8}, {1, 8}, {0, 8}});
+    append({{1, 4}, {3, 4}, {0, 8}, {0, 8}, {names, 8}, {headers - names, 8}, {0, 8}, {1, 8}, {0, 8}});
+    put(16, 2, 2); put(18, 62, 2); put(20, 1, 4); put(24, codeAddress, 8); put(32, 64, 8); put(40, headers, 8);
+    put(52, 64, 2); put(54, 56, 2); put(56, count, 2); put(58, 64, 2); put(60, count + 4, 2); put(62, count + 3, 2);
+    return file;
+}
+
+std::string little(int64_t value) {
+    std::string s;
+    for (int i = 0; i < 4; ++i) s += static_cast<char>(value >> (8 * i));
+    return s;
+}
+
+std::string throughInterface(const std::string& path) {
+    auto loader = ghidra::createLoader();
+    if (!loader->load(path)) return "not loaded";
+    ghidra::GenericAddressSpace ram("ram", 64, ghidra::AddressSpace::TYPE_RAM, 1);
+    ghidra::ProgramDB program("test", nullptr, nullptr);
+    auto* spaces = dynamic_cast<ghidra::ProgramAddressFactory*>(program.getAddressFactory());
+    spaces->addAddressSpace(&ram);
+    spaces->setDefaultSpace(&ram);
+    if (!loader->populateProgram(&program)) return "no program";
+    ghidra::DecompInterface decompiler;
+    if (!decompiler.openProgram(&program)) return "not opened";
+    ghidra::StubTaskMonitor monitor;
+    const auto result = decompiler.decompileFunction(ghidra::Address(&ram, codeAddress), &monitor);
+    return result.decompiled ? result.cCode : monitor.getMessage();
+}
+
+std::string throughTool(const std::string& path) {
+    const std::string out = path + ".c";
+    std::remove(out.c_str());
+    std::ostringstream command;
+    command << "\"" << tool << "\" -no-crt -max-func 1 -entry " << std::hex << codeAddress
+            << " -o \"" << out << "\" \"" << path << "\" > \"" << path << ".log\" 2>&1";
+    const int status = std::system(command.str().c_str());
+    std::ostringstream text;
+    if (status) text << "exit status " << status << "\n" << std::ifstream(path + ".log").rdbuf();
+    else text << std::ifstream(out).rdbuf();
+    return text.str();
+}
+
+struct Expected { std::vector<std::string> present, absent; };
+
+void run(const std::string& name, const std::vector<Section>& sections, const std::string& stub, const Expected& e) {
+    const std::string path = work + "/" + name + ".elf";
+    std::ofstream(path, std::ios::binary) << elf(sections, stub);
+    for (const bool cli : {false, true}) {
+        const std::string text = cli ? throughTool(path) : throughInterface(path);
+        bool ok = true;
+        for (const auto& p : e.present) ok = ok && text.find(p) != std::string::npos;
+        for (const auto& p : e.absent) ok = ok && text.find(p) == std::string::npos;
+        check(name + (cli ? ", tool" : ", DecompInterface"), ok, text.substr(0, 3000));
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 3) return 2;
+    tool = argv[1];
+    work = argv[2];
+    const Section ret{stubAddress, "\xc3", true};
+    const std::string callStub = "\xe8" + little(static_cast<int64_t>(stubAddress - codeAddress - 5)); // first instruction
+
+    // The last instruction calls a function that does not return but is not known to be one.
+    run("call_at_end", {{codeAddress, callStub, true}, ret}, "myAssert",
+        {{"myAssert(", "Bad instruction - Truncating control flow here", "halt_baddata"}, {}});
+    // Only two of the five bytes of the call exist: flow ends at the call, not behind it.
+    run("cut_off_instruction", {{codeAddress, std::string("\x90\xe8\x00", 3), true}, ret}, "myAssert",
+        {{"halt_baddata_0x401001"}, {}});
+
+    // movzx eax,dil; cmp al,0xff; je +0x22; lea rdx,[table]; movsxd rax,[rdx+rax*4]; add rax,rdx; jmp rax;
+    // at 0x18, 0x1e, 0x24: mov eax,N; ret; at 0x2a: xor eax,eax; ret
+    const std::string jump = "\x40\x0f\xb6\xc7\x3c\xff\x74\x22\x48\x8d\x15" +
+        little(static_cast<int64_t>(tableAddress - codeAddress - 0xf)) + "\x48\x63\x04\x82\x48\x01\xd0\xff\xe0" +
+        "\xb8" + little(11) + "\xc3\xb8" + little(22) + "\xc3\xb8" + little(33) + "\xc3\x31\xc0\xc3";
+    std::string table;
+    for (int i = 0; i < 255; ++i)
+        table += little(static_cast<int64_t>(codeAddress + 0x18 + 6 * (i % 3)) - static_cast<int64_t>(tableAddress));
+    run("whole_jump_table", {{codeAddress, jump, true}, ret, {tableAddress, table, false}}, "unused",
+        {{"switch", "0x21"}, {"Treating indirect jump as call"}});
+    // The code admits 255 entries, the file holds three.
+    run("cut_off_jump_table", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 12), false}}, "unused",
+        {{"Could not emulate address calculation", "Treating indirect jump as call"}, {"halt_baddata"}});
+    return failures != 0;
+}

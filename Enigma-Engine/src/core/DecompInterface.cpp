@@ -13,6 +13,7 @@
 #include <ghidra/CallSpacing.h>
 #include <ghidra/AutoAnalysisManager.h>
 #include <ghidra/TaskMonitor.h>
+#include <ghidra/LoadImageFill.h>
 #include <ghidra/TrackedRegisterSeeder.h>
 #include <ghidra/TypeDatabase.h>
 #include <ghidra/ProgramDB.h>
@@ -104,13 +105,7 @@ public:
         // Ghidra's client reports unmapped memory instead of inventing bytes. The
         // decompiler ends the flow there with halt_baddata(); zeros decode as
         // "ADD [RAX],AL" and the flow runs on until the instruction limit.
-        if (nread <= 0) {
-            std::ostringstream msg;
-            msg << "LoadImageFromProgram: no memory mapped at 0x" << std::hex << addr.getOffset();
-            throw ghidra_decompiler::DataUnavailError(msg.str());
-        }
-        if (nread < size)
-            std::memset(ptr + nread, 0, size - nread);
+        finishLoadFill(ptr, size, nread, addr);
     }
 
     std::string getArchType() const override { return "raw"; }

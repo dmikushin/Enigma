@@ -658,6 +658,14 @@ void Sleigh::resolve(ParserContext &pos) const
 	pos.setDelaySlot(templ->delaySlot());
     }
   }
+  if (pos.getLength() > 1) {	// loadFill pads a short read with zeros: the last byte must exist too
+    uint1 last;
+    try {
+      loader->loadFill(&last,1,pos.getAddr()+(pos.getLength()-1));
+    } catch(DataUnavailError &err) {
+      throw BadDataError(err.explain);
+    }
+  }
   pos.setNaddr(pos.getAddr()+pos.getLength());	// Update Naddr to pointer after instruction
   pos.setParserState(ParserContext::disassembly);
 }

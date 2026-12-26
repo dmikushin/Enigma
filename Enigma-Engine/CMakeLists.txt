@@ -272,6 +272,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(enigma_test_dirty_heap PROPERTIES ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:enigma_dirty_new>")
 endif()
 
+# Flow into absent memory, through DecompInterface and enigma_decompile_full
+add_executable(enigma_test_unmapped_flow tests/test_unmapped_flow.cpp)
+target_link_libraries(enigma_test_unmapped_flow PRIVATE enigma_engine)
+enigma_apply_warning_policy(enigma_test_unmapped_flow)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/unmapped_flow)
+add_test(NAME enigma_test_unmapped_flow COMMAND enigma_test_unmapped_flow
+    $<TARGET_FILE:enigma_decompile_full> ${CMAKE_CURRENT_BINARY_DIR}/unmapped_flow)
+
 add_executable(enigma_test_loader tests/test_loader.cpp)
 target_link_libraries(enigma_test_loader PRIVATE enigma_engine)
 target_compile_definitions(enigma_test_loader PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")

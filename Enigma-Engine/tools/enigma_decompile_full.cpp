@@ -1,6 +1,7 @@
 #include <ghidra/EnigmaPipeline.h>
 #include <ghidra/BinaryLoader.h>
 #include <ghidra/CallSpacing.h>
+#include <ghidra/LoadImageFill.h>
 #include <iostream>
 #include <string>
 #include <cstring>
@@ -149,19 +150,14 @@ public:
         f.read(reinterpret_cast<char*>(data_.data()), sz);
     }
     void loadFill(uint1* ptr, int4 size, const Address& addr) override {
-        if (addr.getOffset() < baseAddr_) {
-            memset(ptr, 0, size);
-            return;
-        }
         uintb offset = addr.getOffset() - baseAddr_;
-        if (offset < data_.size()) {
+        int4 toCopy = 0;
+        if (addr.getOffset() >= baseAddr_ && offset < data_.size()) {
             uintb available = data_.size() - offset;
-            int4 toCopy = static_cast<int4>(std::min(static_cast<uintb>(size), available));
+            toCopy = static_cast<int4>(std::min(static_cast<uintb>(size), available));
             memcpy(ptr, data_.data() + static_cast<size_t>(offset), toCopy);
-            if (toCopy < size) memset(ptr + toCopy, 0, size - toCopy);
-        } else {
-            memset(ptr, 0, size);
         }
+        ghidra::finishLoadFill(ptr, size, toCopy, addr);
     }
     string getArchType(void) const override { return "raw"; }
     void adjustVma(long adj) override { baseAddr_ += adj; }
@@ -322,9 +318,8 @@ public:
         auto bytes = bloader_->getBytes(loaderOffset, size);
         int4 copySize = static_cast<int4>(bytes.size());
         if (copySize > size) copySize = size;
-        memcpy(ptr, bytes.data(), copySize);
-        if (copySize < size)
-            memset(ptr + copySize, 0, size - copySize);
+        if (copySize > 0) memcpy(ptr, bytes.data(), copySize);
+        ghidra::finishLoadFill(ptr, size, copySize, addr);
     }
     string getArchType() const override { return "raw"; }
     void adjustVma(long adjust) override { mappedBase_ += adjust; }
