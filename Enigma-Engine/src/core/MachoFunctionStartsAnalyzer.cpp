@@ -22,7 +22,7 @@ static uint64_t readULEB128(const uint8_t* data, int& pos, int maxSize) {
     int shift = 0;
     while (pos < maxSize) {
         uint8_t byte = data[pos++];
-        result |= static_cast<uint64_t>(byte & 0x7F) << shift;
+        if (shift < 64) result |= static_cast<uint64_t>(byte & 0x7F) << shift;
         shift += 7;
         if (!(byte & 0x80)) break;
     }
@@ -124,6 +124,7 @@ bool MachoFunctionStartsAnalyzer::added(Program* program, const AddressSetView& 
             break;
         }
 
+        if (cmdsize < 8) return true; // no room for cmd and cmdsize
         loadCmdAddr = loadCmdAddr.add(cmdsize);
     }
 
@@ -155,7 +156,12 @@ bool MachoFunctionStartsAnalyzer::added(Program* program, const AddressSetView& 
         startOfData = imageBase.add(static_cast<int64_t>(funcStartsDataOff));
     }
 
-    // Read and decode ULEB128 function start offsets
+    // Read and decode ULEB128 function start offsets. The size comes from the
+    // file: allocate it only if the block holds that many bytes.
+    const MemoryBlock* holder = memory->getBlock(startOfData);
+    if (!holder || !holder->isInitialized() ||
+        funcStartsDataSize - 1 > static_cast<uint64_t>(holder->getEnd().subtract(startOfData)))
+        return true;
     std::vector<uint8_t> funcData(static_cast<size_t>(funcStartsDataSize));
     if (memory->getBytes(startOfData, funcData.data(), static_cast<int>(funcStartsDataSize))
         != static_cast<int>(funcStartsDataSize)) {

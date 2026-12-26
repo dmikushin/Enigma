@@ -26,6 +26,7 @@
 #include "ghidra/CompilerSpecID.h"
 
 #include <algorithm>
+#include <unordered_map>
 #include <unordered_set>
 #include <fstream>
 #include <cstring>
@@ -128,7 +129,7 @@ public:
                    rawData_[2] == 'L' && rawData_[3] == 'F') {
             return parseELF();
         } else if (rawData_.size() >= 8) {
-            uint32_t magic = *reinterpret_cast<uint32_t*>(rawData_.data());
+            uint32_t magic = coff32(0);
             // MachO 32-bit: FEEDFACE (0xCEFAEDFE), 64-bit: FEEDFACF (0xCFFAEDFE)
             if (magic == 0xCEFAEDFE || magic == 0xCFFAEDFE) {
                 return parseMachO();
@@ -176,11 +177,11 @@ public:
             uint32_t cputype = 0;
             if (rawData_.size() >= 8) {
                 if (rawData_.size() >= 4) {
-                    uint32_t magic = *reinterpret_cast<const uint32_t*>(rawData_.data());
+                    uint32_t magic = coff32(0);
                     if (magic == 0xCEFAEDFE)
-                        cputype = *reinterpret_cast<const uint32_t*>(rawData_.data() + 4);
+                        cputype = coff32(4);
                     else if (magic == 0xCFFAEDFE)
-                        cputype = *reinterpret_cast<const uint32_t*>(rawData_.data() + 4);
+                        cputype = coff32(4);
                 }
             }
             // CPU_TYPE_POWERPC = 18, CPU_TYPE_POWERPC64 = 0x01000012
@@ -1036,23 +1037,23 @@ private:
 
     int64_t elfs64(size_t off) const { return static_cast<int64_t>(elf64(off)); }
 
-    // COFF is always little-endian.
-    uint16_t coff16(size_t off) const {
-        if (off + 2 > rawData_.size()) return 0;
+    // Bounded little-endian readers for PE, COFF and Mach-O.
+    uint16_t coff16(uint64_t off) const {
+        if (off > rawData_.size() || rawData_.size() - off < 2) return 0;
         return static_cast<uint16_t>(rawData_[off]) |
                (static_cast<uint16_t>(rawData_[off + 1]) << 8);
     }
 
-    uint32_t coff32(size_t off) const {
-        if (off + 4 > rawData_.size()) return 0;
+    uint32_t coff32(uint64_t off) const {
+        if (off > rawData_.size() || rawData_.size() - off < 4) return 0;
         return static_cast<uint32_t>(rawData_[off]) |
                (static_cast<uint32_t>(rawData_[off + 1]) << 8) |
                (static_cast<uint32_t>(rawData_[off + 2]) << 16) |
                (static_cast<uint32_t>(rawData_[off + 3]) << 24);
     }
 
-    uint64_t coff64(size_t off) const {
-        if (off + 8 > rawData_.size()) return 0;
+    uint64_t coff64(uint64_t off) const {
+        if (off > rawData_.size() || rawData_.size() - off < 8) return 0;
         uint64_t v = 0;
         for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>(rawData_[off + i]) << (8 * i);
         return v;
@@ -2767,18 +2768,15 @@ private:
             return ((v & 0xFFu) << 24) | ((v & 0xFF00u) << 8) |
                    ((v & 0xFF0000u) >> 8) | ((v & 0xFF000000u) >> 24);
         };
-        auto raw32 = [&](size_t off) {
-            return *reinterpret_cast<uint32_t*>(rawData_.data() + off);
-        };
         bool bigEndian = true;
-        uint32_t nfat_arch = swap32(raw32(4));
+        uint32_t nfat_arch = swap32(coff32(4));
         if (nfat_arch == 0 || nfat_arch > 16) {
-            nfat_arch = raw32(4);
+            nfat_arch = coff32(4);
             if (nfat_arch == 0 || nfat_arch > 16) return false;
             bigEndian = false;
         }
         auto fat32 = [&](size_t off) {
-            uint32_t v = raw32(off);
+            uint32_t v = coff32(off);
             return bigEndian ? swap32(v) : v;
         };
 
@@ -2836,14 +2834,12 @@ private:
         // Extract the thin Mach-O into rawData_ and parse it
         std::vector<uint8_t> thinData(
             rawData_.begin() + static_cast<ptrdiff_t>(bestOffset),
-            rawData_.begin() + static_cast<ptrdiff_t>(bestOffset + bestSize));
+            rawData_.begin() + static_cast<ptrdiff_t>(uint64_t{bestOffset} + bestSize));
+        rawData_ = std::move(thinData);
 
         // Check thin Mach-O magic
-        if (thinData.size() < 8) return false;
-        uint32_t thinMagic = *reinterpret_cast<uint32_t*>(thinData.data());
+        uint32_t thinMagic = coff32(0);
         if (thinMagic != 0xCEFAEDFE && thinMagic != 0xCFFAEDFE) return false;
-
-        rawData_ = std::move(thinData);
         return parseMachO();
     }
 
@@ -2854,17 +2850,17 @@ private:
     bool parseDyldCache() {
         const size_t sz = rawData_.size();
         if (sz < 0x50) return false;
-        const uint32_t magic = *reinterpret_cast<uint32_t*>(rawData_.data());
+        const uint32_t magic = coff32(0);
         const bool isNewHeader = (magic == 0x6A1A64A9);
-        const uint32_t mappingOffset = *reinterpret_cast<uint32_t*>(rawData_.data() + 4);
-        const uint32_t mappingCount = *reinterpret_cast<uint32_t*>(rawData_.data() + 8);
+        const uint32_t mappingOffset = coff32(4);
+        const uint32_t mappingCount = coff32(8);
         const uint32_t imagesOffset = isNewHeader
-            ? *reinterpret_cast<uint32_t*>(rawData_.data() + 0x40)
-            : *reinterpret_cast<uint32_t*>(rawData_.data() + 0x0C);
+            ? coff32(0x40)
+            : coff32(0x0C);
         const uint32_t imagesCount = isNewHeader
-            ? *reinterpret_cast<uint32_t*>(rawData_.data() + 0x44)
-            : *reinterpret_cast<uint32_t*>(rawData_.data() + 0x10);
-        const uint64_t dyldBase = *reinterpret_cast<uint64_t*>(rawData_.data() + 0x18);
+            ? coff32(0x44)
+            : coff32(0x10);
+        const uint64_t dyldBase = coff64(0x18);
 
         if (mappingOffset == 0 || mappingCount == 0 || mappingCount > 1024) return false;
         if (static_cast<uint64_t>(mappingOffset) + mappingCount * 32ULL > sz) return false;
@@ -2876,21 +2872,22 @@ private:
         arch_ = "AARCH64";
 
         for (uint32_t i = 0; i < mappingCount; i++) {
-            const uint32_t m = mappingOffset + i * 32;
-            const uint64_t addr = *reinterpret_cast<uint64_t*>(rawData_.data() + m);
-            const uint64_t size = *reinterpret_cast<uint64_t*>(rawData_.data() + m + 8);
-            const uint64_t foff = *reinterpret_cast<uint64_t*>(rawData_.data() + m + 16);
-            const uint32_t prot = *reinterpret_cast<uint32_t*>(rawData_.data() + m + 28);
+            const uint64_t m = mappingOffset + i * 32ULL;
+            const uint64_t addr = coff64(m);
+            const uint64_t size = coff64(m + 8);
+            const uint64_t foff = coff64(m + 16);
+            const uint32_t prot = coff32(m + 28);
             if (size == 0) continue;
             SectionInfo sec{};
             sec.name = "mapping_" + std::to_string(i);
             sec.virtualAddress = addr;
             sec.virtualSize = size;
             sec.fileOffset = foff;
-            sec.fileSize = (foff < sz) ? std::min<uint64_t>(size, sz - foff) : 0;
+            sec.fileSize = size;
             sec.isReadable = true;
             sec.isWritable = (prot & 0x02) != 0;
             sec.isExecutable = (prot & 0x04) != 0;
+            boundSection(sec);
             sections_.push_back(sec);
         }
         if (sections_.empty()) return false;
@@ -2907,9 +2904,9 @@ private:
         if (imagesOffset != 0 && imagesCount != 0 && imagesCount < 0x10000) {
             for (uint32_t i = 0; i < imagesCount; i++) {
                 if (static_cast<uint64_t>(imagesOffset) + (i + 1ULL) * 32 > sz) break;
-                const uint32_t im = imagesOffset + i * 32;
-                const uint64_t addr = *reinterpret_cast<uint64_t*>(rawData_.data() + im);
-                const uint32_t pathOff = *reinterpret_cast<uint32_t*>(rawData_.data() + im + 24);
+                const uint64_t im = imagesOffset + i * 32ULL;
+                const uint64_t addr = coff64(im);
+                const uint32_t pathOff = coff32(im + 24);
                 if (pathOff >= sz) continue;
                 std::string name = readStringAtOffset(pathOff);
                 if (name.empty()) continue;
@@ -2946,8 +2943,7 @@ private:
         // Refine the architecture from the first image's Mach-O header
         if (!dyldCacheImages_.empty() &&
             dyldCacheImages_[0].fileOffset + 8 <= sz) {
-            const uint32_t cputype = *reinterpret_cast<uint32_t*>(
-                rawData_.data() + dyldCacheImages_[0].fileOffset + 4);
+            const uint32_t cputype = coff32(dyldCacheImages_[0].fileOffset + 4);
             if (cputype == 0x01000007 || cputype == 7) arch_ = "x86";
             else if (cputype == 0x0100000C || cputype == 12) arch_ = "AARCH64";
         }
@@ -3013,7 +3009,7 @@ private:
     }
 
     bool parseMachO() {
-        uint32_t magic = *reinterpret_cast<uint32_t*>(rawData_.data());
+        uint32_t magic = coff32(0);
         bool is64 = (magic == 0xCFFAEDFE);
         return is64 ? parseMachO64() : parseMachO32();
     }
@@ -3022,10 +3018,10 @@ private:
         formatName_ = "Mac OS X Mach-O";
         if (rawData_.size() < 28) return false;
 
-        uint32_t cputype = *reinterpret_cast<uint32_t*>(rawData_.data() + 4);
-        cpusubtype_ = *reinterpret_cast<uint32_t*>(rawData_.data() + 8);
-        uint32_t ncmds = *reinterpret_cast<uint32_t*>(rawData_.data() + 16);
-        uint32_t sizeofcmds = *reinterpret_cast<uint32_t*>(rawData_.data() + 20);
+        uint32_t cputype = coff32(4);
+        cpusubtype_ = coff32(8);
+        uint32_t ncmds = coff32(16);
+        uint32_t sizeofcmds = coff32(20);
 
         bitness_ = 32;
         switch (cputype) {
@@ -3038,23 +3034,23 @@ private:
         // Default entry via LC_MAIN offset
         uint64_t entryOff = 0;
 
-        uint32_t cmdOffset = 28; // after mach_header (28 bytes for 32-bit)
-        uint32_t cmdEnd = cmdOffset + sizeofcmds;
+        uint64_t cmdOffset = 28; // after mach_header (28 bytes for 32-bit)
+        uint64_t cmdEnd = cmdOffset + sizeofcmds;
         while (cmdOffset + 8 <= cmdEnd && cmdOffset + 8 <= rawData_.size()) {
-            uint32_t cmd = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset);
-            uint32_t cmdsize = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 4);
-            if (cmdsize < 8 || static_cast<uint64_t>(cmdOffset) + cmdsize > cmdEnd) break;
+            uint32_t cmd = coff32(cmdOffset);
+            uint32_t cmdsize = coff32(cmdOffset + 4);
+            if (cmdsize < 8 || cmdOffset + cmdsize > cmdEnd) break;
 
             switch (cmd) {
                 case 0x01: { // LC_SEGMENT
                     if (cmdsize < 56 ||
-                        (uint64_t)cmdOffset + 56 > rawData_.size())
+                        cmdOffset + 56 > rawData_.size())
                         break;
-                    uint32_t nsects = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 48);
-                    uint32_t segFileOff = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 32);
-                    uint32_t segFileSize = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 36);
-                    uint32_t segVMAddr = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 24);
-                    uint32_t segVMSize = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 28);
+                    uint32_t nsects = coff32(cmdOffset + 48);
+                    uint32_t segFileOff = coff32(cmdOffset + 32);
+                    uint32_t segFileSize = coff32(cmdOffset + 36);
+                    uint32_t segVMAddr = coff32(cmdOffset + 24);
+                    uint32_t segVMSize = coff32(cmdOffset + 28);
 
                     // First segment's vmaddr is usually the image base
                     if (imageBase_ == 0) imageBase_ = segVMAddr;
@@ -3069,33 +3065,35 @@ private:
                         machoSegments_.push_back(segInfo);
                     }
 
-                    uint32_t sectionOffset = cmdOffset + 56; // after segment_command (56 bytes)
+                    uint64_t sectionOffset = cmdOffset + 56; // after segment_command (56 bytes)
                     for (uint32_t i = 0; i < nsects; i++) {
-                        if (sectionOffset + 68 > rawData_.size()) break;
+                        if (sectionOffset + 68 > cmdOffset + cmdsize ||
+                            sectionOffset + 68 > rawData_.size())
+                            break;
                         parseMachOSection32(sectionOffset, segVMAddr);
                         sectionOffset += 68;
                     }
                     break;
                 }
                 case 0x02: { // LC_SYMTAB
-                    if ((uint64_t)cmdOffset + 24 > rawData_.size()) break;
-                    uint32_t symoff = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 8);
-                    uint32_t nsyms = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 12);
-                    uint32_t stroff = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 16);
-                    uint32_t strsize = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 20);
+                    if (cmdOffset + 24 > rawData_.size()) break;
+                    uint32_t symoff = coff32(cmdOffset + 8);
+                    uint32_t nsyms = coff32(cmdOffset + 12);
+                    uint32_t stroff = coff32(cmdOffset + 16);
+                    uint32_t strsize = coff32(cmdOffset + 20);
                     parseMachONlist32(symoff, nsyms, stroff, strsize);
                     break;
                 }
                 case 0x0B: { // LC_DYSYMTAB (32-bit)
                     if (cmdsize >= 80 &&
-                        (uint64_t)cmdOffset + 80 <= rawData_.size()) {
-                        dysymtabIndirectSymOffset_ = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 56);
-                        dysymtabIndirectSymCount_ = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 60);
+                        cmdOffset + 80 <= rawData_.size()) {
+                        dysymtabIndirectSymOffset_ = coff32(cmdOffset + 56);
+                        dysymtabIndirectSymCount_ = coff32(cmdOffset + 60);
                     }
                     break;
                 }
                 case 0x0C: { // LC_LOAD_DYLIB
-                    uint32_t nameOffset = cmdOffset + 24;
+                    uint64_t nameOffset = cmdOffset + 24;
                     if (nameOffset < rawData_.size()) {
                         std::string libName = readStringAtOffset(nameOffset);
                         if (!libName.empty()) {
@@ -3110,16 +3108,16 @@ private:
                     break;
                 }
                 case 0x28: { // LC_MAIN
-                    if ((uint64_t)cmdOffset + 16 <= rawData_.size()) {
-                        uint64_t entryoff = *reinterpret_cast<uint64_t*>(rawData_.data() + cmdOffset + 8);
+                    if (cmdOffset + 16 <= rawData_.size()) {
+                        uint64_t entryoff = coff64(cmdOffset + 8);
                         entryOff = entryoff;
                     }
                     break;
                 }
                 case 0x34: { // LC_DYLD_CHAINED_FIXUPS
-                    if ((uint64_t)cmdOffset + 24 <= rawData_.size()) {
-                        chainedFixupsOff_ = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 8);
-                        chainedFixupsSize_ = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 16);
+                    if (cmdOffset + 24 <= rawData_.size()) {
+                        chainedFixupsOff_ = coff32(cmdOffset + 8);
+                        chainedFixupsSize_ = coff32(cmdOffset + 16);
                     }
                     break;
                 }
@@ -3159,10 +3157,10 @@ private:
         formatName_ = "Mac OS X Mach-O";
         if (rawData_.size() < 32) return false;
 
-        uint32_t cputype = *reinterpret_cast<uint32_t*>(rawData_.data() + 4);
-        cpusubtype_ = *reinterpret_cast<uint32_t*>(rawData_.data() + 8);
-        uint32_t ncmds = *reinterpret_cast<uint32_t*>(rawData_.data() + 16);
-        uint32_t sizeofcmds = *reinterpret_cast<uint32_t*>(rawData_.data() + 20);
+        uint32_t cputype = coff32(4);
+        cpusubtype_ = coff32(8);
+        uint32_t ncmds = coff32(16);
+        uint32_t sizeofcmds = coff32(20);
 
         bitness_ = 64;
         switch (cputype) {
@@ -3176,23 +3174,23 @@ private:
 
         uint64_t entryOff = 0;
 
-        uint32_t cmdOffset = 32; // after mach_header_64
-        uint32_t cmdEnd = cmdOffset + sizeofcmds;
+        uint64_t cmdOffset = 32; // after mach_header_64
+        uint64_t cmdEnd = cmdOffset + sizeofcmds;
         while (cmdOffset + 8 <= cmdEnd && cmdOffset + 8 <= rawData_.size()) {
-            uint32_t cmd = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset);
-            uint32_t cmdsize = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 4);
-            if (cmdsize < 8 || static_cast<uint64_t>(cmdOffset) + cmdsize > cmdEnd) break;
+            uint32_t cmd = coff32(cmdOffset);
+            uint32_t cmdsize = coff32(cmdOffset + 4);
+            if (cmdsize < 8 || cmdOffset + cmdsize > cmdEnd) break;
 
             switch (cmd) {
                 case 0x19: { // LC_SEGMENT_64
                     if (cmdsize < 72 ||
-                        (uint64_t)cmdOffset + 72 > rawData_.size())
+                        cmdOffset + 72 > rawData_.size())
                         break;
-                    uint32_t nsects = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 64);
-                    uint64_t segFileOff = *reinterpret_cast<uint64_t*>(rawData_.data() + cmdOffset + 40);
-                    uint64_t segFileSize = *reinterpret_cast<uint64_t*>(rawData_.data() + cmdOffset + 48);
-                    uint64_t segVMAddr = *reinterpret_cast<uint64_t*>(rawData_.data() + cmdOffset + 24);
-                    uint64_t segVMSize = *reinterpret_cast<uint64_t*>(rawData_.data() + cmdOffset + 32);
+                    uint32_t nsects = coff32(cmdOffset + 64);
+                    uint64_t segFileOff = coff64(cmdOffset + 40);
+                    uint64_t segFileSize = coff64(cmdOffset + 48);
+                    uint64_t segVMAddr = coff64(cmdOffset + 24);
+                    uint64_t segVMSize = coff64(cmdOffset + 32);
 
                     if (imageBase_ == 0) imageBase_ = segVMAddr;
 
@@ -3206,33 +3204,35 @@ private:
                         machoSegments_.push_back(segInfo);
                     }
 
-                    uint32_t sectionOffset = cmdOffset + 72; // after segment_command_64
+                    uint64_t sectionOffset = cmdOffset + 72; // after segment_command_64
                     for (uint32_t i = 0; i < nsects; i++) {
-                        if (sectionOffset + 80 > rawData_.size()) break;
+                        if (sectionOffset + 80 > cmdOffset + cmdsize ||
+                            sectionOffset + 80 > rawData_.size())
+                            break;
                         parseMachOSection64(sectionOffset, segVMAddr);
                         sectionOffset += 80;
                     }
                     break;
                 }
                 case 0x02: { // LC_SYMTAB
-                    if ((uint64_t)cmdOffset + 24 > rawData_.size()) break;
-                    uint32_t symoff = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 8);
-                    uint32_t nsyms = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 12);
-                    uint32_t stroff = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 16);
-                    uint32_t strsize = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 20);
+                    if (cmdOffset + 24 > rawData_.size()) break;
+                    uint32_t symoff = coff32(cmdOffset + 8);
+                    uint32_t nsyms = coff32(cmdOffset + 12);
+                    uint32_t stroff = coff32(cmdOffset + 16);
+                    uint32_t strsize = coff32(cmdOffset + 20);
                     parseMachONlist64(symoff, nsyms, stroff, strsize);
                     break;
                 }
                 case 0x0B: { // LC_DYSYMTAB (64-bit)
                     if (cmdsize >= 80 &&
-                        (uint64_t)cmdOffset + 80 <= rawData_.size()) {
-                        dysymtabIndirectSymOffset_ = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 56);
-                        dysymtabIndirectSymCount_ = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 60);
+                        cmdOffset + 80 <= rawData_.size()) {
+                        dysymtabIndirectSymOffset_ = coff32(cmdOffset + 56);
+                        dysymtabIndirectSymCount_ = coff32(cmdOffset + 60);
                     }
                     break;
                 }
                 case 0x0C: { // LC_LOAD_DYLIB (64-bit)
-                    uint32_t nameOffset = cmdOffset + 24;
+                    uint64_t nameOffset = cmdOffset + 24;
                     if (nameOffset < rawData_.size()) {
                         std::string libName = readStringAtOffset(nameOffset);
                         if (!libName.empty()) {
@@ -3247,16 +3247,16 @@ private:
                     break;
                 }
                 case 0x28: { // LC_MAIN
-                    if ((uint64_t)cmdOffset + 16 <= rawData_.size()) {
-                        uint64_t entryoff = *reinterpret_cast<uint64_t*>(rawData_.data() + cmdOffset + 8);
+                    if (cmdOffset + 16 <= rawData_.size()) {
+                        uint64_t entryoff = coff64(cmdOffset + 8);
                         entryOff = entryoff;
                     }
                     break;
                 }
                 case 0x34: { // LC_DYLD_CHAINED_FIXUPS
-                    if ((uint64_t)cmdOffset + 24 <= rawData_.size()) {
-                        chainedFixupsOff_ = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 8);
-                        chainedFixupsSize_ = *reinterpret_cast<uint32_t*>(rawData_.data() + cmdOffset + 16);
+                    if (cmdOffset + 24 <= rawData_.size()) {
+                        chainedFixupsOff_ = coff32(cmdOffset + 8);
+                        chainedFixupsSize_ = coff32(cmdOffset + 16);
                     }
                     break;
                 }
@@ -3300,48 +3300,35 @@ private:
     void resolveMachOImports(int ptrSize) {
         if (dysymtabIndirectSymCount_ == 0 || machONlistNames_.empty()) return;
         if (dysymtabIndirectSymOffset_ >= rawData_.size()) return;
-        // tableBytes at most file size * 4, fits size_t; offset already validated.
-        const size_t tableStart = static_cast<size_t>(dysymtabIndirectSymOffset_);
+        const uint64_t tableStart = dysymtabIndirectSymOffset_;
 
-        // Read indirect symbol table (clamped to the file, GP-7046)
-        const uint32_t* indirectTable = reinterpret_cast<const uint32_t*>(
-            rawData_.data() + tableStart);
-        uint32_t tableCount = dysymtabIndirectSymCount_;
-        uint64_t tableBytes = static_cast<uint64_t>(tableCount) * 4;
-        if (tableBytes > rawData_.size() - tableStart)
-            tableCount = static_cast<uint32_t>((rawData_.size() - tableStart) / 4);
-        if (tableCount == 0) return;
+        // Indirect symbol table (clamped to the file, GP-7046)
+        const uint64_t tableCount = std::min<uint64_t>(dysymtabIndirectSymCount_,
+                                                       (rawData_.size() - tableStart) / 4);
+
+        // Addresses that already have an import (from nlist parsing)
+        std::unordered_set<uint64_t> known;
+        for (const auto& imp : imports_) known.insert(imp.address);
 
         for (const auto& sec : sections_) {
             if (!isIndirectSymbolSection(sec.name)) continue;
 
-            uint32_t startIndex = sec.reserved1;
-            uint32_t count = static_cast<uint32_t>(sec.virtualSize / ptrSize);
-            if (count == 0) continue;
-            if (startIndex + count > tableCount) count = tableCount - startIndex;
+            const uint64_t startIndex = sec.reserved1;
+            if (startIndex >= tableCount) continue;
+            const uint64_t count = std::min(sec.virtualSize / ptrSize, tableCount - startIndex);
 
-            for (uint32_t i = 0; i < count; i++) {
-                uint32_t symIndex = indirectTable[startIndex + i];
-                // INDIRECT_SYMBOL_LOCAL=0 and INDIRECT_SYMBOL_ABS=1 are special
-                if (symIndex < 2) continue;
-                // Adjust for the 2-special-value offset
-                uint32_t adjustedIndex = symIndex - 2;
-                if (adjustedIndex >= machONlistNames_.size()) continue;
-
-                const std::string& funcName = machONlistNames_[adjustedIndex];
+            for (uint64_t i = 0; i < count; i++) {
+                uint32_t symIndex = coff32(tableStart + (startIndex + i) * 4);
+                // INDIRECT_SYMBOL_LOCAL=0 and INDIRECT_SYMBOL_ABS=1 are special;
+                // adjust for the 2-special-value offset
+                const bool named = symIndex >= 2 && symIndex - 2 < machONlistNames_.size();
+                const std::string funcName = named ? machONlistNames_[symIndex - 2] : std::string();
+                // Any number of sections may name the same part of the table.
+                if (!spendNameBytes(funcName.size())) return;
                 if (funcName.empty()) continue;
 
                 uint64_t stubAddr = sec.virtualAddress + i * ptrSize;
-
-                // Check if this import already exists (from nlist parsing)
-                bool exists = false;
-                for (const auto& imp : imports_) {
-                    if (imp.address == stubAddr) {
-                        exists = true;
-                        break;
-                    }
-                }
-                if (exists) continue;
+                if (!known.insert(stubAddr).second) continue;
 
                 ImportInfo imp{};
                 imp.functionName = funcName;
@@ -3369,24 +3356,11 @@ private:
         const uint64_t base = chainedFixupsOff_;
         if (base == 0 || base + 28 > sz) return;
 
-        auto rd16 = [&](size_t o) -> uint16_t {
-            if (o + 2 > sz) return 0;
-            return *reinterpret_cast<const uint16_t*>(rawData_.data() + o);
-        };
-        auto rd32 = [&](size_t o) -> uint32_t {
-            if (o + 4 > sz) return 0;
-            return *reinterpret_cast<const uint32_t*>(rawData_.data() + o);
-        };
-        auto rd64 = [&](size_t o) -> uint64_t {
-            if (o + 8 > sz) return 0;
-            return *reinterpret_cast<const uint64_t*>(rawData_.data() + o);
-        };
-
-        const uint32_t startsOff = rd32(base + 4);
-        const uint32_t importsOff = rd32(base + 8);
-        const uint32_t symbolsOff = rd32(base + 12);
-        const uint32_t importsCount = rd32(base + 16);
-        const uint32_t importsFormat = rd32(base + 20);
+        const uint32_t startsOff = coff32(base + 4);
+        const uint32_t importsOff = coff32(base + 8);
+        const uint32_t symbolsOff = coff32(base + 12);
+        const uint32_t importsCount = coff32(base + 16);
+        const uint32_t importsFormat = coff32(base + 20);
         if (startsOff == 0 || importsFormat == 0 || importsFormat > 3) return;
 
         // dyld_chained_import / _addend / _addend64 table
@@ -3402,14 +3376,14 @@ private:
                 if (impBase + (i + 1ULL) * entrySize > sz) break;
                 ChainImport ci{};
                 if (importsFormat == 1 || importsFormat == 2) {
-                    uint32_t v = importsFormat == 1 ? rd32(impBase + (uint64_t)i * 4)
-                                                    : static_cast<uint32_t>(rd64(impBase + (uint64_t)i * 8));
+                    uint32_t v = importsFormat == 1 ? coff32(impBase + (uint64_t)i * 4)
+                                                    : static_cast<uint32_t>(coff64(impBase + (uint64_t)i * 8));
                     ci.libraryOrdinal = static_cast<int8_t>(v & 0xFF);
                     ci.nameOffset = (v >> 9) & 0x7FFFFF;
                 } else {
-                    uint64_t v = rd64(impBase + (uint64_t)i * 16);
+                    uint64_t v = coff64(impBase + (uint64_t)i * 16);
                     ci.libraryOrdinal = static_cast<int16_t>(v & 0xFFFF);
-                    ci.nameOffset = rd32(impBase + (uint64_t)i * 16 + 4);
+                    ci.nameOffset = coff32(impBase + (uint64_t)i * 16 + 4);
                 }
                 chImports.push_back(ci);
             }
@@ -3418,7 +3392,7 @@ private:
         // dyld_chained_starts_in_image: seg_count + per-segment offsets
         const uint64_t starts = static_cast<uint64_t>(base) + startsOff;
         if (starts + 4 > sz) return;
-        const uint32_t segCount = rd32(starts);
+        const uint32_t segCount = coff32(starts);
         if (segCount == 0 || segCount > 64) return;
         if (static_cast<uint64_t>(starts) + 4 + segCount * 4ULL > sz) return;
 
@@ -3430,12 +3404,50 @@ private:
         }
         if (textAddr == 0) return;
 
+        // Imports without an address by name, the first one last.
+        std::unordered_map<std::string, std::vector<size_t>> unplaced;
+        for (size_t i = imports_.size(); i-- > 0;)
+            if (imports_[i].address == 0) unplaced[imports_[i].functionName].push_back(i);
+
+        // Give the import of a bind the address of its slot.
+        auto bindImport = [&](const ChainImport& ci, uint64_t chainVm) {
+            if (symbolsOff == 0) return;
+            const std::string symName = readStringAtOffset(base + symbolsOff + ci.nameOffset);
+            if (symName.empty()) return;
+            std::string libName;
+            if (ci.libraryOrdinal > 0 &&
+                ci.libraryOrdinal <= static_cast<int32_t>(machoDylibNames_.size()))
+                libName = machoDylibNames_[ci.libraryOrdinal - 1];
+            else if (ci.libraryOrdinal == -1) libName = "(self)";
+            else if (ci.libraryOrdinal == -2) libName = "(flat)";
+            if (!spendNameBytes(libName.size())) return;
+
+            auto& waiting = unplaced[symName];
+            if (waiting.empty()) {
+                ImportInfo imp{};
+                imp.libraryName = libName;
+                imp.functionName = symName;
+                imp.address = chainVm;
+                imports_.push_back(imp);
+                return;
+            }
+            ImportInfo& imp = imports_[waiting.back()];
+            waiting.pop_back();
+            imp.address = chainVm;
+            if (imp.libraryName.empty()) imp.libraryName = libName;
+        };
+
+        uint64_t stepsLeft = sz / 4;
         auto processChainPointer = [&](uint64_t locOff, uint16_t pointerFormat,
                                        uint64_t segVmaddr, uint64_t segFileoff) -> uint64_t {
             // locOff: file offset of the encoded pointer; returns the file
             // offset of the next pointer in the chain (0 = chain ended)
-            if (locOff + static_cast<uint64_t>(ptrSize) > sz) return 0;
-            const uint64_t raw = rd64(locOff);
+            if (locOff > sz || sz - locOff < static_cast<uint64_t>(ptrSize)) return 0;
+            // Each pointer is in one chain, so a sound file has at most sz / 4
+            // steps; the page starts of a crafted one can share a chain.
+            if (stepsLeft == 0) return 0;
+            --stepsLeft;
+            const uint64_t raw = coff64(locOff);
             uint64_t next = 0;
 
             if (pointerFormat == 1 || pointerFormat == 2) {
@@ -3443,39 +3455,7 @@ private:
                 next = (raw >> 51) & 0xFFF;
                 if (bind) {
                     const uint32_t ordinal = raw & 0xFFFFFF;
-                    if (ordinal < chImports.size()) {
-                        const ChainImport& ci = chImports[ordinal];
-                        std::string symName;
-                        size_t symOff = static_cast<size_t>(base) + symbolsOff + ci.nameOffset;
-                        if (symbolsOff != 0 && symOff < sz)
-                            symName = readStringAtOffset(symOff);
-                        std::string libName;
-                        if (ci.libraryOrdinal > 0 &&
-                            ci.libraryOrdinal <= static_cast<int32_t>(machoDylibNames_.size()))
-                            libName = machoDylibNames_[ci.libraryOrdinal - 1];
-                        else if (ci.libraryOrdinal == -1) libName = "(self)";
-                        else if (ci.libraryOrdinal == -2) libName = "(flat)";
-
-                        if (!symName.empty()) {
-                            const uint64_t chainVm = segVmaddr + (locOff - segFileoff);
-                            bool exists = false;
-                            for (auto& imp : imports_) {
-                                if (imp.functionName == symName && imp.address == 0) {
-                                    imp.address = chainVm;
-                                    if (imp.libraryName.empty()) imp.libraryName = libName;
-                                    exists = true;
-                                    break;
-                                }
-                            }
-                            if (!exists) {
-                                ImportInfo imp{};
-                                imp.libraryName = libName;
-                                imp.functionName = symName;
-                                imp.address = chainVm;
-                                imports_.push_back(imp);
-                            }
-                        }
-                    }
+                    if (ordinal < chImports.size()) bindImport(chImports[ordinal], segVmaddr + (locOff - segFileoff));
                     // foreign symbol address unknown: null the slot
                     std::memset(rawData_.data() + locOff, 0, static_cast<size_t>(ptrSize));
                 } else {
@@ -3494,39 +3474,7 @@ private:
                 if (bind) {
                     const uint32_t ordinal =
                         (pointerFormat == 12) ? (raw & 0xFFFFFF) : (raw & 0xFFFF);
-                    if (ordinal < chImports.size()) {
-                        const ChainImport& ci = chImports[ordinal];
-                        std::string symName;
-                        size_t symOff = static_cast<size_t>(base) + symbolsOff + ci.nameOffset;
-                        if (symbolsOff != 0 && symOff < sz)
-                            symName = readStringAtOffset(symOff);
-                        std::string libName;
-                        if (ci.libraryOrdinal > 0 &&
-                            ci.libraryOrdinal <= static_cast<int32_t>(machoDylibNames_.size()))
-                            libName = machoDylibNames_[ci.libraryOrdinal - 1];
-                        else if (ci.libraryOrdinal == -1) libName = "(self)";
-                        else if (ci.libraryOrdinal == -2) libName = "(flat)";
-
-                        if (!symName.empty()) {
-                            const uint64_t chainVm = segVmaddr + (locOff - segFileoff);
-                            bool exists = false;
-                            for (auto& imp : imports_) {
-                                if (imp.functionName == symName && imp.address == 0) {
-                                    imp.address = chainVm;
-                                    if (imp.libraryName.empty()) imp.libraryName = libName;
-                                    exists = true;
-                                    break;
-                                }
-                            }
-                            if (!exists) {
-                                ImportInfo imp{};
-                                imp.libraryName = libName;
-                                imp.functionName = symName;
-                                imp.address = chainVm;
-                                imports_.push_back(imp);
-                            }
-                        }
-                    }
+                    if (ordinal < chImports.size()) bindImport(chImports[ordinal], segVmaddr + (locOff - segFileoff));
                     std::memset(rawData_.data() + locOff, 0, static_cast<size_t>(ptrSize));
                 } else if (!auth) {
                     // rebase: 43-bit vm offset, sign extended, image-relative
@@ -3543,15 +3491,15 @@ private:
         };
 
         for (uint32_t s = 0; s < segCount; s++) {
-            const uint32_t segInfoOff = rd32(starts + 4 + s * 4);
+            const uint32_t segInfoOff = coff32(starts + 4 + s * 4);
             if (segInfoOff == 0) continue;
-            const uint32_t seg = base + segInfoOff;
+            const uint64_t seg = base + segInfoOff;
             if (seg + 24 > sz) continue;
-            const uint16_t pageSize = rd16(seg + 4);
-            const uint16_t pointerFormat = rd16(seg + 6);
-            const uint16_t pageCount = rd16(seg + 20);
+            const uint16_t pageSize = coff16(seg + 4);
+            const uint16_t pointerFormat = coff16(seg + 6);
+            const uint16_t pageCount = coff16(seg + 20);
             if (pageSize == 0 || pageCount == 0) continue;
-            if (static_cast<uint64_t>(seg) + 24 + pageCount * 2ULL > sz) continue;
+            if (seg + 24 + pageCount * 2ULL > sz) continue;
             if (pointerFormat != 1 && pointerFormat != 2 &&
                 pointerFormat != 7 && pointerFormat != 8 && pointerFormat != 12)
                 continue;
@@ -3565,23 +3513,21 @@ private:
                 segFileoff = machoSegments_[s].fileoff;
             }
 
-            for (uint32_t p = 0; p < pageCount; p++) {
-                const uint16_t pageStart = rd16(seg + 24 + p * 2);
+            uint32_t overflowIndex = 0;
+            for (uint32_t p = 0; p < pageCount && stepsLeft != 0; p++) {
+                const uint16_t pageStart = coff16(seg + 24 + p * 2);
+                const uint32_t overflowRecord = overflowIndex;
+                if ((pageStart & 0x8000) != 0) overflowIndex++;
                 if (pageStart == 0xFFFF) continue; // DYLD_CHAINED_PTR_START_NONE
 
                 if ((pageStart & 0x8000) != 0) {
                     // DYLD_CHAINED_PTR_START_MULTI: dyld_chained_ptr_overflow
                     // records (start, count) placed after the page_start array,
                     // one record per MULTI page in page order (best-effort).
-                    const uint32_t overflowBase = seg + 24 + pageCount * 2;
-                    uint32_t overflowIndex = 0;
-                    for (uint32_t q = 0; q < p; q++) {
-                        if ((rd16(seg + 24 + q * 2) & 0x8000) != 0) overflowIndex++;
-                    }
-                    const uint32_t rec = overflowBase + overflowIndex * 4;
+                    const uint64_t rec = seg + 24 + pageCount * 2 + 4ULL * overflowRecord;
                     if (rec + 4 > sz) continue;
-                    const uint16_t chainStart = rd16(rec);
-                    const uint16_t chainCount = rd16(rec + 2);
+                    const uint16_t chainStart = coff16(rec);
+                    const uint16_t chainCount = coff16(rec + 2);
                     uint64_t locOff = segFileoff + static_cast<uint64_t>(p) * pageSize + chainStart;
                     for (uint16_t c = 0; c < chainCount; c++) {
                         locOff = processChainPointer(locOff, pointerFormat, segVmaddr, segFileoff);
@@ -3600,52 +3546,54 @@ private:
         }
     }
 
-    void parseMachOSection32(uint32_t sectionOffset, uint32_t segVMAddr) {
+    void parseMachOSection32(uint64_t sectionOffset, uint32_t segVMAddr) {
         SectionInfo section{};
         char nameBuf[17] = {0};
         std::memcpy(nameBuf, rawData_.data() + sectionOffset, 16);
         section.name = nameBuf;
 
-        section.virtualAddress = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 32);
-        section.virtualSize = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 36);
-        section.fileOffset = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 40);
-        section.fileSize = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 44);
+        section.virtualAddress = coff32(sectionOffset + 32);
+        section.virtualSize = coff32(sectionOffset + 36);
+        section.fileOffset = coff32(sectionOffset + 40);
+        section.fileSize = coff32(sectionOffset + 44);
 
-        uint32_t flags = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 56);
+        uint32_t flags = coff32(sectionOffset + 56);
         section.isReadable = true;
         section.isWritable = (flags & 0x02000000) != 0;
         section.isExecutable = (flags & 0x80000000) != 0;
-        section.reserved1 = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 60);
-        section.reserved2 = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 64);
+        section.reserved1 = coff32(sectionOffset + 60);
+        section.reserved2 = coff32(sectionOffset + 64);
 
+        boundSection(section, UINT32_MAX);
         sections_.push_back(section);
     }
 
-    void parseMachOSection64(uint32_t sectionOffset, uint64_t segVMAddr) {
+    void parseMachOSection64(uint64_t sectionOffset, uint64_t segVMAddr) {
         SectionInfo section{};
         char nameBuf[17] = {0};
         std::memcpy(nameBuf, rawData_.data() + sectionOffset, 16);
         section.name = nameBuf;
 
-        section.virtualAddress = *reinterpret_cast<uint64_t*>(rawData_.data() + sectionOffset + 32);
-        section.virtualSize = *reinterpret_cast<uint64_t*>(rawData_.data() + sectionOffset + 40);
-        section.fileOffset = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 48);
-        section.fileSize = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 56);
+        section.virtualAddress = coff64(sectionOffset + 32);
+        section.virtualSize = coff64(sectionOffset + 40);
+        section.fileOffset = coff32(sectionOffset + 48);
+        section.fileSize = coff32(sectionOffset + 56);
 
-        uint32_t flags = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 64);
+        uint32_t flags = coff32(sectionOffset + 64);
         section.isReadable = true;
         section.isWritable = (flags & 0x02000000) != 0;
         section.isExecutable = (flags & 0x80000000) != 0;
-        section.reserved1 = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 68);
-        section.reserved2 = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 72);
+        section.reserved1 = coff32(sectionOffset + 68);
+        section.reserved2 = coff32(sectionOffset + 72);
 
+        boundSection(section);
         sections_.push_back(section);
     }
 
     void parseMachONlist32(uint32_t symoff, uint32_t nsyms, uint32_t stroff, uint32_t strsize) {
         // GP-7046: a corrupt or truncated LC_SYMTAB must never allocate on
         // garbage nsyms nor read out of bounds; clamp to what the file holds.
-        if (nsyms == 0) return;
+        if (nsyms == 0 || nameBudget_ == 0) return;
         if (symoff >= rawData_.size() || rawData_.size() - symoff < 12) return;
         uint64_t tableBytes = static_cast<uint64_t>(nsyms) * 12;
         if (tableBytes > rawData_.size() - symoff)
@@ -3653,14 +3601,14 @@ private:
         if (nsyms == 0) return;
         machONlistNames_.resize(nsyms);
         for (uint32_t i = 0; i < nsyms; i++) {
-            uint32_t entryOffset = symoff + i * 12;
+            uint64_t entryOffset = uint64_t{symoff} + uint64_t{i} * 12;
             if (entryOffset + 12 > rawData_.size()) break;
 
-            uint32_t n_strx = *reinterpret_cast<uint32_t*>(rawData_.data() + entryOffset);
+            uint32_t n_strx = coff32(entryOffset);
             uint8_t n_type = rawData_[entryOffset + 4];
             uint8_t n_sect = rawData_[entryOffset + 5];
-            uint16_t n_desc = *reinterpret_cast<uint16_t*>(rawData_.data() + entryOffset + 6);
-            uint32_t n_value = *reinterpret_cast<uint32_t*>(rawData_.data() + entryOffset + 8);
+            uint16_t n_desc = coff16(entryOffset + 6);
+            uint32_t n_value = coff32(entryOffset + 8);
 
             std::string name = readStringAtOffset(
                 static_cast<uint64_t>(stroff) + n_strx);
@@ -3698,7 +3646,7 @@ private:
 
     void parseMachONlist64(uint32_t symoff, uint32_t nsyms, uint32_t stroff, uint32_t strsize) {
         // GP-7046: same corruption guards as parseMachONlist32.
-        if (nsyms == 0) return;
+        if (nsyms == 0 || nameBudget_ == 0) return;
         if (symoff >= rawData_.size() || rawData_.size() - symoff < 16) return;
         uint64_t tableBytes = static_cast<uint64_t>(nsyms) * 16;
         if (tableBytes > rawData_.size() - symoff)
@@ -3706,14 +3654,14 @@ private:
         if (nsyms == 0) return;
         machONlistNames_.resize(nsyms);
         for (uint32_t i = 0; i < nsyms; i++) {
-            uint32_t entryOffset = symoff + i * 16;
+            uint64_t entryOffset = uint64_t{symoff} + uint64_t{i} * 16;
             if (entryOffset + 16 > rawData_.size()) break;
 
-            uint32_t n_strx = *reinterpret_cast<uint32_t*>(rawData_.data() + entryOffset);
+            uint32_t n_strx = coff32(entryOffset);
             uint8_t n_type = rawData_[entryOffset + 4];
             uint8_t n_sect = rawData_[entryOffset + 5];
-            uint16_t n_desc = *reinterpret_cast<uint16_t*>(rawData_.data() + entryOffset + 6);
-            uint64_t n_value = *reinterpret_cast<uint64_t*>(rawData_.data() + entryOffset + 8);
+            uint16_t n_desc = coff16(entryOffset + 6);
+            uint64_t n_value = coff64(entryOffset + 8);
 
             std::string name = readStringAtOffset(
                 static_cast<uint64_t>(stroff) + n_strx);
@@ -3778,18 +3726,17 @@ private:
             std::memcpy(sizeBuf, rawData_.data() + pos + 48, 10);
             uint64_t memberSize = static_cast<uint64_t>(std::strtoul(sizeBuf, nullptr, 10));
             uint64_t dataOff = pos + 60;
-            if (dataOff + memberSize > rawData_.size()) break;
+            if (memberSize > rawData_.size() - dataOff) break; // "-60" reads as 2^64 - 60
 
             if (!name.empty() && name != "/" && name != "//" && memberSize >= 20 + 40 &&
                 isCoffMachine(coff16(dataOff)) && coff16(dataOff + 2) > 0 &&
                 coff16(dataOff + 16) == 0) {
+                const size_t firstSection = sections_.size();
                 any = parseCOFFBytes(dataOff, memberSize, nextVa, name) || any;
-                uint64_t memberEnd = 0;
-                for (const auto& s : sections_) {
-                    memberEnd = std::max(memberEnd,
-                                         s.virtualAddress + std::max(s.virtualSize, s.fileSize));
+                for (size_t i = firstSection; i < sections_.size(); ++i) {
+                    const uint64_t end = sections_[i].virtualAddress + getSectionSpan(sections_[i]);
+                    nextVa = std::max(nextVa, (end + 0xFFF) & ~uint64_t{0xFFF});
                 }
-                nextVa = (memberEnd + 0xFFF) & ~0xFFFULL;
             }
 
             pos = dataOff + memberSize;
@@ -3812,7 +3759,7 @@ private:
         uint32_t baseAddr = 0;
         uint32_t minAddr = 0xFFFFFFFF;
         uint32_t maxAddr = 0;
-        std::vector<uint8_t> data;
+        std::vector<uint8_t> data; // the bytes of all runs, one after another
         std::vector<std::pair<uint32_t, uint32_t>> runs;
 
         while (std::getline(stream, line)) {
@@ -3864,8 +3811,7 @@ private:
                         // Cap image at 256MB: crafted base addresses could
                         // otherwise demand a ~4GB allocation.
                         if (targetAddr >= 0x10000000u) return false;
-                        if (targetAddr >= data.size()) data.resize(targetAddr + 1, 0);
-                        data[targetAddr] = val;
+                        data.push_back(val);
                         minAddr = std::min(minAddr, targetAddr);
                         maxAddr = std::max(maxAddr, targetAddr);
                         last = targetAddr + 1;
@@ -3895,9 +3841,22 @@ private:
         // One section per contiguous ROM run (G4 sparse memory map).
         emitFirmwareSections(sections_, runs);
 
-        rawData_ = data;
+        buildFirmwareImage(data, runs, maxAddr);
         entryPoint_ = minAddr;
         return true;
+    }
+
+    // The dense image (index == address), allocated once: growing it record by
+    // record would hold up to three times its size.
+    void buildFirmwareImage(const std::vector<uint8_t>& data,
+                            const std::vector<std::pair<uint32_t, uint32_t>>& runs, uint32_t maxAddr) {
+        rawData_.assign(size_t{maxAddr} + 1, 0);
+        auto next = data.begin();
+        for (const auto& run : runs) {
+            const auto end = next + (run.second - run.first);
+            std::copy(next, end, rawData_.begin() + run.first);
+            next = end;
+        }
     }
 
     // Motorola S-Record format parser
@@ -3911,7 +3870,7 @@ private:
         std::string line;
         uint32_t minAddr = 0xFFFFFFFF;
         uint32_t maxAddr = 0;
-        std::vector<uint8_t> data;
+        std::vector<uint8_t> data; // the bytes of all runs, one after another
         std::vector<std::pair<uint32_t, uint32_t>> runs;
 
         while (std::getline(stream, line)) {
@@ -3980,8 +3939,7 @@ private:
                     uint32_t targetAddr = address + i;
                     // Cap image at 256MB (see parseIntelHex).
                     if (targetAddr >= 0x10000000u) return false;
-                    if (targetAddr >= data.size()) data.resize(targetAddr + 1, 0);
-                    data[targetAddr] = val;
+                    data.push_back(val);
                     minAddr = std::min(minAddr, targetAddr);
                     maxAddr = std::max(maxAddr, targetAddr);
                     last = targetAddr + 1;
@@ -3997,7 +3955,7 @@ private:
         // One section per contiguous ROM run (G4 sparse memory map).
         emitFirmwareSections(sections_, runs);
 
-        rawData_ = data;
+        buildFirmwareImage(data, runs, maxAddr);
         if (entryPoint_ == 0) entryPoint_ = minAddr;
         return true;
     }
@@ -4025,12 +3983,7 @@ private:
 
         const uint64_t strTabOff = static_cast<uint64_t>(symTabOff) + static_cast<uint64_t>(numSyms) * 18;
         auto strAt = [&](uint64_t off) -> std::string {
-            if (off >= size || base + off >= rawData_.size()) return "";
-            const char* p = reinterpret_cast<const char*>(rawData_.data() + base + off);
-            size_t maxLen = std::min<uint64_t>(size - off, rawData_.size() - base - off);
-            size_t len = 0;
-            while (len < maxLen && p[len] != '\0') ++len;
-            return std::string(p, len);
+            return off < size ? readStringAtOffset(base + off, base + size) : std::string();
         };
         auto secName = [&](uint64_t so) -> std::string {
             // NOTE: callers pass an absolute file offset (secHdr = base + 20),
@@ -4095,6 +4048,7 @@ private:
             sec.isReadable = true;
             sec.isWritable = (chars & 0x80000000u) != 0;
             sec.isExecutable = (chars & 0x20u) != 0;
+            boundSection(sec, bitness_ == 32 ? UINT32_MAX : UINT64_MAX);
             sections_.push_back(sec);
 
             uint64_t span = std::max<uint64_t>(sec.virtualSize, 1);
@@ -4114,7 +4068,8 @@ private:
         std::vector<int> symAtPos;
         for (uint32_t i = 0; i < numSyms;) {
             uint64_t so = symTabOff + static_cast<uint64_t>(i) * 18;
-            uint8_t numAux = (so + 18 <= size) ? rawData_[base + so + 17] : 0;
+            if (so + 18 > size) break;
+            uint8_t numAux = rawData_[base + so + 17];
             symAtPos.push_back(static_cast<int>(syms.size()));
             CoffSymbol s{};
             s.name = symName(so);
@@ -4164,9 +4119,10 @@ private:
         auto put64 = [&](uint64_t off, uint64_t v) {
             for (int b = 0; b < 8; ++b) rawData_[off + b] = static_cast<uint8_t>((v >> (8 * b)) & 0xFF);
         };
+        uint64_t relocsLeft = size / 10; // sections of a crafted file can share a table
         for (const auto& cs : coffSecs) {
             if (cs.numRelocs == 0 || cs.relocOff == 0) continue;
-            for (uint32_t j = 0; j < cs.numRelocs; ++j) {
+            for (uint32_t j = 0; j < cs.numRelocs && relocsLeft != 0; ++j, --relocsLeft) {
                 uint64_t r = cs.relocOff + static_cast<uint64_t>(j) * 10;
                 if (r + 10 > size) break;
                 uint32_t relVa = coff32(base + r);
@@ -4283,11 +4239,12 @@ private:
     }
 
     // Bounded NUL-terminated string read from a raw file offset.
-    // Returns "" when offset is out of range; never reads past rawData_.
-    std::string readStringAtOffset(uint64_t offset) const {
-        if (offset >= rawData_.size()) return "";
+    // Returns "" when offset is out of range; never reads past `end` or rawData_.
+    std::string readStringAtOffset(uint64_t offset, uint64_t end = UINT64_MAX) const {
+        end = std::min<uint64_t>(end, rawData_.size());
+        if (offset >= end) return "";
         const char* str = reinterpret_cast<const char*>(rawData_.data() + offset);
-        size_t maxLen = std::min<uint64_t>(rawData_.size() - static_cast<size_t>(offset), nameBudget_);
+        size_t maxLen = std::min<uint64_t>(end - offset, nameBudget_);
         size_t len = 0;
         while (len < maxLen && str[len] != '\0') len++;
         return spendNameBytes(len) ? std::string(str, len) : std::string();
