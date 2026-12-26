@@ -17,7 +17,7 @@ public:
     void optionsChanged(Options& options, Program* program) override;
 
 private:
-    void markNoReturn(Program* program, const std::string& name, TaskMonitor* monitor, MessageLog& log);
+    void markNoReturn(Program* program, const Address& addr, const std::string& name, MessageLog& log);
 
     std::unordered_set<std::string> functionNames_;
     std::unordered_set<std::string> wildcardFunctionNames_;
