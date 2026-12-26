@@ -440,10 +440,20 @@ std::unique_ptr<Document> DecompilerView::documentFromMarkup(
     int braceDepth = 0;
     int parenDepth = 0;
 
+    // A line has the address of the first operation on it; until one comes, and
+    // for lines without any, that of the last statement.
+    bool lineHasOwnAddr = false;
+    auto claimLine = [&](uint64_t addr) {
+        if (addr == 0 || lineHasOwnAddr) return;
+        line.addr = addr;
+        lineHasOwnAddr = true;
+    };
+
     auto flushLine = [&]() {
         doc->addLine(std::move(line));
         line = Line{};
         line.addr = statementAddr != 0 ? statementAddr : funcAddr;
+        lineHasOwnAddr = false;
     };
 
     auto attrULL = [](const QXmlStreamAttributes& attrs, const QString& name, bool* okOut = nullptr) -> uint64_t {
@@ -473,8 +483,7 @@ std::unique_ptr<Document> DecompilerView::documentFromMarkup(
         if (name == QStringLiteral("statement")) {
             if (tokenAddr != 0) {
                 statementAddr = tokenAddr;
-                if (line.tokens.isEmpty())
-                    line.addr = statementAddr;
+                claimLine(statementAddr);
             }
             continue;
         }
@@ -567,8 +576,7 @@ std::unique_ptr<Document> DecompilerView::documentFromMarkup(
                 }
             }
             t.addr = tokenAddr != 0 ? tokenAddr : (statementAddr != 0 ? statementAddr : funcAddr);
-            if (line.addr == 0)
-                line.addr = t.addr;
+            claimLine(tokenAddr);
             tryResolveStringToken(line.tokens, t); // (char *)0xHEX → "string literal"
             line.tokens.push_back(t);
         }
