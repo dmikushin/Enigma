@@ -132,7 +132,7 @@ else:
 
 # === 5. ELF image base: -entry names the same function wherever the image is ===
 x64_dyn = bin_path("tests/corpus/x64_dyn.elf")          # shared object, base 0
-FIB = [r"\bfib\(int32_t param_1\)", r"fib\(param_1 \+ -1\)"]
+FIB = [r"\bfib\(int param_1\)", r"fib\(param_1 \+ -1\)"]
 run_test("ELF-default-base", ["-entry", "14c0", "-max-func", "1", x64_dyn],
          expect_in_stdout=FIB)
 run_test("ELF-base-0", ["-base", "0", "-entry", "14c0", "-max-func", "1", x64_dyn],
