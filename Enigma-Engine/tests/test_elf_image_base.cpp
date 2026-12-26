@@ -497,9 +497,12 @@ static void testPltHeader() {
         }
     }
 
-    // RISC-V and i386, built from tests/data/plt.c; also without section headers.
+    // Linker output of tests/data/plt.c; also without section headers. GNU ld puts
+    // the stub of `second` first, lld that of `first`.
     struct { const char* file; uint64_t plt0, first, second; } samples[] = {
         {"/tests/data/plt_riscv64.elf", 0x1330, 0x1350, 0x1360},
+        {"/tests/data/plt_riscv64_gnu.elf", 0x2A0, 0x2D0, 0x2C0},
+        {"/tests/data/plt_riscv32.elf", 0x1200, 0x1220, 0x1230},
         {"/tests/data/plt_i386.elf", 0x1C0, 0x1E0, 0x1D0}};
     for (const auto& s : samples) {
         std::ifstream in(src + s.file, std::ios::binary);
