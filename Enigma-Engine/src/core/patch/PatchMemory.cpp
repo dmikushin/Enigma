@@ -55,7 +55,12 @@ int PatchMemory::getBytes(const Address& addr, uint8_t* dest, int size) {
             dest[totalRead] = it->second;
         } else {
             Address currentAddr(addr.getAddressSpace(), static_cast<int64_t>(current));
-            dest[totalRead] = original_->getByte(currentAddr);
+            try {
+                dest[totalRead] = original_->getByte(currentAddr);
+            } catch (const std::exception&) {
+                if (totalRead == 0) throw;
+                return totalRead; // memory ends here: a short read, as Memory::getBytes reports it
+            }
         }
         ++totalRead;
         --remaining;

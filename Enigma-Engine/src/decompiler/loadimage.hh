@@ -88,6 +88,7 @@ public:
   virtual string getArchType(void) const=0; ///< Get a string indicating the architecture type
   virtual void adjustVma(long adjust)=0; ///< Adjust load addresses with a global offset
   uint1 *load(int4 size,const Address &addr);	///< Load a chunk of image
+  void requireBytes(int4 size,const Address &addr);	///< Throw DataUnavailError unless every byte exists
 };
 
 /// \brief A simple raw binary loadimage

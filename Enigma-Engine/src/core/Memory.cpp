@@ -35,7 +35,18 @@ uint8_t Memory::getByte(const Address& addr) {
 int Memory::getBytes(const Address& addr, uint8_t* dest, int size) {
     MemoryBlock* block = getBlock(addr);
     if (!block) throw MemoryAccessException("Starting address not in any memory block");
-    return block->getBytes(addr, dest, size);
+    int total = block->getBytes(addr, dest, size);
+    // Go on in the adjacent blocks; stop at the first address without contents.
+    while (total > 0 && total < size) {
+        const Address next = addr.add(total);
+        if (static_cast<uint64_t>(next.getOffset()) < static_cast<uint64_t>(addr.getOffset())) break;
+        block = getBlock(next);
+        if (!block || !block->isInitialized()) break;
+        const int got = block->getBytes(next, dest + total, size - total);
+        if (got <= 0) break;
+        total += got;
+    }
+    return total;
 }
 
 void Memory::setByte(const Address& addr, uint8_t value) {

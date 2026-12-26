@@ -34,6 +34,7 @@ uintb EmulatePcodeOp::getLoadImageValue(AddrSpace *spc,uintb off,int4 sz) const
   uintb res;
 
   loadimage->loadFill((uint1 *)&res,sizeof(uintb),Address(spc,off));
+  loadimage->requireBytes(sz,Address(spc,off));	// Only bytes beyond -sz- may be padding
 
   if ((HOST_ENDIAN==1) != spc->isBigEndian())
     res = byte_swap(res,sizeof(uintb));
@@ -154,6 +155,7 @@ uintb EmulateSnippet::getLoadImageValue(AddrSpace *spc,uintb off,int4 sz) const
   uintb res;
 
   loadimage->loadFill((uint1 *)&res,sizeof(uintb),Address(spc,off));
+  loadimage->requireBytes(sz,Address(spc,off));	// Only bytes beyond -sz- may be padding
 
   if ((HOST_ENDIAN==1) != spc->isBigEndian())
     res = byte_swap(res,sizeof(uintb));

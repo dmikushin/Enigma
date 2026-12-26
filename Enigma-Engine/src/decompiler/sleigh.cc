@@ -654,6 +654,11 @@ void Sleigh::resolve(ParserContext &pos) const
 	pos.setDelaySlot(templ->delaySlot());
     }
   }
+  try {
+    loader->requireBytes(pos.getLength(),pos.getAddr());	// No byte of the instruction may be padding
+  } catch(DataUnavailError &err) {
+    throw BadDataError(err.explain);
+  }
   pos.setNaddr(pos.getAddr()+pos.getLength());	// Update Naddr to pointer after instruction
   pos.setParserState(ParserContext::disassembly);
 }

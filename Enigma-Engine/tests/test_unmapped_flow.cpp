@@ -14,9 +14,11 @@
 #include "ghidra/DecompilerAdapter.h"
 #include "ghidra/Function.h"
 #include "ghidra/FunctionManager.h"
+#include "ghidra/Memory.h"
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/ProgramDB.h"
 #include "ghidra/TaskMonitor.h"
+#include "ghidra/patch/PatchMemory.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -294,6 +296,30 @@ int main(int argc, char** argv) {
           ghidra::losesArguments(passed, {{0x10, 1}, {0x20, 0}}) && ghidra::losesArguments(passed, {{0x10, 2}}), "");
     run("enumeration_by_value", {{codeAddress, enumeration, true}, ret}, "_Z4sendPvi4Kind", {{"7,0)"}, {}});
 
+    // The code admits four entries, the file holds three and a half.
+    run("cut_off_table_entry", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 14), false}}, "unused",
+        {{"Could not emulate address calculation", "Treating indirect jump as call"}, {"switch", "halt_baddata"}});
+    checkAdapter("cut_off_table_entry", work + "/cut_off_table_entry.elf",
+                 {{}, {"Could not emulate address calculation", "Treating indirect jump as call", "switch", "halt_baddata"}});
+
+    // The bytes exist, but in two adjacent memory blocks: nothing is missing.
+    const std::string call42 = callStub + "\xb8" + little(42) + "\xc3";
+    run("instruction_in_two_blocks", {{codeAddress, call42.substr(0, 2), true},
+        {codeAddress + 2, call42.substr(2), true}, ret}, "callee",
+        {{"return 0x2a", "callee("}, {"halt_baddata"}});
+    checkAdapter("instruction_in_two_blocks", work + "/instruction_in_two_blocks.elf",
+                 {{"return 0x2a"}, {"halt_baddata"}});
+    run("table_entry_in_two_blocks", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 6), false},
+        {tableAddress + 6, table.substr(6), false}}, "unused",
+        {{"switch", "0x21"}, {"halt_baddata"}});
+    checkAdapter("table_entry_in_two_blocks", work + "/table_entry_in_two_blocks.elf",
+                 {{"switch", "0x21"}, {"halt_baddata"}});
+    // mov eax,imm32 whose first two bytes and last byte exist, but not those between them.
+    run("hole_in_instruction", {{codeAddress, "\xb8\x07", true}, {codeAddress + 4, std::string("\0\xc3", 2), true}, ret},
+        "unused", {{"halt_baddata_0x401000"}, {"return"}});
+    checkAdapter("hole_in_instruction", work + "/hole_in_instruction.elf",
+                 {{"halt_baddata_0x401000"}, {"return"}});
+
     // A 32-bit program: its last call does not return.
     {
         const std::string path = std::string(argv[3]) + "/i386.elf";
@@ -315,5 +341,14 @@ int main(int argc, char** argv) {
         checkText(name + ", tool", throughTool(path, 0x1000, "-base 1000"),
                   {{"sub_0x1005(", "halt_baddata"}, {}});
     }
+
+    // A patched program reads its memory through PatchMemory: a read over the end is short, not refused.
+    ghidra::GenericAddressSpace ram("ram", 64, ghidra::AddressSpace::TYPE_RAM, 1);
+    auto memory = std::make_unique<ghidra::DefaultMemory>(false);
+    memory->createInitializedBlock("code", ghidra::Address(&ram, 0x1000), 4, uint8_t(0x90), false);
+    ghidra::patch::PatchMemory patched(std::move(memory));
+    uint8_t bytes[16] = {};
+    check("read over the end of memory, PatchMemory",
+          patched.getBytes(ghidra::Address(&ram, 0x1001), bytes, 16) == 3 && bytes[2] == 0x90 && bytes[3] == 0, "");
     return failures != 0;
 }

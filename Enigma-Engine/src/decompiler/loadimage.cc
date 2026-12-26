@@ -36,6 +36,18 @@ uint1 *LoadImage::load(int4 size,const Address &addr)
   return buf;
 }
 
+/// loadFill() pads a read that begins at an existing byte with zeros. A caller that must not
+/// take the padding for data asks here whether each of the bytes it uses is in the image.
+/// \param size is the number of bytes
+/// \param addr is the address of the first byte
+void LoadImage::requireBytes(int4 size,const Address &addr)
+
+{
+  uint1 val;
+  for(int4 i=0;i<size;++i)
+    loadFill(&val,1,addr + i);
+}
+
 RawLoadImage::RawLoadImage(const string &f) : LoadImage(f)
 
 {
