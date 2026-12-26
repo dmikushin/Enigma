@@ -305,19 +305,6 @@ bool DisassemblyAnalyzer::added(Program* program, const AddressSetView& set,
                 nextLogInstr += 100000;
             }
 
-            // Log first 20 instructions to main debug file
-            if (totalInstructions <= 20) {
-                const char* dbgPath = getenv("DBG_LOG");
-                if (dbgPath) {
-                    if (FILE* f = fopen(dbgPath, "a")) {
-                        fprintf(f, "[DISASM] 0x%llx: %s", (unsigned long long)instAddr.getOffset(), di.mnemonic.c_str());
-                        for (auto& op : di.operands) fprintf(f, " %s", op.c_str());
-                        fprintf(f, " (flow=%s)\n", di.flowType ? di.flowType->getName().c_str() : "null");
-                        fclose(f);
-                    }
-                }
-            }
-
             FlowType* ft = di.flowType;
             uint64_t nextOffset = currentAddr + di.length;
 

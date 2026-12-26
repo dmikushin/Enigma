@@ -5,6 +5,7 @@
 #include <enigma/Decompiler.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -23,7 +24,7 @@ static void test(const std::string& name, bool ok) {
 
 static std::string driverText(const std::string& driver, const std::string& elf, unsigned long address) {
     std::ostringstream command;
-    command << "'" << driver << "' '" << elf << "' " << std::hex << address << " 2>/dev/null";
+    command << "env -i '" << driver << "' '" << elf << "' " << std::hex << address << " 2>/dev/null";
     std::string text;
     FILE* pipe = popen(command.str().c_str(), "r");
     if (!pipe) return "";
@@ -54,6 +55,12 @@ int main(int argc, char** argv) {
     fs::create_directories(work / "empty");
     fs::create_directories(work / "other");
     std::ofstream(work / "other" / "x.ldefs") << "<language_definitions/>\n";
+    // A hostile environment for this process; driverText() runs the driver in an empty one.
+    const fs::path debugLog = work / "debug.log", noIndex = work / "empty";
+    setenv("DBG_LOG", debugLog.c_str(), 1);
+    setenv("ENIGMA_DEBUG", "1", 1);
+    setenv("DecompilerParameterAnalyzer.enabled", "false", 1);
+    setenv("ENIGMA_FKS_DIR", noIndex.c_str(), 1);
     std::ostringstream standardOutput;
     std::streambuf* const original = std::cout.rdbuf(standardOutput.rdbuf());
     using enigma::ErrorCode;
@@ -115,6 +122,7 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < threadTexts.size(); ++i) same = same && threadTexts[i] == texts[i % texts.size()];
     test("eight threads get the same texts", same);
 
+    test("the environment made the engine write no file", !fs::exists(debugLog) && fs::is_empty(noIndex));
     std::cout.rdbuf(original);
     test("nothing was written to std::cout", standardOutput.str().empty());
     std::fprintf(stderr, "%d/%d tests passed\n", passed, total);

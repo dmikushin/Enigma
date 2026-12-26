@@ -15,6 +15,15 @@
 //                 the process: calls run one at a time. Parallel work needs processes.
 // Ownership       Result and Error own copies of everything they hold.
 // Messages        The engine reports its progress on std::cerr. Nothing goes to std::cout.
+// Environment     Besides ENIGMA_SLEIGH_DIR (see Options) the engine reads
+//                   ENIGMA_FKS_DIR  directory of a function-name index. If it holds
+//                                   index/lmdb/data.mdb, functions may get other names and
+//                                   LMDB may write its lock file there. When it is unset, the
+//                                   directory "fid" of the build's install prefix is used.
+//                   ENIGMA_DEBUG    more messages on std::cerr.
+//                 For output that depends on the ELF file and the specifications only, start
+//                 the process with ENIGMA_FKS_DIR naming a directory without an index.
+//                 No other variable changes the result, and none makes the engine write files.
 // Limits          A call cannot be cancelled and has no time limit. The analyzers run over
 //                 the whole file: give it a small ELF that holds the function and what it
 //                 refers to. Files that need more than 1 GiB of memory image are refused.
