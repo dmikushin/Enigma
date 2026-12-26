@@ -15,10 +15,12 @@
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/ProgramDB.h>
 #include <ghidra/TaskMonitor.h>
+#include <ghidra/storage/FksRepository.h>
 
 #include <error.hh>
 #include <marshal.hh>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -31,6 +33,9 @@
 #ifdef __linux__
 #include <dlfcn.h>
 #endif
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace enigma {
 
@@ -40,7 +45,20 @@ namespace {
 
 // The engine's analyzers have static state, so one mutex guards all calls into it.
 std::mutex engineMutex;
+std::atomic<long> owner{0}; // the process that uses the engine
 std::filesystem::path specificationsInUse; // empty until the engine has read them
+
+// Before the mutex is touched: a thread of the parent may have held it during fork(), and
+// then nobody in the child would ever release it.
+void refuseForkedChild() {
+#ifndef _WIN32
+    const long self = getpid();
+    long user = 0;
+    if (!owner.compare_exchange_strong(user, self) && user != self)
+        throw Error(ErrorCode::Failed, "a forked child must exec() before it uses the library; process " +
+                                           std::to_string(user) + " has used it before the fork");
+#endif
+}
 
 Error invalidFile(const std::string& message) { return Error(ErrorCode::InvalidFile, message); }
 
@@ -283,6 +301,7 @@ Result decompileOne(const std::string& path, uint64_t offset) {
 } // namespace
 
 Decompiler::Decompiler(const Options& options) {
+    refuseForkedChild();
     const std::lock_guard<std::mutex> lock(engineMutex);
     if (!specificationsInUse.empty() && options.specifications.empty()) return;
     const std::filesystem::path wanted = options.specifications.empty()
@@ -295,6 +314,7 @@ Decompiler::Decompiler(const Options& options) {
     if (!specificationsInUse.empty())
         throw Error(ErrorCode::Specifications, "this process already uses the SLEIGH specifications in " +
                                                    specificationsInUse.string() + ", not " + wanted.string());
+    ghidra::storage::FksRepository::disableIndex();
     ghidra::DecompInterface::setSpecificationDirectory(directory.string());
     if (!ghidra::DecompInterface::initializeLibrary())
         throw Error(ErrorCode::Specifications, "the engine cannot use the SLEIGH specifications in " + wanted.string());
@@ -302,6 +322,7 @@ Decompiler::Decompiler(const Options& options) {
 }
 
 Result Decompiler::decompile(const std::string& elfPath, std::uint64_t address) const {
+    refuseForkedChild();
     const std::lock_guard<std::mutex> lock(engineMutex);
     std::string reason;
     try {

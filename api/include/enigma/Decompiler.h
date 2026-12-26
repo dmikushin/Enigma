@@ -14,20 +14,18 @@
 // Threads         Any thread may use any Decompiler, also a shared one. The engine's
 //                 analyzers have unprotected static state, so decompile() holds a mutex of
 //                 the process: constructors and calls run one at a time. Parallel work needs
-//                 processes. In a program with threads, a child made by fork() must exec()
-//                 before it uses the library: another thread may have held the mutex.
+//                 processes.
+// Processes       A child made by fork() must exec() a program before it uses the library: it
+//                 has a copy of the engine's state and perhaps of a locked mutex. Once a
+//                 process has made a Decompiler, its forked children get an Error from every
+//                 constructor and call. To isolate crashes, limit time or run in parallel,
+//                 start a helper program, for example with posix_spawn().
 // Ownership       Result and Error own copies of everything they hold.
 // Messages        The engine reports its progress on std::cerr. The library
 //                 does not refer to std::cout or stdout, so nothing of it goes there.
-// Environment     Besides ENIGMA_SLEIGH_DIR (see Options) the engine reads
-//                   ENIGMA_FKS_DIR  directory of a function-name index. If it holds
-//                                   index/lmdb/data.mdb, functions may get other names and
-//                                   LMDB may write its lock file there. When it is unset, the
-//                                   directory "fid" of the build's install prefix is used.
-//                   ENIGMA_DEBUG    more messages on std::cerr.
-//                 For output that depends on the ELF file and the specifications only, start
-//                 the process with ENIGMA_FKS_DIR naming a directory without an index.
-//                 No other variable changes the result, and none makes the engine write files.
+// Environment     ENIGMA_SLEIGH_DIR is a default for Options::specifications, ENIGMA_DEBUG
+//                 adds messages on std::cerr. No other variable has an effect: the engine's
+//                 function-name index (ENIGMA_FKS_DIR) is off. The library writes no files.
 // Limits          A call cannot be cancelled and has no time limit. The analyzers run over
 //                 the whole file: give it a small ELF that holds the function and what it
 //                 refers to. Files that need more than 1 GiB of memory image are refused.

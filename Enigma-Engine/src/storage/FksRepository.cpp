@@ -5,12 +5,19 @@
  */
 #include <ghidra/storage/FksRepository.h>
 #include <filesystem>
+#include <atomic>
 #include <cstdlib>
 
 namespace ghidra {
 namespace storage {
 
 namespace fs = std::filesystem;
+
+static std::atomic<bool> s_indexDisabled{false};
+
+void FksRepository::disableIndex() { s_indexDisabled = true; }
+
+bool FksRepository::isIndexDisabled() { return s_indexDisabled; }
 
 std::string FksRepository::getFksDirFromEnv() {
     // Priority: ENIGMA_FKS_DIR env var > compile-time default

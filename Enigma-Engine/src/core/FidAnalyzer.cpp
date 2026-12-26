@@ -100,7 +100,7 @@ bool FidAnalyzer::added(Program* program, const AddressSetView& set,
     // Shared state for FKS lookups (used in Step 0 and Step 9)
     FunctionFingerprinter fingerprinter;
     std::string fksDir = storage::FksRepository::getFksDirFromEnv();
-    bool fksAvailable = storage::FksIndexManager::indexExists(fksDir);
+    bool fksAvailable = !storage::FksRepository::isIndexDisabled() && storage::FksIndexManager::indexExists(fksDir);
 
     // Extract family name from program name (e.g., "kernel32.dll" -> "kernel32")
     std::string familyName;

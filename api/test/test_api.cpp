@@ -13,6 +13,10 @@
 #include <sstream>
 #include <thread>
 
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 namespace fs = std::filesystem;
 
 static int passed = 0, total = 0;
@@ -58,11 +62,16 @@ int main(int argc, char** argv) {
     fs::create_directories(work / "damaged");
     std::ofstream(work / "damaged" / "x.ldefs") << "<language_definitions><language";
     // A hostile environment for this process; driverText() runs the driver in an empty one.
-    const fs::path debugLog = work / "debug.log", noIndex = work / "empty";
+    const fs::path debugLog = work / "debug.log", index = work / "fid" / "index" / "lmdb";
+    fs::create_directories(index);
+    std::ofstream(index / "data.mdb") << "not an index";
     setenv("DBG_LOG", debugLog.c_str(), 1);
     setenv("ENIGMA_DEBUG", "1", 1);
     setenv("DecompilerParameterAnalyzer.enabled", "false", 1);
-    setenv("ENIGMA_FKS_DIR", noIndex.c_str(), 1);
+    setenv("ENIGMA_FKS_DIR", (work / "fid").c_str(), 1);
+    // Whatever reaches standard output, by any stream or library, ends in this file.
+    const fs::path descriptorOutput = work / "stdout";
+    dup2(open(descriptorOutput.c_str(), O_WRONLY | O_CREAT, 0600), STDOUT_FILENO);
     std::ostringstream standardOutput;
     std::streambuf* const original = std::cout.rdbuf(standardOutput.rdbuf());
     using enigma::ErrorCode;
@@ -160,7 +169,33 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < threadTexts.size(); ++i) same = same && threadTexts[i] == texts[i % texts.size()];
     test("eight threads get the same texts", same);
 
-    test("the environment made the engine write no file", !fs::exists(debugLog) && fs::is_empty(noIndex));
+    test("the environment made the engine write no file", !fs::exists(debugLog) &&
+             std::distance(fs::directory_iterator(index), fs::directory_iterator()) == 1);
+
+    // fork() while another thread is inside a call: the child must get an error, not a deadlock.
+    std::thread busy([&] {
+        for (int round = 0; round < 20; ++round) decompiler.decompile(elf, addresses[0]);
+    });
+    int refused = 0;
+    for (int i = 0; i < 20; ++i) {
+        const pid_t child = fork();
+        if (child == 0) {
+            alarm(10);
+            int errors = 0;
+            try { enigma::Decompiler{}; } catch (const enigma::Error& e) { errors += e.code() == ErrorCode::Failed; }
+            try { decompiler.decompile(elf, addresses[0]); } catch (const enigma::Error& e) {
+                errors += std::string(e.what()).find("exec()") != std::string::npos;
+            }
+            _exit(errors);
+        }
+        int status = 0;
+        waitpid(child, &status, 0);
+        refused += WIFEXITED(status) && WEXITSTATUS(status) == 2;
+    }
+    busy.join();
+    test("forked children are refused: " + std::to_string(refused) + " of 20", refused == 20);
+    std::fflush(stdout);
+    test("standard output is empty", fs::file_size(descriptorOutput) == 0);
     std::cout.rdbuf(original);
     test("nothing was written to std::cout", standardOutput.str().empty());
     std::fprintf(stderr, "%d/%d tests passed\n", passed, total);
