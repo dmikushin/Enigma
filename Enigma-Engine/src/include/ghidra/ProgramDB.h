@@ -32,6 +32,7 @@
 #include <ghidra/Memory.h>
 #include <ghidra/DataTypeManager.h>
 #include <ghidra/FunctionTagManager.h>
+#include <algorithm>
 #include <map>
 #include <vector>
 #include <string>
@@ -104,6 +105,13 @@ public:
     void setLanguageID(const LanguageID& id) { languageID_ = id; }
     CompilerSpecID getCompilerSpecID() const { return compilerSpecID_; }
     void setCompilerSpecID(const CompilerSpecID& id) { compilerSpecID_ = id; }
+    /// The decompiler's name of the target, "processor:endian:size:variant:compiler".
+    /// Without the last part it takes the default compiler, which for x86 is gcc.
+    std::string getArchitectureId() const {
+        std::string id = languageID_.getIdAsString(), compiler = compilerSpecID_.getIdAsString();
+        bool plain = std::count(id.begin(), id.end(), ':') == 3;
+        return plain && !compiler.empty() ? id + ":" + compiler : id;
+    }
     int getLanguageVersion() const { return languageVersion_; }
     int getLanguageMinorVersion() const { return languageMinorVersion_; }
 

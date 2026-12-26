@@ -112,7 +112,7 @@ std::string resolveLanguageId(ProgramDB* program) {
     if (program) {
         std::string languageId = program->getLanguageID().getIdAsString();
         if (!languageId.empty() && languageId != "unknown") {
-            return languageId;
+            return program->getArchitectureId();
         }
     }
 

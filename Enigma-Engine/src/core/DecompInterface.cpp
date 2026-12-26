@@ -158,6 +158,8 @@ struct DecompInterface::Impl {
         std::string langId = lid.getIdAsString();
         if (langId.empty() || langId == "unknown")
             langId = "x86:LE:64:default";
+        else if (auto* db = dynamic_cast<ProgramDB*>(program))
+            langId = db->getArchitectureId();
 
         auto* rawLoader = new LoadImageFromProgram(program->getName(), mem, gSpace);
         loader = rawLoader;
