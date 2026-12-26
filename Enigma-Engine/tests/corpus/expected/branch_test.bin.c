@@ -1,7 +1,8 @@
 
+/* WARNING: Removing unreachable block (ram,0x0000100a) */
+undefined8 entry()
 
-uint64_t entry()
 {
-    return 10;
+  return 10;
 }
 

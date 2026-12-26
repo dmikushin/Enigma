@@ -1,5 +1,6 @@
-uint64_t entry()
+undefined8 entry()
+
 {
-    return 0x2a;
+  return 0x2a;
 }
 

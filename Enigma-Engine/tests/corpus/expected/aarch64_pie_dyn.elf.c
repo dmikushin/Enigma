@@ -1,501 +1,521 @@
 void entry()
+
 {
-    func_0xc8c();
-    return;
+  func_0xc8c();
+  return;
 }
 
-void func_0xc8c(uint64_t param_1)
+void func_0xc8c(undefined8 param_1)
+
 {
-    code *UNRECOVERED_JUMPTABLE;
-    uint64_t local_0x40;
-    uint64_t local_0x38;
-    uint64_t local_0x30;
-    uint64_t local_0x28;
-    uint64_t local_0x20;
-    uint64_t local_0x18;
-    local_0x28 = 0;
-    local_0x30 = 0;
-    local_0x18 = 0;
-    local_0x20 = 0;
-    local_0x38 = 0;
-    local_0x40 = 0;
-    if (0 < ptr_0x5760 - ptr_0x5758) {
-        local_0x30 = 0x9810;
-    }
-    UNRECOVERED_JUMPTABLE = (code *)__libc_init(param_1,0,ptr_0x5768,&local_0x40);
-    if (UNRECOVERED_JUMPTABLE != (code *)0x0) {
-                    
-                    
-        (*UNRECOVERED_JUMPTABLE)();
-        return;
-    }
+  code *UNRECOVERED_JUMPTABLE;
+  undefined8 local_40;
+  undefined8 local_38;
+  undefined8 local_30;
+  undefined8 local_28;
+  undefined8 local_20;
+  undefined8 local_18;
+  local_28 = 0;
+  local_30 = 0;
+  local_18 = 0;
+  local_20 = 0;
+  local_38 = 0;
+  local_40 = 0;
+  if (0 < lRam0000000000005760 - lRam0000000000005758) {
+    local_30 = 0x9810;
+  }
+  UNRECOVERED_JUMPTABLE = (code *)__libc_init(param_1,0,uRam0000000000005768,&local_40);
+  if (UNRECOVERED_JUMPTABLE != (code *)0x0) {
+                    /* WARNING: Could not recover jumptable at 0x00000cf0. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+    (*UNRECOVERED_JUMPTABLE)();
     return;
+  }
+  return;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void __libc_init()
+
 {
-                    
-                    
-    (*___libc_init)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x000014dc. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*___libc_init)();
+  return;
 }
 
 void func_0xce4(code *UNRECOVERED_JUMPTABLE)
+
 {
-    if (UNRECOVERED_JUMPTABLE != (code *)0x0) {
-                    
-                    
-        (*UNRECOVERED_JUMPTABLE)();
-        return;
-    }
+  if (UNRECOVERED_JUMPTABLE != (code *)0x0) {
+                    /* WARNING: Could not recover jumptable at 0x00000cf0. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+    (*UNRECOVERED_JUMPTABLE)();
     return;
+  }
+  return;
 }
 
-void func_0xcf8(uint64_t param_1)
+void func_0xcf8(undefined8 param_1)
+
 {
-    __cxa_atexit(0xce4,param_1,0x9828);
-    return;
+  __cxa_atexit(0xce4,param_1,0x9828);
+  return;
 }
 
 void func_0xd14()
+
 {
-    __register_atfork();
-    return;
+  __register_atfork();
+  return;
 }
 
 void func_0xd24()
+
 {
-    int64_t v_1;
-    int64_t v_2;
-    int64_t v_3;
-    v_2 = ptr_0x5758;
-    if (ptr_0x5760 - ptr_0x5758 != 0) {
-        v_3 = ptr_0x5760 - ptr_0x5758 >> 3;
-        do {
-            v_1 = v_3 * 8;
-            v_3 += -1;
-            (**(code **)(v_2 + v_1 + -8))();
-        } while (v_3 != 0);
-    }
-    return;
+  long lVar1;
+  long lVar2;
+  long lVar3;
+  lVar2 = lRam0000000000005758;
+  if (lRam0000000000005760 - lRam0000000000005758 != 0) {
+    lVar3 = lRam0000000000005760 - lRam0000000000005758 >> 3;
+    do {
+      lVar1 = lVar3 * 8;
+      lVar3 = lVar3 + -1;
+      (**(code **)(lVar2 + lVar1 + -8))();
+    } while (lVar3 != 0);
+  }
+  return;
 }
 
 void _INIT_0()
+
 {
-    int64_t v_1;
-    int64_t v_2;
-    uint64_t local_0x50;
-    uint64_t local_0x48;
-    uint16_t local_0x42;
-    uint64_t local_0x40;
-    uint64_t local_0x3a;
-    int64_t local_0x28;
-    v_1 = tpidr_el0;
-    local_0x28 = *(int64_t *)(v_1 + 0x28);
-    v_2 = ptrace(0,0,1,0);
-    if (v_2 < 0) {
-        local_0x48 = 0x636574656420;
-        local_0x50 = 0x7265676775626544;
-        local_0x3a = 0xabf979ff02074;
-        local_0x42 = 0x6574;
-        local_0x40 = 0x697845202e64;
-        syscall(0x40,1,&local_0x50,0x1d);
-        syscall(0x5e,1);
-    }
-    v_2 = getenv(0x8e4);
-    if (v_2 != 0) {
-        syscall(0x5e,2);
-    }
-    if (*(int64_t *)(v_1 + 0x28) == local_0x28) {
-        return;
-    }
-                    
-    __stack_chk_fail();
+  long lVar1;
+  long lVar2;
+  undefined8 local_50;
+  undefined6 local_48;
+  undefined2 local_42;
+  undefined6 local_40;
+  undefined8 local_3a;
+  long local_28;
+  lVar1 = tpidr_el0;
+  local_28 = *(long *)(lVar1 + 0x28);
+  lVar2 = ptrace(0,0,1,0);
+  if (lVar2 < 0) {
+    local_48 = 0x636574656420;
+    local_50 = 0x7265676775626544;
+    local_3a = 0xabf979ff02074;
+    local_42 = 0x6574;
+    local_40 = 0x697845202e64;
+    syscall(0x40,1,&local_50,0x1d);
+    syscall(0x5e,1);
+  }
+  lVar2 = getenv(0x8e4);
+  if (lVar2 != 0) {
+    syscall(0x5e,2);
+  }
+  if (*(long *)(lVar1 + 0x28) == local_28) {
+    return;
+  }
+                    /* WARNING: Subroutine does not return */
+  __stack_chk_fail();
 }
 
 void func_0xe24()
+
 {
-    int64_t v_1;
-    uint8_t local_0x48 [32];
-    int64_t local_0x28;
-    v_1 = tpidr_el0;
-    local_0x28 = *(int64_t *)(v_1 + 0x28);
-    write(1,0x8b8,0xf);
-    __read_chk(0,local_0x48,0x300,0x20);
-    write(1,0x8cf,0xd);
-    if (*(int64_t *)(v_1 + 0x28) == local_0x28) {
-        return;
-    }
-                    
-    __stack_chk_fail();
+  long lVar1;
+  undefined1 local_48 [32];
+  long local_28;
+  lVar1 = tpidr_el0;
+  local_28 = *(long *)(lVar1 + 0x28);
+  write(1,0x8b8,0xf);
+  __read_chk(0,local_48,0x300,0x20);
+  write(1,0x8cf,0xd);
+  if (*(long *)(lVar1 + 0x28) == local_28) {
+    return;
+  }
+                    /* WARNING: Subroutine does not return */
+  __stack_chk_fail();
 }
 
 void func_0xea8()
+
 {
-    int64_t v_1;
-    uint64_t v_2;
-    uint32_t v_3;
-    void *v_4;
-    uint64_t v_5;
-    uint64_t local_0x48;
-    uint32_t local_0x3c;
-    int64_t local_0x38;
-    v_1 = tpidr_el0;
-    local_0x38 = *(int64_t *)(v_1 + 0x28);
-    write(1,0x8f3,5);
-    v_3 = scanf("%d",&local_0x3c);
-    v_5 = (uint64_t)v_3;
-    if (local_0x3c < 8) {
-        write(1,0x8dd,6);
-        v_3 = scanf("%zu",&local_0x48);
-        v_2 = local_0x48;
-        v_5 = (uint64_t)v_3;
-        if (0xfffffffffffffaff < local_0x48 - 0x501) {
-            v_4 = malloc(local_0x48);
-            *(void **)((int64_t)(int32_t)local_0x3c * 8 + 0x9830) = v_4;
-            *(uint64_t *)((int64_t)(int32_t)local_0x3c * 8 + 0x9870) = v_2;
-            write(1,0x8c8,6);
-            v_5 = __read_chk(0,*(uint64_t *)((int64_t)(int32_t)local_0x3c * 8 + 0x9830)
-                              ,local_0x48,0xffffffffffffffff);
-        }
+  long lVar1;
+  size_t sVar2;
+  uint uVar3;
+  void *pvVar4;
+  ulong uVar5;
+  size_t local_48;
+  uint local_3c;
+  long local_38;
+  lVar1 = tpidr_el0;
+  local_38 = *(long *)(lVar1 + 0x28);
+  write(1,0x8f3,5);
+  uVar3 = scanf("%d",&local_3c);
+  uVar5 = (ulong)uVar3;
+  if (local_3c < 8) {
+    write(1,0x8dd,6);
+    uVar3 = scanf("%zu",&local_48);
+    sVar2 = local_48;
+    uVar5 = (ulong)uVar3;
+    if (0xfffffffffffffaff < local_48 - 0x501) {
+      pvVar4 = malloc(local_48);
+      *(void **)((long)(int)local_3c * 8 + 0x9830) = pvVar4;
+      *(size_t *)((long)(int)local_3c * 8 + 0x9870) = sVar2;
+      write(1,0x8c8,6);
+      uVar5 = __read_chk(0,*(undefined8 *)((long)(int)local_3c * 8 + 0x9830),local_48,
+                          0xffffffffffffffff);
     }
-    if (*(int64_t *)(v_1 + 0x28) == local_0x38) {
-        return;
-    }
-                    
-    __stack_chk_fail(v_5);
+  }
+  if (*(long *)(lVar1 + 0x28) == local_38) {
+    return;
+  }
+                    /* WARNING: Subroutine does not return */
+  __stack_chk_fail(uVar5);
 }
 
 void func_0xfa4()
+
 {
-    int64_t v_1;
-    uint32_t local_0x2c;
-    int64_t local_0x28;
-    v_1 = tpidr_el0;
-    local_0x28 = *(int64_t *)(v_1 + 0x28);
-    write(1,0x8f3,5);
-    scanf("%d",&local_0x2c);
-    if (local_0x2c < 8) {
-        free(*(void **)((uint64_t)local_0x2c * 8 + 0x9830));
-    }
-    if (*(int64_t *)(v_1 + 0x28) == local_0x28) {
-        return;
-    }
-                    
-    __stack_chk_fail();
+  long lVar1;
+  uint local_2c;
+  long local_28;
+  lVar1 = tpidr_el0;
+  local_28 = *(long *)(lVar1 + 0x28);
+  write(1,0x8f3,5);
+  scanf("%d",&local_2c);
+  if (local_2c < 8) {
+    free(*(void **)((ulong)local_2c * 8 + 0x9830));
+  }
+  if (*(long *)(lVar1 + 0x28) == local_28) {
+    return;
+  }
+                    /* WARNING: Subroutine does not return */
+  __stack_chk_fail();
 }
 
 void func_0x1024()
+
 {
-    int64_t v_1;
-    uint32_t v_2;
-    uint64_t v_3;
-    int64_t v_4;
-    uint32_t local_0x2c;
-    int64_t local_0x28;
-    v_1 = tpidr_el0;
-    local_0x28 = *(int64_t *)(v_1 + 0x28);
-    write(1,0x8f3,5);
-    v_2 = scanf("%d",&local_0x2c);
-    v_3 = (uint64_t)v_2;
-    if ((local_0x2c < 8) && 
-           (v_4 = *(int64_t *)((uint64_t)local_0x2c * 8 + 0x9830), v_4 != 0)) {
-        v_3 = __write_chk(1,v_4,*(uint64_t *)((uint64_t)local_0x2c * 8 + 0x9870),
-                           0xffffffffffffffff);
-    }
-    if (*(int64_t *)(v_1 + 0x28) == local_0x28) {
-        return;
-    }
-                    
-    __stack_chk_fail(v_3);
+  long lVar1;
+  uint uVar2;
+  ulong uVar3;
+  long lVar4;
+  uint local_2c;
+  long local_28;
+  lVar1 = tpidr_el0;
+  local_28 = *(long *)(lVar1 + 0x28);
+  write(1,0x8f3,5);
+  uVar2 = scanf("%d",&local_2c);
+  uVar3 = (ulong)uVar2;
+  if ((local_2c < 8) && (lVar4 = *(long *)((ulong)local_2c * 8 + 0x9830), lVar4 != 0)) {
+    uVar3 = __write_chk(1,lVar4,*(undefined8 *)((ulong)local_2c * 8 + 0x9870),0xffffffffffffffff);
+  }
+  if (*(long *)(lVar1 + 0x28) == local_28) {
+    return;
+  }
+                    /* WARNING: Subroutine does not return */
+  __stack_chk_fail(uVar3);
 }
 
 void func_0x10bc()
+
 {
-    int64_t v_1;
-    uint32_t v_2;
-    uint64_t v_3;
-    uint32_t local_0x2c;
-    int64_t local_0x28;
-    v_1 = tpidr_el0;
-    local_0x28 = *(int64_t *)(v_1 + 0x28);
-    write(1,0x8f3,5);
-    v_2 = scanf("%d",&local_0x2c);
-    v_3 = (uint64_t)v_2;
-    if ((local_0x2c < 8) && (*(int64_t *)((uint64_t)local_0x2c * 8 + 0x9830) != 0)) {
-        write(1,0x8c8,6);
-        v_3 = __read_chk(0,*(uint64_t *)((int64_t)(int32_t)local_0x2c * 8 + 0x9830),
-                          *(uint64_t *)((int64_t)(int32_t)local_0x2c * 8 + 0x9870),
-                          0xffffffffffffffff);
-    }
-    if (*(int64_t *)(v_1 + 0x28) == local_0x28) {
-        return;
-    }
-                    
-    __stack_chk_fail(v_3);
+  long lVar1;
+  uint uVar2;
+  ulong uVar3;
+  uint local_2c;
+  long local_28;
+  lVar1 = tpidr_el0;
+  local_28 = *(long *)(lVar1 + 0x28);
+  write(1,0x8f3,5);
+  uVar2 = scanf("%d",&local_2c);
+  uVar3 = (ulong)uVar2;
+  if ((local_2c < 8) && (*(long *)((ulong)local_2c * 8 + 0x9830) != 0)) {
+    write(1,0x8c8,6);
+    uVar3 = __read_chk(0,*(undefined8 *)((long)(int)local_2c * 8 + 0x9830),
+                        *(undefined8 *)((long)(int)local_2c * 8 + 0x9870),0xffffffffffffffff);
+  }
+  if (*(long *)(lVar1 + 0x28) == local_28) {
+    return;
+  }
+                    /* WARNING: Subroutine does not return */
+  __stack_chk_fail(uVar3);
 }
 
 
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+undefined8 func_0x1184()
 
-uint64_t func_0x1184()
 {
-    int64_t v_1;
-    int32_t v_2;
-    int64_t v_3;
-    int32_t local_0x114;
-    uint64_t local_0x110;
-    uint64_t *local_0x108;
-    uint64_t local_0x100;
-    uint64_t local_0xf8;
-    uint64_t local_0xf0;
-    uint64_t local_0xe8;
-    uint64_t local_0xe0;
-    uint64_t local_0xd8;
-    uint64_t local_0xd0;
-    uint64_t local_0xc8;
-    uint64_t local_0xc0;
-    uint64_t local_0xb8;
-    uint64_t local_0xb0;
-    uint64_t local_0xa8;
-    uint64_t local_0xa0;
-    uint64_t local_0x98;
-    uint64_t local_0x90;
-    uint64_t local_0x88;
-    int64_t local_0x78;
-    v_1 = tpidr_el0;
-    local_0x78 = *(int64_t *)(v_1 + 0x28);
-    setvbuf((void *)*_stdin,(char *)0x0,2,0);
-    setvbuf((void *)*_stdout,(char *)0x0,2,0);
-    local_0xb8 = 0xd601000015;
-    local_0xc0 = 0x7fff000000000006;
-    local_0xa8 = 0xde01000015;
-    local_0xb0 = 0x7fff000000000006;
-    local_0x98 = 0xe201000015;
-    local_0xa0 = 0x7fff000000000006;
-    local_0x88 = 6;
-    local_0x90 = 0x7fff000000000006;
-    local_0xf8 = 0x3f01000015;
-    local_0x100 = 0x20;
-    local_0xe8 = 0x4001000015;
-    local_0xf0 = 0x7fff000000000006;
-    local_0x110 = 0x10;
-    local_0xd8 = 0x3801000015;
-    local_0xe0 = 0x7fff000000000006;
-    local_0xc8 = 0x5e01000015;
-    local_0xd0 = 0x7fff000000000006;
-    local_0x108 = &local_0x100;
-    prctl(0x26,1,0,0,0);
-    syscall(0x115,1,0,&local_0x110);
+  long lVar1;
+  int iVar2;
+  long lVar3;
+  int local_114;
+  undefined8 local_110;
+  ulong *local_108;
+  ulong local_100;
+  undefined8 local_f8;
+  undefined8 local_f0;
+  undefined8 local_e8;
+  undefined8 local_e0;
+  undefined8 local_d8;
+  undefined8 local_d0;
+  undefined8 local_c8;
+  undefined8 local_c0;
+  undefined8 local_b8;
+  undefined8 local_b0;
+  undefined8 local_a8;
+  undefined8 local_a0;
+  undefined8 local_98;
+  undefined8 local_90;
+  undefined8 local_88;
+  long local_78;
+  lVar1 = tpidr_el0;
+  local_78 = *(long *)(lVar1 + 0x28);
+  setvbuf((void *)*_stdin,(char *)0x0,2,0);
+  setvbuf((void *)*_stdout,(char *)0x0,2,0);
+  local_b8 = 0xd601000015;
+  local_c0 = 0x7fff000000000006;
+  local_a8 = 0xde01000015;
+  local_b0 = 0x7fff000000000006;
+  local_98 = 0xe201000015;
+  local_a0 = 0x7fff000000000006;
+  local_88 = 6;
+  local_90 = 0x7fff000000000006;
+  local_f8 = 0x3f01000015;
+  local_100 = 0x20;
+  local_e8 = 0x4001000015;
+  local_f0 = 0x7fff000000000006;
+  local_110 = 0x10;
+  local_d8 = 0x3801000015;
+  local_e0 = 0x7fff000000000006;
+  local_c8 = 0x5e01000015;
+  local_d0 = 0x7fff000000000006;
+  local_108 = &local_100;
+  prctl(0x26,1,0,0,0);
+  syscall(0x115,1,0,&local_110);
+  write(1,0x8ff,0x49);
+  write(1,0x8f9,2);
+  iVar2 = scanf("%d",&local_114);
+  while (iVar2 == 1) {
+    if (local_114 < 4) {
+      if (local_114 == 1) {
+        local_110 = 0x300;
+        write(1,0x8b8,0xf);
+        __read_chk(0,&local_100,local_110,0x20);
+        write(1,0x8cf,0xd);
+      }
+      else if (local_114 == 2) {
+        func_0xea8();
+      }
+      else if (local_114 == 3) {
+        write(1,0x8f3,5);
+        scanf("%d",&local_100);
+        if ((uint)local_100 < 8) {
+          free(*(void **)((local_100 & 0xffffffff) * 8 + 0x9830));
+        }
+      }
+    }
+    else if (local_114 == 4) {
+      write(1,0x8f3,5);
+      scanf("%d",&local_100);
+      if (((uint)local_100 < 8) && 
+             (lVar3 = *(long *)((local_100 & 0xffffffff) * 8 + 0x9830), lVar3 != 0)) {
+        __write_chk(1,lVar3,*(undefined8 *)((local_100 & 0xffffffff) * 8 + 0x9870),
+                     0xffffffffffffffff);
+      }
+    }
+    else if (local_114 == 5) {
+      write(1,0x8f3,5);
+      scanf("%d",&local_100);
+      if (((uint)local_100 < 8) && (*(long *)((local_100 & 0xffffffff) * 8 + 0x9830) != 0)) {
+        write(1,0x8c8,6);
+        __read_chk(0,*(undefined8 *)((long)(int)(uint)local_100 * 8 + 0x9830),
+                    *(undefined8 *)((long)(int)(uint)local_100 * 8 + 0x9870),0xffffffffffffffff);
+      }
+    }
+    else if (local_114 == 6) {
+      syscall(0x5e,0);
+    }
     write(1,0x8ff,0x49);
     write(1,0x8f9,2);
-    v_2 = scanf("%d",&local_0x114);
-    while (v_2 == 1) {
-        if (local_0x114 < 4) {
-            if (local_0x114 == 1) {
-                local_0x110 = 0x300;
-                write(1,0x8b8,0xf);
-                __read_chk(0,&local_0x100,local_0x110,0x20);
-                write(1,0x8cf,0xd);
-            }
-            else if (local_0x114 == 2) {
-                func_0xea8();
-            }
-            else if (local_0x114 == 3) {
-                write(1,0x8f3,5);
-                scanf("%d",&local_0x100);
-                if ((uint32_t)local_0x100 < 8) {
-                    free(*(void **)((local_0x100 & 0xffffffff) * 8 + 0x9830));
-                }
-            }
-        }
-        else if (local_0x114 == 4) {
-            write(1,0x8f3,5);
-            scanf("%d",&local_0x100);
-            if (((uint32_t)local_0x100 < 8) && 
-                   (v_3 = *(int64_t *)((local_0x100 & 0xffffffff) * 8 + 0x9830), v_3 != 0)
-                       ) {
-                __write_chk(1,v_3,*(uint64_t *)
-                                    ((local_0x100 & 0xffffffff) * 8 + 0x9870),
-                             0xffffffffffffffff);
-            }
-        }
-        else if (local_0x114 == 5) {
-            write(1,0x8f3,5);
-            scanf("%d",&local_0x100);
-            if (((uint32_t)local_0x100 < 8) && 
-                   (*(int64_t *)((local_0x100 & 0xffffffff) * 8 + 0x9830) != 0)) {
-                write(1,0x8c8,6);
-                __read_chk(0,*(uint64_t *)
-                               ((int64_t)(int32_t)(uint32_t)local_0x100 * 8 + 0x9830),
-                            *(uint64_t *)
-                             ((int64_t)(int32_t)(uint32_t)local_0x100 * 8 + 0x9870),
-                            0xffffffffffffffff);
-            }
-        }
-        else if (local_0x114 == 6) {
-            syscall(0x5e,0);
-        }
-        write(1,0x8ff,0x49);
-        write(1,0x8f9,2);
-        v_2 = scanf("%d",&local_0x114);
-    }
-    if (*(int64_t *)(v_1 + 0x28) == local_0x78) {
-        return 0;
-    }
-                    
-    __stack_chk_fail();
+    iVar2 = scanf("%d",&local_114);
+  }
+  if (*(long *)(lVar1 + 0x28) == local_78) {
+    return 0;
+  }
+                    /* WARNING: Subroutine does not return */
+  __stack_chk_fail();
 }
 
 void func_0x14b0()
+
 {
-                    
-                    
-    (*ptr_0x5790)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x000014c0. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*pcRam0000000000005790)();
+  return;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void __cxa_atexit()
+
 {
-                    
-                    
-    (*___cxa_atexit)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x000014ec. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*___cxa_atexit)();
+  return;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void __register_atfork()
+
 {
-                    
-                    
-    (*___register_atfork)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x000014fc. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*___register_atfork)();
+  return;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void ptrace()
+
 {
-                    
-                    
-    (*_ptrace)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x0000150c. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*_ptrace)();
+  return;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void syscall()
+
 {
-                    
-                    
-    (*_syscall)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x0000151c. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*_syscall)();
+  return;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void getenv()
+
 {
-                    
-                    
-    (*_getenv)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x0000152c. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*_getenv)();
+  return;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void __stack_chk_fail()
+
 {
-                    
-                    
-    (*___stack_chk_fail)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x0000153c. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*___stack_chk_fail)();
+  return;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void write()
+
 {
-                    
-                    
-    (*_write)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x0000154c. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*_write)();
+  return;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void __read_chk()
+
 {
-                    
-                    
-    (*___read_chk)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x0000155c. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*___read_chk)();
+  return;
 }
 
 
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+int scanf(char *param_1,...)
 
-int32_t scanf(char *param_1,...)
 {
-    int32_t v_1;
-                    
-                    
-    v_1 = (*_scanf)((int32_t)param_1);
-    return v_1;
+  int iVar1;
+                    /* WARNING: Could not recover jumptable at 0x0000156c. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  iVar1 = (*_scanf)((int)param_1);
+  return iVar1;
 }
 
 
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+void * malloc(size_t param_1)
 
-void * malloc(uint64_t param_1)
 {
-    void *v_1;
-                    
-                    
-    v_1 = (void *)(*_malloc)();
-    return v_1;
+  void *pvVar1;
+                    /* WARNING: Could not recover jumptable at 0x0000157c. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  pvVar1 = (void *)(*_malloc)();
+  return pvVar1;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void free(void *param_1)
+
 {
-                    
-                    
-    (*_free)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x0000158c. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*_free)();
+  return;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void __write_chk()
+
 {
-                    
-                    
-    (*___write_chk)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x0000159c. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*___write_chk)();
+  return;
 }
 
 
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+int setvbuf(void *param_1, char *param_2, int param_3, size_t param_4)
 
-int32_t setvbuf(void *param_1, char *param_2, int32_t param_3, uint64_t param_4)
 {
-    int32_t v_1;
-                    
-                    
-    v_1 = (*_setvbuf)((int32_t)param_1,param_2,param_3);
-    return v_1;
+  int iVar1;
+                    /* WARNING: Could not recover jumptable at 0x000015ac. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  iVar1 = (*_setvbuf)((int)param_1,param_2,param_3);
+  return iVar1;
 }
 
 
-
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 void prctl()
+
 {
-                    
-                    
-    (*_prctl)();
-    return;
+                    /* WARNING: Could not recover jumptable at 0x000015bc. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*_prctl)();
+  return;
 }
 

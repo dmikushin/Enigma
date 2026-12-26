@@ -1,15 +1,16 @@
-uint64_t entry()
+undefined8 entry()
+
 {
-    uint8_t arg_xmm0 [16];
-    uint8_t v_1 [16];
-    uint8_t arg_xmm1 [16];
-    uint8_t arg_xmm2 [16];
-    uint8_t arg_xmm3 [16];
-    uint8_t arg_xmm4 [16];
-    v_1 = aesenc(arg_xmm0,arg_xmm1);
-    v_1 = aesenclast(v_1,arg_xmm2);
-    v_1 = aesdec(v_1,arg_xmm3);
-    v_1 = aesdeclast(v_1,arg_xmm4);
-    return v_1._0_8_;
+  undefined1 in_XMM0 [16];
+  undefined1 auVar1 [16];
+  undefined1 in_XMM1 [16];
+  undefined1 in_XMM2 [16];
+  undefined1 in_XMM3 [16];
+  undefined1 in_XMM4 [16];
+  auVar1 = aesenc(in_XMM0,in_XMM1);
+  auVar1 = aesenclast(auVar1,in_XMM2);
+  auVar1 = aesdec(auVar1,in_XMM3);
+  auVar1 = aesdeclast(auVar1,in_XMM4);
+  return auVar1._0_8_;
 }
 

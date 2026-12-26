@@ -1,7 +1,8 @@
 void entry()
+
 {
-    do {
-                    
-    } while( true );
+  do {
+                    /* WARNING: Do nothing block with infinite loop */
+  } while( true );
 }
 

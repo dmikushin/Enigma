@@ -1,5 +1,6 @@
-uint64_t entry()
+undefined8 entry()
+
 {
-    return 1;
+  return 1;
 }
 
