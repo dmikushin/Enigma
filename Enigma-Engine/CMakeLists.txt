@@ -291,7 +291,8 @@ endif()
 
 # The Mach-O, COFF and firmware loaders on malformed files, with the same traps
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    add_executable(enigma_test_loader_bounds tests/test_loader_bounds.cpp src/core/BinaryLoader.cpp)
+    add_executable(enigma_test_loader_bounds tests/test_loader_bounds.cpp src/core/BinaryLoader.cpp
+        src/core/MachoFunctionStartsAnalyzer.cpp)
     target_compile_options(enigma_test_loader_bounds PRIVATE
         -fsanitize=alignment,shift,signed-integer-overflow -fsanitize-undefined-trap-on-error)
     target_link_libraries(enigma_test_loader_bounds PRIVATE enigma_engine)

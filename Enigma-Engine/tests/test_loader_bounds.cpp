@@ -3,11 +3,15 @@
 //
 // Each check runs in its own process, so a crash fails that check alone. The loader is compiled with
 // traps on undefined behaviour, and the loaded file lies between two unreadable pages.
+#include "ghidra/AddressSet.h"
 #include "ghidra/AddressSpace.h"
 #include "ghidra/BinaryLoader.h"
+#include "ghidra/MachoFunctionStartsAnalyzer.h"
 #include "ghidra/Memory.h"
+#include "ghidra/MessageLog.h"
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/ProgramDB.h"
+#include "ghidra/TaskMonitor.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -383,12 +387,49 @@ static void firmwareChecks() {
     });
 }
 
+// Runs the function starts analyzer over `image`, mapped at BASE.
+static bool functionStarts(const std::string& image) {
+    Mapped m(nullptr);
+    auto* memory = dynamic_cast<DefaultMemory*>(m.program.getMemory());
+    memory->createInitializedBlock("IMAGE", m.at(BASE), static_cast<long long>(image.size()), false);
+    memory->setBytes(m.at(BASE), reinterpret_cast<const uint8_t*>(image.data()), static_cast<int>(image.size()));
+    m.program.setImageBase(m.at(BASE));
+    StubTaskMonitor monitor;
+    MessageLog log;
+    const size_t before = mostHeld = held;
+    const bool ok = MachoFunctionStartsAnalyzer().added(&m.program, AddressSet(), &monitor, log);
+    std::cout << "  memory " << mostHeld - before << " bytes" << std::endl;
+    return ok && mostHeld - before < (8u << 20);
+}
+static Bytes starts(uint32_t offset, uint32_t size) {
+    Bytes b;
+    b.add(0x26, 4).add(16, 4).add(offset, 4).add(size, 4);
+    return b;
+}
+
+static void functionStartsChecks() {
+    check("function starts: 2 GiB of them in a file of 4 KiB",
+          [] { return functionStarts(machO({starts(0x800, 0x7FFFFFFF)}, PAGE)); });
+    check("function starts: 4 GiB of them in a file of 4 KiB",
+          [] { return functionStarts(machO({starts(0x800, 0xFFFFFFFF)}, PAGE)); });
+    check("function starts: an offset of more than 64 bits", [] {
+        Bytes b = machO({starts(0x800, 16)}, PAGE);
+        return functionStarts(b.replace(0x800, 16, 16, '\x81'));
+    });
+    check("function starts: 2^31 - 1 load commands of no size", [] {
+        Bytes empty;
+        empty.add(1, 4).add(0, 4);
+        return functionStarts(machO({empty}, PAGE).at(16, 0x7FFFFFFF, 4));
+    });
+}
+
 int main() {
     path = "enigma_test_loader_bounds." + std::to_string(getpid()) + ".tmp";
     machOChecks();
     dyldChecks();
     coffChecks();
     firmwareChecks();
+    functionStartsChecks();
     std::remove(path.c_str());
     std::cout << failures << " failed" << std::endl;
     return failures != 0;
