@@ -102,6 +102,9 @@ std::string CommitManager::createCommit(const std::string& repoPath,
                                          const std::string& branchName,
                                          ProgramDB& program,
                                          EventLog& eventLog) {
+    auto snapshotData = SnapshotWriter::serialize(program);
+    if (snapshotData.empty()) return "";
+
     std::string commitId = generateCommitId();
     std::string commitDir = Repository::getCommitDir(repoPath, commitId);
     // create_directories returns false when the dir already exists, which
@@ -111,7 +114,6 @@ std::string CommitManager::createCommit(const std::string& repoPath,
     if (ec) return "";
 
     // Write snapshot
-    auto snapshotData = SnapshotWriter::serialize(program);
     std::string snapshotPath = Repository::getCommitSnapshotPath(repoPath, commitId);
     if (!SnapshotWriter::writeFile(snapshotPath, snapshotData)) return "";
 

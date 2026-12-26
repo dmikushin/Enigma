@@ -9,6 +9,7 @@ namespace storage {
 
 bool WorkingSnapshot::save(const ProgramDB& program, const std::string& snapshotPath) {
     auto data = SnapshotWriter::serialize(program);
+    if (data.empty()) return false;
     std::string tmpPath = snapshotPath + ".tmp";
     if (!SnapshotWriter::writeFile(tmpPath, data)) return false;
 

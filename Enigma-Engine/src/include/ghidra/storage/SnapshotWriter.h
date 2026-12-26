@@ -21,13 +21,15 @@ namespace storage {
 class SnapshotWriter {
 public:
     /// Serialize the given ProgramDB into a FlatBuffers binary buffer.
-    /// Returns the serialized bytes.
+    /// Returns the serialized bytes, or nothing if the program does not fit into
+    /// a snapshot, which is limited to 2 GiB.
     static std::vector<uint8_t> serialize(const ProgramDB& program);
 
     /// Write a buffer to a file path.
     static bool writeFile(const std::string& path, const std::vector<uint8_t>& data);
 
 private:
+    static std::vector<uint8_t> build(const ProgramDB& program, size_t initialSize);
     static uint64_t addressToU64(const Address& addr);
 };
 

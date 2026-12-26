@@ -1,6 +1,7 @@
 #include <ghidra/storage/SnapshotWriter.h>
 #include <ghidra/storage/Repository.h>
 #include <ghidra/Memory.h>
+#include <ghidra/Msg.h>
 #include <ghidra/MemoryBlock.h>
 #include <ghidra/FunctionManager.h>
 #include <ghidra/FunctionIterator.h>
@@ -58,6 +59,7 @@
 #include "program_generated.h"
 #include <flatbuffers/flatbuffers.h>
 #include <fstream>
+#include <stdexcept>
 #include <ctime>
 #include <functional>
 #include <vector>
@@ -100,8 +102,45 @@ uint64_t SnapshotWriter::addressToU64(const Address& addr) {
     return static_cast<uint64_t>(addr.getOffset());
 }
 
+// A FlatBuffer addresses less than 2 GiB, and the builder aborts the process on
+// the way beyond. Every growth goes through the allocator, so refuse it here.
+static constexpr size_t MAX_SNAPSHOT = (size_t{1} << 31) - 16;
+
+class SnapshotAllocator : public flatbuffers::DefaultAllocator {
+public:
+    uint8_t* allocate(size_t size) override {
+        if (size > MAX_SNAPSHOT) throw std::length_error("snapshot larger than 2 GiB");
+        return DefaultAllocator::allocate(size);
+    }
+};
+
+// The bytes that the snapshot copies from the program.
+static uint64_t contentSize(const ProgramDB& program) {
+    uint64_t total = 0;
+    if (auto* mem = program.getMemory())
+        for (auto* block : mem->getBlocks())
+            if (block && block->isInitialized()) total += static_cast<uint64_t>(block->getSize());
+    if (!program.isAnalyzed())
+        for (const auto& section : program.getDebugSections()) total += section.second.size();
+    return total;
+}
+
 std::vector<uint8_t> SnapshotWriter::serialize(const ProgramDB& program) {
-    flatbuffers::FlatBufferBuilder builder(1024 * 1024);
+    try {
+        const uint64_t content = contentSize(program);
+        if (content > MAX_SNAPSHOT) throw std::length_error("snapshot larger than 2 GiB");
+        // Room for the content and as much again, so that growth in steps does not
+        // reach the limit before the data does.
+        return build(program, static_cast<size_t>(std::min<uint64_t>(2 * content + (1 << 20), MAX_SNAPSHOT)));
+    } catch (const std::length_error& e) {
+        Msg::error("SnapshotWriter", std::string("Cannot store the program: ") + e.what());
+        return {};
+    }
+}
+
+std::vector<uint8_t> SnapshotWriter::build(const ProgramDB& program, size_t initialSize) {
+    SnapshotAllocator allocator;
+    flatbuffers::FlatBufferBuilder builder(initialSize, &allocator);
 
     std::string langId = program.getLanguageID().toString();
     std::string compId = program.getCompilerSpecID().toString();

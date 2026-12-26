@@ -4,6 +4,8 @@
 #include <ghidra/storage/SnapshotWriter.h>
 #include <ghidra/storage/SnapshotReader.h>
 #include <ghidra/storage/WorkingSnapshot.h>
+#include <ghidra/storage/CommitManager.h>
+#include <ghidra/storage/EventLog.h>
 #include <ghidra/ProgramDB.h>
 #include <ghidra/Memory.h>
 #include <ghidra/MemoryBlock.h>
@@ -227,6 +229,30 @@ int main() {
         auto restored = SnapshotReader::deserialize(data.data(), data.size());
         TEST("restored endian test name", restored->getName() == "endian_test");
         TEST("restored imageBase", restored->getImageBase().getOffset() == 0x1000);
+    }
+
+    // === test 7: a program that does not fit into a snapshot (2 GiB) ===
+    {
+        ProgramDB program;
+        auto mem = std::make_unique<DefaultMemory>(false);
+        for (int i = 0; i < 3; ++i)      // 3 GiB of bytes that take no memory
+            mem->createSourcedBlock("big" + std::to_string(i), Address(nullptr, int64_t{i} << 30), 1LL << 30,
+                                    [](uint64_t, uint8_t* dest, size_t len) { std::fill_n(dest, len, uint8_t{1}); });
+        program.setMemory(mem.release());
+        TEST("a program over 2 GiB is refused", SnapshotWriter::serialize(program).empty());
+
+        std::string repoPath = uniqueTempDir();
+        fs::create_directories(repoPath);
+        const std::string path = repoPath + "/working.fbs";
+        std::ofstream(path) << "previous";
+        TEST("save reports the refusal", !WorkingSnapshot::save(program, path));
+        std::string kept;
+        std::ifstream(path) >> kept;
+        TEST("the previous snapshot is kept", kept == "previous" && !fs::exists(path + ".tmp"));
+        EventLog events;
+        TEST("so does a commit", CommitManager::createCommit(repoPath, "", "m", "a", "main", program, events).empty());
+        TEST("which leaves no directory behind", !fs::exists(Repository::getCommitsDir(repoPath)));
+        fs::remove_all(repoPath);
     }
 
     // === summary ===
