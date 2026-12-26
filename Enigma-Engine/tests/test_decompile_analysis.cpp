@@ -141,11 +141,15 @@ int main() {
                 function->addParameter(new ParameterImpl(p.first, type(p.second), &image.program), source);
         };
         declare(image.function(0x404000), "int", {{"address", "size_t"}}, SignatureSource::USER);
+        // A PDB declares strlen() otherwise than the C library archive does.
+        declare(image.function(0x401001), "int", {{"text", "long"}, {"limit", "int"}}, SignatureSource::PDB);
 
         DecompInterface decomp;
         decomp.openProgram(&image.program);
         std::string untyped = decompile(decomp, image.at(0x404000));
         TEST("size_t has the size of a pointer", has(untyped, "(size_taddress)") && has(untyped, "return*(int*)address;"));
+        std::string imported = decompile(decomp, image.at(0x401001));
+        TEST("a PDB signature is not replaced by the library prototype", has(imported, "strlen(longtext,intlimit)"));
     }
 
     std::cout << passed << "/" << total << " tests passed\n";

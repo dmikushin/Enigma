@@ -550,6 +550,11 @@ ghidra_decompiler::Datatype* AnalysisBridge::toDecompilerDatatype(DataType* dt) 
     return result;
 }
 
+// Debug information or the user states the signature; no archive or inference replaces it.
+static bool isDeclaredSignature(SignatureSource source) {
+    return source == SignatureSource::DWARF || source == SignatureSource::PDB || source == SignatureSource::USER;
+}
+
 void AnalysisBridge::bridgeFunctionSignatures() {
     if (!program_ || !arch_) return;
     FunctionManager* fm = program_->getFunctionManager();
@@ -563,8 +568,7 @@ void AnalysisBridge::bridgeFunctionSignatures() {
         // Only a declared signature replaces what the decompiler infers; library
         // prototypes come from bridgeImportSignatures().
         SignatureSource source = func->getSignatureSource();
-        if (source != SignatureSource::DWARF && source != SignatureSource::PDB &&
-            source != SignatureSource::USER && source != SignatureSource::IMPORT_HEURISTIC)
+        if (!isDeclaredSignature(source) && source != SignatureSource::IMPORT_HEURISTIC)
             continue;
         ghidra_decompiler::Funcdata* fd = globalScope->queryFunction(ghidra_decompiler::Address(
             getCodeSpace(), mapAddress(static_cast<uint64_t>(func->getEntryPoint().getOffset()))));
@@ -844,7 +848,8 @@ void AnalysisBridge::bridgeImportSignatures() {
         // An image function takes the library prototype only if the file itself
         // names it: Ghidra applies its C library archive to every function
         // symbol of that name, but a name that analysis made up proves nothing.
-        // Debug information about the function is better than the archive.
+        // A declared signature, locked by bridgeFunctionSignatures(), is better
+        // than the archive.
         {
             Function* pfunc = nullptr;
             if (FunctionManager* fm = program_->getFunctionManager()) {
@@ -852,9 +857,10 @@ void AnalysisBridge::bridgeImportSignatures() {
                            static_cast<int64_t>(fd->getAddress().getOffset()));
                 pfunc = fm->getFunctionAt(pa);
             }
+            if (pfunc && isDeclaredSignature(pfunc->getSignatureSource()))
+                continue;
             if (pfunc && !pfunc->isExternal() && !pfunc->isThunk() &&
-                (pfunc->getSource() != SourceType::IMPORTED ||
-                 pfunc->getReturnTypeSource() == SignatureSource::DWARF))
+                pfunc->getSource() != SourceType::IMPORTED)
                 continue;
         }
 

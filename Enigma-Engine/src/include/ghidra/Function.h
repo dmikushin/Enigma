@@ -71,7 +71,6 @@ public:
     bool setCallingConvention(PrototypeModel* model, SignatureSource source);
 
     DataType* getReturnType() const { return returnType_; }
-    SignatureSource getReturnTypeSource() const { return returnTypeSource_; }
     void setReturnType(DataType* type) { returnType_ = type; }
     bool setReturnType(DataType* type, SignatureSource source);
 
