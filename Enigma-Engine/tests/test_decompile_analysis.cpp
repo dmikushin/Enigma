@@ -7,6 +7,8 @@
 #include <ghidra/DecompInterface.h>
 #include <ghidra/Function.h>
 #include <ghidra/FunctionManager.h>
+#include <ghidra/Memory.h>
+#include <ghidra/MemoryBlock.h>
 #include <ghidra/ParameterImpl.h>
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/ProgramDB.h>
@@ -150,6 +152,19 @@ int main() {
         TEST("size_t has the size of a pointer", has(untyped, "(size_taddress)") && has(untyped, "return*(int*)address;"));
         std::string imported = decompile(decomp, image.at(0x401001));
         TEST("a PDB signature is not replaced by the library prototype", has(imported, "strlen(longtext,intlimit)"));
+    }
+
+    {
+        // Two interfaces of one language at a time: the GUI keeps one open while an analyzer uses another.
+        Image first(path), second(path);
+        const uint8_t ret = 0xc3;
+        second.program.getMemory()->getBlock(second.at(0x402000))->setWrite(true);
+        second.program.getMemory()->setBytes(second.at(0x402000), &ret, 1);
+        DecompInterface firstDecomp, secondDecomp;
+        firstDecomp.openProgram(&first.program);
+        secondDecomp.openProgram(&second.program);
+        TEST("a second interface leaves the first its own memory",
+             has(decompile(firstDecomp, first.at(0x402000)), "returnfactor*("));
     }
 
     std::cout << passed << "/" << total << " tests passed\n";

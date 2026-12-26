@@ -23,6 +23,10 @@
 #include "architecture.hh"
 #include "sleigh.hh"
 
+#include <map>
+#include <memory>
+#include <mutex>
+
 namespace ghidra_decompiler {
 
 extern AttributeId ATTRIB_DEPRECATED;	///< Marshaling attribute "deprecated"
@@ -106,13 +110,16 @@ public:
 /// Generally a \e language \e id (i.e. x86:LE:64:default) is provided, then this
 /// object is able to automatically load in configuration and construct the Translate object.
 class SleighArchitecture : public Architecture {
-  static map<int4,Sleigh> translators;		///< Map from language index to instantiated translators
+  static std::multimap<int4,std::unique_ptr<Sleigh> > idleTranslators;	///< Translators no Architecture uses, by language index
+  static std::mutex translatorLock;			///< Guards \b idleTranslators
+  std::unique_ptr<Sleigh> reusedTranslator;			///< Idle translator taken for \b this, until buildTranslator()
   static vector<LanguageDescription> description;	///< List of languages we know about
   int4 languageindex;					///< Index (within LanguageDescription array) of the active language
   string filename;					///< Name of active load-image file
   string target;					///< The \e language \e id of the active load-image
   static void loadLanguageDescription(const string &specfile,ostream &errs);
-  bool isTranslateReused(void);				///< Test if last Translate object can be reused
+  bool isTranslateReused(void);				///< Try to take an idle Translate object for this language
+  void releaseTranslator(std::unique_ptr<Sleigh> trans);	///< Keep a Translate object for the next Architecture
 protected:
   ostream *errorstream;					///< Error stream associated with \b this SleighArchitecture
   // buildLoader must be filled in by derived class

@@ -26,7 +26,7 @@ AttributeId ATTRIB_SYMREF = AttributeId("symref",68);
 
 ElementId ELEM_HIGH = ElementId("high",82);
 
-int4 HighVariable::nextCreateIndex = 0;	///< Initialize global create index counter
+thread_local int4 HighVariable::nextCreateIndex = 0;	///< Initialize global create index counter
 
 /// Compare by offset within the group, then by size.
 /// \param a is the first piece to compare
