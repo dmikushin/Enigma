@@ -28,6 +28,7 @@
 #include <fstream>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <sstream>
 
 namespace ghidra {
@@ -191,6 +192,34 @@ public:
     uint64_t getEntryPoint() const override { return entryPoint_; }
     uint64_t getImageBase() const override { return imageBase_; }
 
+    bool rebase(uint64_t newBase) override {
+        if (newBase == imageBase_) return true;
+        // Only an ELF with PT_LOAD segments has an address layout to move.
+        if (formatName_ != "ELF" || elfImageEnd_ == 0) return false;
+        if (elf16(16) != 3) { // not ET_DYN
+            Msg::warn("BinaryLoader",
+                "ELF is linked at a fixed address; absolute references inside "
+                "its code keep pointing to the original image base");
+        }
+        const uint64_t delta = newBase - imageBase_;
+        auto move = [&](uint64_t& va) {
+            if (va >= imageBase_ && va <= elfImageEnd_) va += delta;
+        };
+        for (auto& p : phdrs_) p.vaddr += delta;
+        for (auto& s : sections_)
+            if (s.isAllocated) move(s.virtualAddress);
+        for (auto& s : symbols_)
+            if (s.elfSymbolType != 6) move(s.address); // STT_TLS is an offset
+        for (auto& i : imports_)
+            if (i.address != 0) move(i.address);
+        if (entryPoint_ != 0) move(entryPoint_);
+        imageBase_ = newBase;
+        elfImageEnd_ += delta;
+        elfLoadBias_ += delta;
+        applyELFRelocations();
+        return true;
+    }
+
     std::vector<SectionInfo> getSections() const override { return sections_; }
     std::vector<SymbolInfo> getSymbols() const override { return symbols_; }
     std::vector<ImportInfo> getImports() const override { return imports_; }
@@ -263,6 +292,7 @@ public:
             current += chunk;
         }
 
+        applyELFPointers(address, result);
         return result;
     }
 
@@ -272,7 +302,7 @@ public:
 
     uint64_t virtualAddressToFileOffset(uint64_t vaddr) const override {
         for (const auto& section : sections_) {
-            if (vaddr >= section.virtualAddress &&
+            if (section.isAllocated && vaddr >= section.virtualAddress &&
                 vaddr < section.virtualAddress + section.virtualSize) {
                 uint64_t offset = vaddr - section.virtualAddress;
                 if (offset < section.fileSize) {
@@ -422,7 +452,7 @@ public:
         }
 
         // Map PE header (image base to first section) so hex view shows full range
-        if (imageBase_ > 0 && !sections_.empty()) {
+        if (formatName_ != "ELF" && imageBase_ > 0 && !sections_.empty()) {
             uint64_t firstSectionAddr = UINT64_MAX;
             for (const auto& section : sections_) {
                 if (section.virtualAddress > imageBase_ && section.virtualAddress < firstSectionAddr)
@@ -449,6 +479,10 @@ public:
             }
         }
 
+        // Memory an ELF may take: its file once, plus 256 MiB of zeros. Sections
+        // beyond that (a huge .bss, sections that overlap in a malformed file)
+        // become uninitialized blocks, which hold no bytes.
+        uint64_t elfBudget = rawData_.size() + (uint64_t{256} << 20);
         int unnamedCounter = 0;
         for (const auto& section : sections_) {
             if (section.virtualSize == 0) continue;
@@ -485,8 +519,11 @@ public:
             }
 
             Address startAddr(ramSpace, static_cast<int64_t>(section.virtualAddress));
-            std::vector<uint8_t> bytes = getBytes(section.virtualAddress, section.virtualSize);
-            if (bytes.empty() && section.fileSize > 0 && section.fileOffset + section.fileSize <= rawData_.size()) {
+            const bool overBudget = formatName_ == "ELF" && section.virtualSize > elfBudget;
+            if (formatName_ == "ELF" && !overBudget) elfBudget -= section.virtualSize;
+            std::vector<uint8_t> bytes;
+            if (!overBudget) bytes = getBytes(section.virtualAddress, section.virtualSize);
+            if (!overBudget && bytes.empty() && section.fileSize > 0 && section.fileOffset + section.fileSize <= rawData_.size()) {
                 bytes.assign(rawData_.begin() + static_cast<size_t>(section.fileOffset),
                              rawData_.begin() + static_cast<size_t>(section.fileOffset + section.fileSize));
             }
@@ -727,7 +764,11 @@ public:
 
         if (entryPoint_ > 0) {
             Address entryAddr(ramSpace, static_cast<int64_t>(entryPoint_));
-            Address baseAddr(ramSpace, static_cast<int64_t>(imageBase_));
+            // The program keeps base 0 for an ELF: analyzers add the program's
+            // base to 32-bit words as PE RVAs (DataSectionFunctionScanner), and
+            // an ELF has no such words, so its real base would invent functions.
+            Address baseAddr(ramSpace,
+                formatName_ == "ELF" ? 0 : static_cast<int64_t>(imageBase_));
             program->setImageBase(baseAddr);
 
             if (funcMgr && !funcMgr->getFunctionAt(entryAddr)) {
@@ -757,6 +798,10 @@ private:
         bitness_ = 32;
         entryPoint_ = 0;
         imageBase_ = 0;
+        phdrs_.clear();
+        elfImageEnd_ = 0;
+        elfLoadBias_ = 0;
+        elfPointers_.clear();
         fileSize_ = 0;
         rawData_.clear();
         sections_.clear();
@@ -784,6 +829,8 @@ private:
     const SectionInfo* findSectionContaining(uint64_t address) const {
         for (const auto& section : sections_) {
             uint64_t span = getSectionSpan(section);
+            // .symtab, .debug_*... have sh_addr 0 but are not in the image.
+            if (!section.isAllocated) continue;
             if (span == 0 || address < section.virtualAddress) {
                 continue;
             }
@@ -810,6 +857,12 @@ private:
                 fileOffset = headerOffset;
                 return true;
             }
+        }
+
+        if (formatName_ == "ELF" && !phdrs_.empty()) {
+            // Outside every section only a PT_LOAD segment maps file bytes.
+            fileOffset = phdrVaToFileOffset(address);
+            return fileOffset < rawData_.size();
         }
 
         if (address < rawData_.size()) {
@@ -890,14 +943,14 @@ private:
     }
 
     uint16_t elf16(size_t off) const {
-        if (off + 2 > rawData_.size()) return 0;
+        if (off > rawData_.size() || rawData_.size() - off < 2) return 0;
         uint16_t v = *reinterpret_cast<const uint16_t*>(rawData_.data() + off);
         if (elfBigEndian_) return static_cast<uint16_t>((v >> 8) | (v << 8));
         return v;
     }
 
     uint32_t elf32(size_t off) const {
-        if (off + 4 > rawData_.size()) return 0;
+        if (off > rawData_.size() || rawData_.size() - off < 4) return 0;
         uint32_t v = *reinterpret_cast<const uint32_t*>(rawData_.data() + off);
         if (elfBigEndian_)
             return ((v & 0xFF) << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | (v >> 24);
@@ -907,7 +960,7 @@ private:
     int32_t elfs32(size_t off) const { return static_cast<int32_t>(elf32(off)); }
 
     uint64_t elf64(size_t off) const {
-        if (off + 8 > rawData_.size()) return 0;
+        if (off > rawData_.size() || rawData_.size() - off < 8) return 0;
         uint64_t v = *reinterpret_cast<const uint64_t*>(rawData_.data() + off);
         if (elfBigEndian_)
             return ((v & 0xFFULL) << 56) | ((v & 0xFF00ULL) << 40) | ((v & 0xFF0000ULL) << 24) |
@@ -977,7 +1030,8 @@ private:
             entryPoint_ = elf64(24);
         }
 
-        imageBase_ = 0;
+        parseELFProgramHeaders();
+        findELFImageRange();
 
         if (bitness_ == 32) {
             parseELF32();
@@ -1004,7 +1058,154 @@ private:
         // PT_DYNAMIC program header instead.
         if (sections_.empty()) parseELFStripped();
 
+        applyELFRelocations();
+
         return true;
+    }
+
+    // The image base is the page of the lowest PT_LOAD segment, as the kernel
+    // and ld.so compute it: 0 for a PIE or shared object, the link address
+    // (e.g. 0x400000) otherwise. The first section is not the base: the ELF
+    // and program headers precede it.
+    void findELFImageRange() {
+        uint64_t low = UINT64_MAX;
+        for (const auto& p : phdrs_) {
+            if (p.type != 1 || p.memsz == 0) continue; // PT_LOAD
+            low = std::min(low, p.vaddr);
+            elfImageEnd_ = std::max(elfImageEnd_, p.vaddr + std::min(p.memsz, UINT64_MAX - p.vaddr));
+        }
+        if (low != UINT64_MAX) imageBase_ = low & ~uint64_t{0xFFF};
+    }
+
+    // Dynamic relocation numbers that write one pointer, per e_machine.
+    // MIPS and PowerPC are not covered: their slots keep the file contents.
+    struct ElfPointerRelocs {
+        uint32_t absolute, globDat, jumpSlot, relative, irelative;
+    };
+
+    bool elfPointerRelocs(ElfPointerRelocs& r) const {
+        switch (elf16(18)) {
+            case 0x03: r = {1, 6, 7, 8, 42}; return bitness_ == 32;
+            case 0x3E: r = {1, 6, 7, 8, 37}; return bitness_ == 64;
+            case 0x28: r = {2, 21, 22, 23, 160}; return bitness_ == 32;
+            case 0xB7: r = {257, 1025, 1026, 1027, 1032}; return bitness_ == 64;
+            case 0xF3: r = {bitness_ == 64 ? 2u : 1u, UINT32_MAX, 5, 3, 58}; return true;
+            default: return false;
+        }
+    }
+
+    // Compute the pointers that ld.so would write for this load address from
+    // the PT_DYNAMIC tables (DT_RELA, DT_REL, DT_RELR, DT_JMPREL). They are
+    // kept beside rawData_, which stays the unmodified file, and getBytes()
+    // lays them over it. Slots of undefined symbols keep the file contents.
+    void applyELFRelocations() {
+        elfPointers_.clear();
+        ElfPointerRelocs kinds{};
+        if (!elfPointerRelocs(kinds)) return;
+
+        const bool is64 = bitness_ == 64;
+        const uint64_t ptr = is64 ? 8 : 4;
+        auto word = [&](uint64_t off) -> uint64_t { return is64 ? elf64(off) : elf32(off); };
+        // Every address inside the file is a link-time address.
+        auto fileOffsetOf = [&](uint64_t linkVa) {
+            return phdrVaToFileOffset(linkVa + elfLoadBias_);
+        };
+        auto put = [&](uint64_t linkVa, uint64_t value) {
+            elfPointers_.emplace_back(linkVa + elfLoadBias_, value);
+        };
+
+        std::map<uint64_t, uint64_t> dyn;
+        for (const auto& p : phdrs_) {
+            if (p.type != 2) continue; // PT_DYNAMIC
+            for (uint64_t i = 0; i + 2 * ptr <= p.filesz; i += 2 * ptr) {
+                if (p.offset + i + 2 * ptr > rawData_.size()) break;
+                uint64_t tag = word(p.offset + i);
+                if (tag == 0) break;
+                dyn[tag] = word(p.offset + i + ptr);
+            }
+        }
+        const uint64_t symtab = dyn.count(6) ? fileOffsetOf(dyn[6]) : INVALID_FILE_OFFSET;
+
+        auto table = [&](uint64_t va, uint64_t size, bool rela) {
+            const uint64_t off = fileOffsetOf(va);
+            const uint64_t ent = (rela ? 3 : 2) * ptr;
+            if (off == INVALID_FILE_OFFSET) return;
+            for (uint64_t i = 0; i + ent <= size && off + i + ent <= rawData_.size(); i += ent) {
+                const uint64_t where = word(off + i);
+                const uint64_t info = word(off + i + ptr);
+                const uint32_t type = static_cast<uint32_t>(is64 ? info & 0xFFFFFFFF : info & 0xFF);
+                const uint64_t sym = is64 ? info >> 32 : info >> 8;
+                uint64_t addend = 0;
+                if (rela) {
+                    addend = word(off + i + 2 * ptr);
+                } else {
+                    uint64_t at = fileOffsetOf(where);
+                    if (at != INVALID_FILE_OFFSET) addend = word(at);
+                }
+
+                if (type == kinds.relative || type == kinds.irelative) {
+                    put(where, elfLoadBias_ + addend);
+                    continue;
+                }
+                const bool slot = type == kinds.globDat || type == kinds.jumpSlot;
+                if ((!slot && type != kinds.absolute) || symtab == INVALID_FILE_OFFSET) continue;
+                const uint64_t entry = symtab + sym * (is64 ? 24 : 16);
+                if (entry + (is64 ? 24 : 16) > rawData_.size()) continue;
+                const uint16_t shndx = elf16(entry + (is64 ? 6 : 14));
+                if (shndx == 0) continue; // SHN_UNDEF: another module provides it
+                uint64_t value = word(entry + (is64 ? 8 : 4));
+                if (shndx != 0xFFF1) value += elfLoadBias_; // SHN_ABS does not move
+                // A slot holds S; in REL form its contents are the lazy-binding
+                // address, not an addend.
+                put(where, slot ? value : value + addend);
+            }
+        };
+        if (dyn.count(7)) table(dyn[7], dyn[8], true);           // DT_RELA, DT_RELASZ
+        if (dyn.count(17)) table(dyn[17], dyn[18], false);       // DT_REL, DT_RELSZ
+        if (dyn.count(23)) table(dyn[23], dyn[2], dyn[20] == 7); // DT_JMPREL, DT_PLTRELSZ, DT_PLTREL
+
+        // DT_RELR: an even word is an address to relocate; an odd word is a
+        // bitmap over the pointers that follow the last one.
+        if (dyn.count(36)) {
+            const uint64_t off = fileOffsetOf(dyn[36]);
+            auto relative = [&](uint64_t linkVa) {
+                uint64_t at = fileOffsetOf(linkVa);
+                if (at != INVALID_FILE_OFFSET) put(linkVa, elfLoadBias_ + word(at));
+            };
+            uint64_t next = 0;
+            for (uint64_t i = 0; off != INVALID_FILE_OFFSET && i + ptr <= dyn[35] &&
+                                 off + i + ptr <= rawData_.size(); i += ptr) {
+                uint64_t e = word(off + i);
+                if ((e & 1) == 0) {
+                    relative(e);
+                    next = e + ptr;
+                    continue;
+                }
+                for (uint64_t k = 0; (e >>= 1) != 0; ++k)
+                    if (e & 1) relative(next + k * ptr);
+                next += (8 * ptr - 1) * ptr;
+            }
+        }
+        std::stable_sort(elfPointers_.begin(), elfPointers_.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
+
+    // Overwrite the parts of `bytes` (read at `address`) that relocations set.
+    void applyELFPointers(uint64_t address, std::vector<uint8_t>& bytes) const {
+        if (elfPointers_.empty() || bytes.empty()) return;
+        const uint64_t ptr = bitness_ == 64 ? 8 : 4;
+        const uint64_t first = address >= ptr ? address - (ptr - 1) : 0;
+        auto it = std::lower_bound(elfPointers_.begin(), elfPointers_.end(), first,
+            [](const std::pair<uint64_t, uint64_t>& p, uint64_t va) { return p.first < va; });
+        for (; it != elfPointers_.end(); ++it) {
+            if (it->first >= address && it->first - address >= bytes.size()) break;
+            for (uint64_t i = 0; i < ptr; ++i) {
+                const uint64_t at = it->first + i - address;
+                if (it->first + i < address || at >= bytes.size()) continue;
+                const uint64_t shift = 8 * (elfBigEndian_ ? ptr - 1 - i : i);
+                bytes[static_cast<size_t>(at)] = static_cast<uint8_t>(it->second >> shift);
+            }
+        }
     }
 
     void parseImports() {
@@ -1238,6 +1439,19 @@ private:
         }
     }
 
+    // Header sizes are untrusted and later size allocations: keep the file part
+    // inside the file and the section inside the address space. Only SHT_NOBITS
+    // (.bss) may be larger than its file part.
+    void boundELFSection(SectionInfo& s) const {
+        s.fileSize = s.fileOffset < rawData_.size()
+            ? std::min<uint64_t>(s.fileSize, rawData_.size() - s.fileOffset) : 0;
+        if (s.type != 8) s.virtualSize = s.fileSize;
+        const uint64_t top = bitness_ == 32 ? UINT32_MAX : UINT64_MAX;
+        s.virtualSize = std::min(s.virtualSize, top - std::min(s.virtualAddress, top));
+        // Memory blocks count bytes in a signed 64-bit integer.
+        s.virtualSize = std::min<uint64_t>(s.virtualSize, INT64_MAX);
+    }
+
     void parseELF32() {
         uint32_t shoff = elf32(32);
         uint16_t shnum = elf16(48);
@@ -1257,6 +1471,7 @@ private:
             section.fileOffset = elf32(secOffset + 16);
             section.fileSize = elf32(secOffset + 20);
             section.virtualSize = section.fileSize;
+            boundELFSection(section);
 
             uint32_t flags = elf32(secOffset + 8);
             section.isReadable = (flags & 0x2) != 0;
@@ -1304,6 +1519,7 @@ private:
             section.fileOffset = elf64(secOffset + 24);
             section.fileSize = elf64(secOffset + 32);
             section.virtualSize = section.fileSize;
+            boundELFSection(section);
 
             uint64_t flags = elf64(secOffset + 8);
             section.isReadable = (flags & 0x2) != 0;
@@ -2014,7 +2230,8 @@ private:
     uint64_t phdrVaToFileOffset(uint64_t va) const {
         for (const auto& p : phdrs_) {
             if (p.type != 1) continue; // PT_LOAD
-            if (va >= p.vaddr && va - p.vaddr < p.filesz) {
+            if (va >= p.vaddr && va - p.vaddr < p.filesz && p.offset < rawData_.size() &&
+                va - p.vaddr < rawData_.size() - p.offset) {
                 return p.offset + (va - p.vaddr);
             }
         }
@@ -2151,7 +2368,6 @@ private:
     }
 
     void parseELFStripped() {
-        parseELFProgramHeaders();
         if (phdrs_.empty()) return;
 
         // PT_LOAD segments become memory sections so populateProgram maps the
@@ -2163,12 +2379,24 @@ private:
             sec.name = "seg_" + std::to_string(segIdx++);
             sec.virtualAddress = p.vaddr;
             sec.fileOffset = p.offset;
-            sec.fileSize = p.filesz;
-            sec.virtualSize = p.memsz;
+            sec.fileSize = std::min(p.filesz, p.memsz);
             sec.isReadable = (p.flags & 0x4) != 0;
             sec.isWritable = (p.flags & 0x2) != 0;
             sec.isExecutable = (p.flags & 0x1) != 0;
-            sections_.push_back(sec);
+            // The part beyond p_filesz has no file bytes: a section of its own,
+            // like .bss, so that a huge p_memsz cannot size an allocation.
+            SectionInfo zero = sec;
+            boundELFSection(sec);
+            if (sec.virtualSize != 0) sections_.push_back(sec);
+            if (p.memsz > p.filesz) {
+                zero.name += ".bss";
+                zero.type = 8;
+                zero.fileSize = 0;
+                zero.virtualAddress += p.filesz;
+                zero.virtualSize = p.memsz - p.filesz;
+                boundELFSection(zero);
+                sections_.push_back(zero);
+            }
         }
         if (sections_.empty()) return;
 
@@ -2280,6 +2508,7 @@ private:
             }
         }
         if (dynSymCount == 0) dynSymCount = maxSymIdx + 1;
+        dynSymCount = std::min(dynSymCount, (rawData_.size() - symOff) / tags.syment);
 
         std::vector<std::string> symNames(dynSymCount);
         for (uint64_t j = 0; j < dynSymCount; ++j) {
@@ -3954,6 +4183,10 @@ private:
     std::vector<uint8_t> rawData_;
     std::vector<SectionInfo> sections_;
     std::vector<ElfPhdr> phdrs_;
+    uint64_t elfImageEnd_ = 0;  // end of the highest PT_LOAD segment
+    uint64_t elfLoadBias_ = 0;  // current address minus link-time address
+    // (address, value) of every pointer the relocations write, by address.
+    std::vector<std::pair<uint64_t, uint64_t>> elfPointers_;
     std::vector<SymbolInfo> symbols_;
     std::vector<ImportInfo> imports_;
     std::vector<ExportInfo> exports_;

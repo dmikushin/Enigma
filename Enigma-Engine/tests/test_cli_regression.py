@@ -130,7 +130,27 @@ if os.path.exists(ldr_exe):
 else:
     print("  [SKIP] PE tests: enigma_test_loader.exe not found")
 
-# === 5. Error paths ===
+# === 5. ELF image base: -entry names the same function wherever the image is ===
+x64_dyn = bin_path("tests/corpus/x64_dyn.elf")          # shared object, base 0
+FIB = [r"\bfib\(int32_t param_1\)", r"fib\(param_1 \+ -1\)"]
+run_test("ELF-default-base", ["-entry", "14c0", "-max-func", "1", x64_dyn],
+         expect_in_stdout=FIB)
+run_test("ELF-base-0", ["-base", "0", "-entry", "14c0", "-max-func", "1", x64_dyn],
+         expect_in_stdout=FIB)
+run_test("ELF-base-100000", ["-base", "100000", "-entry", "1014c0", "-max-func", "1", x64_dyn],
+         expect_in_stdout=FIB)
+
+fixed_elf = bin_path("tests/corpus/aarch64_fib.elf")    # linked at 0x200000
+def elf_output(*args):
+    return subprocess.run([EXE_PATH, *args, fixed_elf],
+                          stdout=subprocess.PIPE, text=True, timeout=30).stdout
+
+if "fib(" in elf_output() and elf_output("-base", "200000") == elf_output():
+    print("  [PASS] ELF-own-base-is-identity"); tests_passed += 1
+else:
+    print("  [FAIL] ELF-own-base-is-identity"); tests_failed += 1
+
+# === 6. Error paths ===
 run_test("missing-binary", ["-base", "1000", "-entry", "1000",
          bin_path("nonexistent.bin")], expected_code=1,
          expect_in_stderr=[r"(Error|Exception|not found|failed|No such)"])
