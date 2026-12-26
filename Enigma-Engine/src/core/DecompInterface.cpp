@@ -10,6 +10,7 @@
 #include <ghidra/LanguageID.h>
 #include <ghidra/AddressSet.h>
 #include <ghidra/AnalysisBridge.h>
+#include <ghidra/CallSpacing.h>
 #include <ghidra/TrackedRegisterSeeder.h>
 #include <ghidra/TypeDatabase.h>
 #include <ghidra/ProgramDB.h>
@@ -38,122 +39,6 @@ namespace ghidra {
 
 static std::mutex s_initMutex;
 static bool s_libraryInitialized = false;
-
-static std::string stripMarkup(const std::string& xml) {
-    std::string s;
-    s.reserve(xml.size());
-    for (size_t i = 0; i < xml.size();) {
-        if (xml[i] == '<') {
-            size_t end = xml.find('>', i);
-            if (end == std::string::npos) break;
-            i = end + 1;
-        } else {
-            s += xml[i++];
-        }
-    }
-    return s;
-}
-
-static bool isKeywordPreceding(const std::string& raw, size_t i) {
-    if (i == 0) return false;
-    size_t start = i;
-    while (start > 0 && (std::isalnum(raw[start-1]) || raw[start-1] == '_')) start--;
-    if (start == i) return false;
-    size_t len = i - start;
-    if (len == 2 && raw[start] == 'i' && raw[start+1] == 'f') return true;
-    if (len == 3 && raw.compare(start, 3, "for") == 0) return true;
-    if (len == 4 && raw.compare(start, 4, "case") == 0) return true;
-    if (len == 2 && raw[start] == 'd' && raw[start+1] == 'o') return true;
-    if (len == 5) {
-        if (raw.compare(start, 5, "while") == 0) return true;
-        if (raw.compare(start, 5, "switch") == 0) return true;
-        if (raw.compare(start, 5, "sizeof") == 0) return true;
-    }
-    if (len == 6 && raw.compare(start, 6, "return") == 0) return true;
-    return false;
-}
-
-static std::string resolveStringRefsInMarkup(const std::string& markup,
-                                             ghidra::Memory* mem,
-                                             ghidra::AddressSpace* space,
-                                             uint64_t baseAddr) {
-    std::string s = markup;
-    // Match patterns like (char *)0xHEX — common string pointer args
-    // Also: (char const*)0xHEX, (const char *)0xHEX, (char const *)0xHEX
-    const char* patterns[] = {
-        "(char *)0x",
-        "(char const*)0x",
-        "(const char *)0x",
-        "(char const *)0x",
-    };
-    for (const char* prefix : patterns) {
-        size_t plen = std::strlen(prefix);
-        for (size_t pos = 0; (pos = s.find(prefix, pos)) != std::string::npos; ) {
-            size_t start = pos + plen;
-            size_t end = start;
-            while (end < s.size() && std::isxdigit(static_cast<unsigned char>(s[end])))
-                ++end;
-            if (end == start) { pos = end; continue; }
-            std::string hexStr = s.substr(start, end - start);
-            uint64_t addr = std::stoull(hexStr, nullptr, 16);
-            if (addr < baseAddr) { pos = end; continue; }
-            uint64_t delta = addr - baseAddr;
-            // Read null-terminated string, limit to 256 chars
-            std::string strContent;
-            bool printable = true;
-            for (uint64_t i = delta; i < delta + 256; ++i) {
-                uint8_t c = 0;
-                ghidra::Address readAddr(space, static_cast<int64_t>(i));
-                int n = 0;
-                try { n = mem->getBytes(readAddr, &c, 1); } catch (...) { break; }
-                if (n < 1 || c == 0) break;
-                if (c < 0x20 && c != '\t' && c != '\n' && c != '\r') { printable = false; break; }
-                strContent += static_cast<char>(c);
-            }
-            if (!printable || strContent.empty()) { pos = end; continue; }
-            // Build C string literal with escaping
-            std::string quoted = "\"";
-            for (char c : strContent) {
-                switch (c) {
-                case '\n': quoted += "\\n"; break;
-                case '\r': quoted += "\\r"; break;
-                case '\t': quoted += "\\t"; break;
-                case '\\': quoted += "\\\\"; break;
-                case '"':  quoted += "\\\""; break;
-                default:
-                    if (static_cast<unsigned char>(c) < 0x20) {
-                        char buf[8]; std::snprintf(buf, sizeof(buf), "\\x%02x", (unsigned char)c);
-                        quoted += buf;
-                    } else {
-                        quoted += c;
-                    }
-                }
-            }
-            quoted += '"';
-            s.replace(pos, end - pos, quoted);
-            pos = pos + quoted.size();
-        }
-    }
-    return s;
-}
-
-static std::string cleanCOutput(const std::string& raw) {
-    std::string s;
-    s.reserve(raw.size());
-    size_t i = 0;
-    while (i < raw.size()) {
-        if (raw[i] == '{' && i + 2 < raw.size() && raw[i+1] == '\n' && raw[i+2] == '\n') { s += "{\n"; i += 3; }
-        else if (i + 5 < raw.size() && raw.compare(i, 6, "(void)") == 0) { s += "()"; i += 6; }
-        else if (i + 7 < raw.size() && raw.compare(i, 8, "xunknown") == 0) { s += "undefined"; i += 8; }
-        else if (raw[i] == ' ' && i + 1 < raw.size() && raw[i+1] == '(' &&
-                 i > 0 && (std::isalnum(raw[i-1]) || raw[i-1] == '_' || raw[i-1] == ')') &&
-                 !isKeywordPreceding(raw, i)) {
-            s += '('; i += 2;
-        }
-        else { s += raw[i++]; }
-    }
-    return s;
-}
 
 static std::string findSleighDir() {
     if (const char* envPath = std::getenv("ENIGMA_SLEIGH_DIR")) {
@@ -597,11 +482,15 @@ struct DecompInterface::Impl {
             }
         }
 
-        std::ostringstream xmlStream;
+        std::ostringstream xmlStream, textStream;
         try {
-            arch->print->setOutputStream(&xmlStream);
-            arch->print->setMarkup(true);
             arch->print->setPackedOutput(false);
+            arch->print->setMarkup(true);
+            arch->print->setOutputStream(&xmlStream);
+            arch->print->docFunction(fd);
+            // The C text is printed as text: the markup escapes '<', '>' and '&'.
+            arch->print->setMarkup(false);
+            arch->print->setOutputStream(&textStream);
             arch->print->docFunction(fd);
         } catch (const std::exception& e) {
             if (monitor) monitor->setMessage("C code generation error: " + std::string(e.what()));
@@ -612,19 +501,8 @@ struct DecompInterface::Impl {
             results.decompiled = false;
             return results;
         }
-        std::string markup = xmlStream.str();
-        results.markupXml = markup;
-        // Resolve string literal references (char *)0xHEX -> "string"
-        uint64_t imgBase = program ? program->getImageBase().getOffset() : 0;
-        ghidra::Memory* mem = program ? program->getMemory() : nullptr;
-        ghidra::AddressSpace* defSpace = program
-            ? const_cast<ghidra::AddressSpace*>(
-                program->getAddressFactory()->getDefaultAddressSpace())
-            : nullptr;
-        if (mem && defSpace) {
-            markup = resolveStringRefsInMarkup(markup, mem, defSpace, imgBase);
-        }
-        results.cCode = cleanCOutput(stripMarkup(markup));
+        results.markupXml = xmlStream.str();
+        results.cCode = removeCallSpace(textStream.str());
 
         return results;
     }

@@ -466,21 +466,21 @@ def main():
 
         # ---- Before: no bridge ----
         print("  [1/3] Running without bridge...")
-        before_out = run_decompiler(exe_path, binary_path, ['-no-bridge', '-raw-types'])
+        before_out = run_decompiler(exe_path, binary_path, ['-no-bridge'])
         before_funcs = parse_output(before_out)
         before_stats = collect_stats(before_funcs)
         print(f"        {before_stats['func_count']} functions decompiled")
 
         # ---- Middle: functions/labels/ranges but no type bridge ----
         print("  [2/3] Running with function/label bridge, no type bridge...")
-        typeonly_out = run_decompiler(exe_path, binary_path, ['-no-type-bridge', '-raw-types'])
+        typeonly_out = run_decompiler(exe_path, binary_path, ['-no-type-bridge'])
         typeonly_funcs = parse_output(typeonly_out)
         typeonly_stats = collect_stats(typeonly_funcs)
         print(f"        {typeonly_stats['func_count']} functions decompiled")
 
         # ---- After: full bridge ----
         print("  [3/3] Running with full bridge...")
-        after_out = run_decompiler(exe_path, binary_path, ['-raw-types'])
+        after_out = run_decompiler(exe_path, binary_path, [])
         after_funcs = parse_output(after_out)
         after_stats = collect_stats(after_funcs)
         print(f"        {after_stats['func_count']} functions decompiled")
