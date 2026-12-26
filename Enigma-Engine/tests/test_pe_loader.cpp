@@ -256,6 +256,24 @@ static void testBounds() {
     held = mapPE(b);
     TEST("the sum of the sections is bounded", held >= 0 && held <= (256LL << 20) + 2 * 0x1000);
 
+    // A .bss that leaves 256 bytes of the budget, then a section with file bytes.
+    b = good;
+    b.resize(0x1000, 0);
+    putU16(b, 0x46, 2);
+    std::memcpy(b.data() + 0x148, ".bss", 5);
+    putU32(b, 0x150, (256u << 20) + 0x1000 - 0x100);
+    putU32(b, 0x158, 0);
+    std::memcpy(b.data() + 0x170, ".text", 5);
+    putU32(b, 0x178, 0x800);
+    putU32(b, 0x17C, 0x20000000);
+    putU32(b, 0x180, 0x800);
+    putU32(b, 0x184, 0x800);
+    putU32(b, 0xC8, 0);
+    blocks.clear();
+    held = mapPE(b, &blocks);
+    TEST("a large .bss does not take the memory of file bytes",
+         has(0x160000000, true) && held <= (256LL << 20) + 2 * 0x1000);
+
     // 4000 import descriptors that share one array of 3000 thunks.
     b = good;
     b.resize(0x200 + 0x20000, 0);

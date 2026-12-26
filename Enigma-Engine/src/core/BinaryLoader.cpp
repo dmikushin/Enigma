@@ -488,17 +488,20 @@ public:
             }
         }
 
-        // Memory a program may take: its file once, plus 256 MiB of zeros. Sections
-        // beyond that (a huge .bss, sections that overlap in a malformed file)
-        // become uninitialized blocks, which hold no bytes; a PE section keeps its
-        // file part, and only its zero tail becomes such a block.
-        uint64_t budget = rawData_.size() + (uint64_t{256} << 20);
+        // Memory a program may take. Zeros (.bss) and file bytes are counted apart,
+        // so that a huge .bss cannot take the place of code. In a sound file no byte
+        // is mapped much more than once; the 64 MiB allow for some overlap. What is
+        // beyond a limit becomes an uninitialized block, which holds no bytes.
+        uint64_t zeroBudget = uint64_t{256} << 20;
+        uint64_t fileBudget = rawData_.size() + (uint64_t{64} << 20);
         int unnamedCounter = 0;
         for (const auto& section : sections_) {
             if (section.virtualSize == 0) continue;
             if (formatName_ == "ELF" && !section.isAllocated && section.name.rfind(".debug_", 0) == 0 &&
                 section.fileOffset <= rawData_.size() &&
-                section.fileSize <= rawData_.size() - section.fileOffset) {
+                section.fileSize <= rawData_.size() - section.fileOffset &&
+                section.fileSize <= fileBudget) {
+                fileBudget -= section.fileSize;
                 auto first = rawData_.begin() + static_cast<std::ptrdiff_t>(section.fileOffset);
                 program->setDebugSection(section.name,
                     std::vector<uint8_t>(first, first + static_cast<std::ptrdiff_t>(section.fileSize)));
@@ -536,10 +539,14 @@ public:
             }
 
             Address startAddr(ramSpace, static_cast<int64_t>(section.virtualAddress));
-            uint64_t held = section.virtualSize;
-            if (held > budget) held = std::min(section.fileSize, section.virtualSize);
-            if (held > budget) held = 0;
-            budget -= held;
+            const uint64_t filePart = std::min(section.fileSize, section.virtualSize);
+            const uint64_t zeroPart = section.virtualSize - filePart;
+            uint64_t held = filePart <= fileBudget ? filePart : 0;
+            fileBudget -= held;
+            if (held == filePart && zeroPart <= zeroBudget) {
+                held += zeroPart;
+                zeroBudget -= zeroPart;
+            }
             std::vector<uint8_t> bytes = getBytes(section.virtualAddress, held);
             if (held > 0 && bytes.empty() && section.fileSize > 0 && section.fileOffset + section.fileSize <= rawData_.size()) {
                 bytes.assign(rawData_.begin() + static_cast<size_t>(section.fileOffset),

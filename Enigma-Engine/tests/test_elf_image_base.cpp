@@ -201,6 +201,27 @@ static void testSizes(const std::vector<uint8_t>& good) {
     TEST("NOBITS reads as zeros, not as the file bytes at its offset",
          u64(zeros) == 0 && u64(load(b, "elf_size_bss.tmp")->getBytes(0x2000, 8)) == 0);
 
+    auto debug = b;                      // 2000 .debug_ sections that are the whole file
+    const size_t table = debug.size();
+    debug.resize(table + 2000 * 64 + 2000 * 16, 0);
+    for (size_t i = 1; i < 2000; ++i) {
+        const size_t o = table + 64 * i, name = table + 2000 * 64 + 16 * i;
+        std::snprintf(reinterpret_cast<char*>(debug.data() + name), 16, ".debug_%zu", i);
+        put(debug, o, 16 * i, 4);
+        put(debug, o + 4, i == 1999 ? 3 : 1, 4);
+        put(debug, o + 24, i == 1999 ? table + 2000 * 64 : 0, 8);
+        put(debug, o + 32, i == 1999 ? 2000 * 16 : debug.size(), 8);
+    }
+    put(debug, 0x28, table, 8);
+    put(debug, 0x3C, 2000, 2);
+    put(debug, 0x3E, 1999, 2);
+    p = populate(debug, "elf_size_debug.tmp", ram);
+    size_t held = 0;
+    for (size_t i = 1; p && i < 2000; ++i)
+        held += p->getDebugSection(".debug_" + std::to_string(i)).size();
+    TEST("debug sections share the budget of the file bytes",
+         held >= debug.size() && held <= debug.size() + (64 << 20));
+
     // .tbss is only a template size: the section after it has the same address.
     auto tls = b;
     put(tls, dataHeader + 4, 1, 4);      // SHT_PROGBITS again
