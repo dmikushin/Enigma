@@ -170,6 +170,8 @@ target_link_libraries(decompiler PRIVATE ${CAPSTONE_LIBRARY} ZLIB::ZLIB)
 list(FILTER SOURCES EXCLUDE REGEX "/gui/")
 add_library(enigma_engine ${SOURCES} ${HEADERS})
 add_dependencies(enigma_engine flatbuffers_schemas)
+# ../api links both into a shared library
+set_target_properties(decompiler enigma_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Include directories are attached to the targets that compile against them:
 # capstone and flatbuffers headers appear in tool sources that link
 # enigma_engine, so those two are PUBLIC; sqlite3 and lmdb stay internal.
@@ -778,3 +780,6 @@ endif()
 
 # Single-function driver, its test and the install rules
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../driver ${CMAKE_BINARY_DIR}/driver)
+
+# The same as a library for other programs, its tests and the install rules
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../api ${CMAKE_BINARY_DIR}/api)

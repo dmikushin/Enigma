@@ -1,0 +1,85 @@
+// The C text of one function of an ELF file, from inside a C++ program.
+//
+//     enigma::Decompiler decompiler;                         // finds the SLEIGH specifications
+//     std::string c = decompiler.decompile("one.elf", 0x401000).c;
+//
+// Neither this header nor the library's exported symbols show the engine behind them.
+//
+// Initialization  The first Decompiler of a process loads the index of the specifications.
+//                 The directory it used serves the whole process: a later Decompiler that
+//                 names another one throws Error with ErrorCode::Specifications.
+// Reuse           A Decompiler keeps nothing between calls and serves any number of files.
+//                 An exception leaves it, and the library, usable.
+// Threads         Any thread may use any Decompiler, also a shared one. The engine's
+//                 analyzers have unprotected static state, so decompile() holds a mutex of
+//                 the process: calls run one at a time. Parallel work needs processes.
+// Ownership       Result and Error own copies of everything they hold.
+// Messages        The engine reports its progress on std::cerr. Nothing goes to std::cout.
+// Limits          A call cannot be cancelled and has no time limit. The analyzers run over
+//                 the whole file: give it a small ELF that holds the function and what it
+//                 refers to. Files that need more than 1 GiB of memory image are refused.
+#pragma once
+
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#define ENIGMA_API
+#else
+#define ENIGMA_API __attribute__((visibility("default")))
+#endif
+
+namespace enigma {
+
+enum class ErrorCode {
+    InvalidFile,     // missing, unreadable, damaged, not ELF, or too large in memory
+    InvalidAddress,  // not in executable memory of the file
+    Specifications,  // no usable SLEIGH specifications, or another directory is in use
+    Failed           // the engine could not analyze or decompile the function
+};
+
+// The only exception the library throws on purpose; what() names the file and the reason.
+class ENIGMA_API Error : public std::runtime_error {
+public:
+    Error(ErrorCode code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    ~Error() override;
+    ErrorCode code() const noexcept { return code_; }
+
+private:
+    ErrorCode code_;
+};
+
+struct Options {
+    // Directory of the SLEIGH specifications (*.ldefs, *.sla, ... or subdirectories with
+    // them). Empty: $ENIGMA_SLEIGH_DIR, else the installed ones next to the library, else
+    // those of the source tree the library was built from.
+    std::string specifications;
+};
+
+struct Diagnostic {
+    enum class Source {
+        Analysis,   // a message an analyzer logged about the file
+        Decompiler  // a warning; it is also a comment in the C text
+    };
+    Source source;
+    std::string message;
+};
+
+struct Result {
+    std::string c;       // the text enigma-decompile-one prints
+    std::string markup;  // the decompiler's XML the text was made from
+    std::vector<Diagnostic> diagnostics;
+};
+
+class ENIGMA_API Decompiler {
+public:
+    explicit Decompiler(const Options& options = {});
+
+    // `address` is where Enigma loads the function: for a file linked at fixed addresses,
+    // the address nm prints. A function is created there if the analysis finds none.
+    Result decompile(const std::string& elfPath, std::uint64_t address) const;
+};
+
+} // namespace enigma
