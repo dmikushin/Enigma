@@ -433,7 +433,7 @@ static void testBadSymbols() {
     b.resize(0x1800, 0);
     const size_t sym = 0x1600, str = 0x1700, table = 0x1400;
     put(b, 0x3C, 6, 2);
-    std::memcpy(b.data() + str, "\0a b\0outer\0inner\0next\0o\tbject\0huge", 35);
+    std::memcpy(b.data() + str, "\0a b\0outer\0inner\0next\0o\tbject\0huge\0alias", 41);
     auto add = [&](int i, uint32_t name, uint8_t info, uint64_t value, uint64_t size) {
         const size_t o = sym + 24 * static_cast<size_t>(i);
         put(b, o, name, 4); b[o + 4] = info; put(b, o + 6, 1, 2); put(b, o + 8, value, 8); put(b, o + 16, size, 8);
@@ -444,13 +444,14 @@ static void testBadSymbols() {
     add(4, 17, 0x12, 0x390, 0x100);       // next, larger than .text
     add(5, 22, 0x11, 0x2000, 8);          // object with a tab
     add(6, 30, 0x12, 0x391, uint64_t{1} << 63);  // huge
+    add(7, 35, 0x12, 0x38A, 4);           // alias of outer
     put(b, table + 4 * 64 + 4, 2, 4);     // SHT_SYMTAB
     put(b, table + 4 * 64 + 24, sym, 8);
-    put(b, table + 4 * 64 + 32, 7 * 24, 8);
+    put(b, table + 4 * 64 + 32, 8 * 24, 8);
     put(b, table + 4 * 64 + 40, 5, 4);
     put(b, table + 5 * 64 + 4, 3, 4);     // SHT_STRTAB
     put(b, table + 5 * 64 + 24, str, 8);
-    put(b, table + 5 * 64 + 32, 35, 8);
+    put(b, table + 5 * 64 + 32, 41, 8);
     put(b, 64 + 2 * 56, 1, 4);            // a third PT_LOAD maps the header at 2^64 - 1
     put(b, 64 + 2 * 56 + 8, 0, 8);
     put(b, 64 + 2 * 56 + 16, UINT64_MAX, 8);
@@ -466,7 +467,15 @@ static void testBadSymbols() {
     };
     TEST("whitespace in a function name is replaced", name(0x388) == "a_b");
     TEST("whitespace in a label is replaced", p && p->getSymbolTable()->hasSymbol(Address(ram, 0x2000)));
-    TEST("a function inside another one is skipped", name(0x38A) == "outer" && name(0x38C).empty());
+    auto labelled = [&](uint64_t va, const std::string& label) {
+        if (!p) return false;
+        for (auto* s : p->getSymbolTable()->getSymbols(Address(ram, va)))
+            if (s->getName() == label) return true;
+        return false;
+    };
+    TEST("a function inside another one is a label",
+         name(0x38A) == "outer" && name(0x38C).empty() && labelled(0x38C, "inner"));
+    TEST("a second name of a function is a label", labelled(0x38A, "alias") && !labelled(0x38A, "outer"));
     TEST("a size beyond the section is not taken for the extent",
          name(0x390) == "next" && name(0x391) == "huge");
 }
