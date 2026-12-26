@@ -98,7 +98,10 @@ bool ElfAnalyzer::added(Program* program, const AddressSetView& set, TaskMonitor
     if (!memory) return false;
 
     auto space = const_cast<AddressSpace*>(program->getAddressFactory()->getDefaultAddressSpace());
-    Address addr(space, 0);
+    // The loader maps the header at the image base; file offsets below are
+    // relative to it.
+    MemoryBlock* hdrBlock = memory->getBlock("ELF_HEADER");
+    Address addr = hdrBlock ? hdrBlock->getStart() : Address(space, 0);
 
     uint8_t ident[16] = {0};
     if (memory->getBytes(addr, ident, 16) != 16) return false;
@@ -198,7 +201,7 @@ bool ElfAnalyzer::added(Program* program, const AddressSetView& set, TaskMonitor
         if (resolvedPhdr) {
             for (uint16_t i = 0; i < e_phnum; i++) {
                 uint64_t phOff = e_phoff + i * e_phentsize;
-                Address phAddr(space, phOff);
+                Address phAddr = addr.add(phOff);
                 Data* phData = listing->createData(phAddr, resolvedPhdr);
                 if (phData) phData->setComment("Program Header #" + std::to_string(i));
                 symTable->createLabel(phAddr, "phdr_" + std::to_string(i), SourceType::ANALYSIS);
@@ -207,7 +210,10 @@ bool ElfAnalyzer::added(Program* program, const AddressSetView& set, TaskMonitor
     }
 
 std::vector<ElfSectionInfo> secs;
-    if (e_shnum > 0 && e_shnum < 1000 && e_shoff > 0) {
+    // The section header table is usually not mapped; at a base other than 0 its
+    // file offset must not be marked up in whatever the image has there.
+    const bool shdrsMapped = addr.getOffset() == 0 || hdrBlock->contains(addr.add(e_shoff));
+    if (e_shnum > 0 && e_shnum < 1000 && e_shoff > 0 && shdrsMapped) {
         std::vector<std::string> sectionNames(e_shnum);
         if (e_shstrndx > 0 && e_shstrndx < e_shnum) {
             uint64_t strtabOff = e_shoff + e_shstrndx * e_shentsize;
@@ -218,12 +224,12 @@ std::vector<ElfSectionInfo> secs;
             uint64_t strSize = readField(static_cast<int>(strtabOff + shSizeOff), is64Bit ? 8 : 4);
             if (strSize > 0 && strSize < 0x100000) {
                 std::vector<uint8_t> strData(static_cast<size_t>(strSize));
-                Address strAddr(space, strOff);
+                Address strAddr = addr.add(strOff);
                 if (memory->getBytes(strAddr, strData.data(), static_cast<int>(strSize)) == static_cast<int>(strSize)) {
                     for (uint16_t i = 0; i < e_shnum; i++) {
                         uint64_t shNameOff = e_shoff + i * e_shentsize;
                         uint32_t nameIdx = 0;
-                        if (memory->getBytes(Address(space, shNameOff), buf8, 4) == 4) {
+                        if (memory->getBytes(addr.add(shNameOff), buf8, 4) == 4) {
                             nameIdx = readU32(buf8, bigEndian);
                         }
                         if (nameIdx < strSize) {
@@ -264,7 +270,7 @@ std::vector<ElfSectionInfo> secs;
         if (resolvedShdr) {
             for (uint16_t i = 0; i < e_shnum; i++) {
                 uint64_t shOff = e_shoff + i * e_shentsize;
-                Address shAddr(space, shOff);
+                Address shAddr = addr.add(shOff);
                 Data* shData = listing->createData(shAddr, resolvedShdr);
                 std::string comment = "Section Header #" + std::to_string(i);
                 if (!sectionNames[i].empty()) comment += " (" + sectionNames[i] + ")";
@@ -280,7 +286,7 @@ if (shData) shData->setComment(comment);
         for (uint16_t i = 0; i < e_shnum; i++) {
             uint64_t shOff = e_shoff + i * e_shentsize;
             auto readSecField = [&](int off, int sz) -> uint64_t {
-                if (memory->getBytes(Address(space, shOff + off), sbuf, sz) != sz) return 0;
+                if (memory->getBytes(addr.add(shOff + off), sbuf, sz) != sz) return 0;
                 return (sz == 8) ? readU64(sbuf, bigEndian) : readU32(sbuf, bigEndian);
             };
             ElfSectionInfo s;
@@ -301,7 +307,7 @@ if (shData) shData->setComment(comment);
         if (s.size == 0 || s.size > 0x1000000) continue;
 
         std::vector<uint8_t> secData(static_cast<size_t>(s.size));
-        if (memory->getBytes(Address(space, s.off), secData.data(), static_cast<int>(s.size))
+        if (memory->getBytes(addr.add(s.off), secData.data(), static_cast<int>(s.size))
             != static_cast<int>(s.size)) {
             continue;
         }

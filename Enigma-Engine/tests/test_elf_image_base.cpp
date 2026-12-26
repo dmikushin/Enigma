@@ -22,6 +22,11 @@
 #include "ghidra/AddressSpace.h"
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/Memory.h"
+#include "ghidra/SymbolTable.h"
+#include "ghidra/ElfAnalyzer.h"
+#include "ghidra/TaskMonitor.h"
+#include "ghidra/MessageLog.h"
+#include "ghidra/AddressSet.h"
 
 int passed = 0, total = 0;
 #define TEST(n, x) do { total++; if(x){std::cout<<"[PASS] "<<n<<"\n"<<std::flush;passed++;}else{std::cout<<"[FAIL] "<<n<<"\n"<<std::flush;} } while(0)
@@ -243,6 +248,44 @@ static void testSymtabWrap() {
          load(b, "elf_symtab_wrap32.tmp")->getSymbols().empty());
 }
 
+// The ELF header is where a PT_LOAD segment maps file offset 0, up to the
+// first section, and nowhere else.
+static void testHeaderBlock() {
+    AddressSpace* ram = nullptr;
+    auto block = [&](ProgramDB& p, uint64_t va) { return p.getMemory()->getBlock(Address(ram, va)); };
+    auto isHeader = [&](ProgramDB& p, uint64_t va) {
+        auto* b = block(p, va);
+        uint8_t magic[4] = {0};
+        return b && b->getStart() == Address(ram, va) && b->getSize() == 0x388 &&
+               p.getMemory()->getBytes(Address(ram, va), magic, 4) == 4 &&
+               std::memcmp(magic, "\x7f" "ELF", 4) == 0;
+    };
+    ElfAnalyzer analyzer;
+    StubTaskMonitor monitor;
+    MessageLog log;
+
+    auto p = populate(buildELF(0, 3, 0x388), "elf_header_pie.tmp", ram);
+    TEST("base 0: header at 0", p && isHeader(*p, 0));
+
+    p = populate(buildELF(0x2305000, 2, 0), "elf_header_exec.tmp", ram);
+    TEST("base 0x2305000: header at the image base", p && isHeader(*p, 0x2305000));
+    TEST("base 0x2305000: nothing at address 0", p && !block(*p, 0) && !block(*p, 0x100));
+    TEST("ElfAnalyzer marks up the header at the image base",
+         p && analyzer.added(p.get(), AddressSet(), &monitor, log) &&
+         p->getSymbolTable()->hasSymbol(Address(ram, 0x2305000)) &&
+         p->getSymbolTable()->hasSymbol(Address(ram, 0x2305040)) &&
+         !p->getSymbolTable()->hasSymbol(Address(ram, 0)));
+
+    auto b = buildELF(0x2305000, 2, 0);
+    put(b, 64 + 8, 0x380, 8);            // the first segment starts after the headers
+    put(b, 64 + 16, 0x2305380, 8);
+    put(b, 64 + 32, 0x80, 8);
+    put(b, 64 + 40, 0x80, 8);
+    p = populate(b, "elf_header_unmapped.tmp", ram);
+    TEST("header outside every segment is not in memory",
+         p && !block(*p, 0) && !block(*p, 0x2305000) && block(*p, 0x2305388));
+}
+
 int main() {
     std::cout << "=== ELF Image Base Tests ===\n";
     const auto pieImage = buildELF(0, 3, 0x388);
@@ -259,6 +302,7 @@ int main() {
 
     testSizes(pieImage);
     testSymtabWrap();
+    testHeaderBlock();
 
     auto exec = load(buildELF(0x400000, 2, 0x400388), "elf_base_exec.tmp");
     checkImage("EXEC", *exec, 0x400000);
