@@ -1,5 +1,6 @@
 #include <ghidra/EnigmaPipeline.h>
 #include <ghidra/BinaryLoader.h>
+#include <ghidra/CallSpacing.h>
 #include <iostream>
 #include <string>
 #include <cstring>
@@ -60,7 +61,6 @@ static void printUsage(const char* prog) {
               << "  -no-crt       Do not suppress CRT/library function boundary\n"
               << "  -no-bridge    Skip all ProgramDB→decompiler bridging\n"
               << "  -no-type-bridge  Skip type bridge only\n"
-              << "  -raw-types    Preserve undefined1/2/4/8 (skip uintN_t normalization)\n"
               << "  -h             Print this help\n";
 }
 
@@ -167,99 +167,6 @@ public:
     void adjustVma(long adj) override { baseAddr_ += adj; }
     uintb getBase() const { return baseAddr_; }
 };
-
-// Post-process decompiler output for non-semantic formatting
-static std::string cleanOutput(const std::string& raw, bool skipTypeNorm = false) {
-    std::string s = raw;
-    
-    // 1. Strip extra blank lines after opening braces
-    {
-        for (size_t pos = 0; (pos = s.find("{\n\n", pos)) != std::string::npos; ) {
-            s.replace(pos, 3, "{\n");
-            pos += 2;
-        }
-    }
-
-    // 2. Replace (void) with () in parameter lists
-    {
-        for (size_t pos = 0; (pos = s.find("(void)", pos)) != std::string::npos; ) {
-            s.replace(pos, 6, "()");
-            pos += 2;
-        }
-    }
-
-    // 2b. Normalize " ()" -> "()" (remove space before empty parens)
-    {
-        for (size_t pos = 0; (pos = s.find(" ()", pos)) != std::string::npos; ) {
-            s.replace(pos, 3, "()");
-            pos += 2;
-        }
-    }
-
-    // 2c. Remove space before '(' in function calls: "func (arg)" -> "func(arg)"
-    {
-        for (size_t pos = 0; (pos = s.find(" (", pos)) != std::string::npos; ) {
-            if (pos > 0 && (std::isalnum(s[pos-1]) || s[pos-1] == '_' || s[pos-1] == ')')) {
-                size_t start = pos;
-                while (start > 0 && (std::isalnum(s[start-1]) || s[start-1] == '_')) start--;
-                std::string word = s.substr(start, pos - start);
-                if (word != "if" && word != "while" && word != "for" && word != "switch" &&
-                    word != "return" && word != "sizeof" && word != "case" && word != "do") {
-                    s.erase(pos, 1);
-                    continue;
-                }
-            }
-            pos += 2;
-        }
-    }
-
-    // 3. Strip noisy WARNING comments (e.g., "Globals starting with '_' overlap...")
-    {
-        for (size_t pos = 0; (pos = s.find("/* WARNING:", pos)) != std::string::npos; ) {
-            size_t end = s.find("*/", pos + 11);
-            if (end == std::string::npos) { pos += 11; continue; }
-            end += 2;
-            // Remove the warning line including its trailing newline
-            size_t lineEnd = s.find('\n', end);
-            if (lineEnd != std::string::npos && lineEnd == end - 1) {
-                // Warning is its own line, remove it entirely
-                size_t lineStart = (pos > 0) ? s.rfind('\n', pos - 1) : std::string::npos;
-                if (lineStart != std::string::npos && lineStart >= pos) lineStart = pos;
-                size_t removeEnd = lineEnd + 1;
-                if (lineStart == std::string::npos) {
-                    s.erase(pos, removeEnd - pos);
-                    pos = 0;
-                } else {
-                    s.erase(lineStart + 1, removeEnd - lineStart - 1);
-                    pos = lineStart + 1;
-                }
-            } else {
-                // Inline warning, just remove the comment
-                s.erase(pos, end - pos);
-            }
-        }
-    }
-
-    // 4. Normalize unknown-size types to standard C fixed-width types.
-    //    undefined1/2/4/8 become uint8_t/uint16_t/uint32_t/uint64_t.
-    //    Skipped when skipTypeNorm is true (for type audit purposes).
-    if (!skipTypeNorm) {
-        static const char* undefs[] = {"undefined8", "undefined4", "undefined2", "undefined1"};
-        static const char* fixed[]  = {"uint64_t",    "uint32_t",    "uint16_t",    "uint8_t"};
-        for (int i = 0; i < 4; ++i) {
-            size_t flen = std::strlen(undefs[i]);
-            size_t tlen = std::strlen(fixed[i]);
-            for (size_t pos = 0; (pos = s.find(undefs[i], pos)) != std::string::npos; ) {
-                s.replace(pos, flen, fixed[i]);
-                pos += tlen;
-            }
-        }
-    }
-
-    return s;
-}
-
-
 
 // Resolve string constant references in decompiler output.
 // Finds patterns like (char *)0xHEX in function arguments and replaces
@@ -529,7 +436,7 @@ int main(int argc, char** argv) {
     uint64_t baseAddr = 0x140001000;
     uint64_t entryPoint = 0;
     bool userSetLang = false, userSetBase = false, userSetEntry = false, showTiming = false;
-    bool noCrt = false, noBridge = false, noTypeBridge = false, rawTypes = false;
+    bool noCrt = false, noBridge = false, noTypeBridge = false;
     bool decompileAll = false;
     int64_t maxFuncs = 200;
 
@@ -556,8 +463,6 @@ int main(int argc, char** argv) {
             noBridge = true;
         } else if (std::strcmp(argv[i], "-no-type-bridge") == 0) {
             noTypeBridge = true;
-        } else if (std::strcmp(argv[i], "-raw-types") == 0) {
-            rawTypes = true;
         } else if (std::strcmp(argv[i], "-all") == 0) {
             decompileAll = true;
         } else {
@@ -917,9 +822,6 @@ int main(int argc, char** argv) {
             arch->defaultfp->setPrintInDecl(true);
 
         if (PrintC* pc = dynamic_cast<PrintC*>(arch->print)) {
-            pc->setInplaceOps(true);
-            pc->setBraceFormatFunction(Emit::next_line);
-            
             // Set symbol provider to decouple identity from presentation
             pc->setSymbolProvider([&symbolNames](const Address& addr) {
                 uint64_t off = addr.getOffset();
@@ -2132,9 +2034,9 @@ int main(int argc, char** argv) {
                   << "  total: " << totalMs << "ms  (" << allFds.size() << " functions)\n";
     }
 
-    std::string output = cleanOutput(resolveStringRefs(
+    std::string output = ghidra::removeCallSpace(resolveStringRefs(
         resolveFuncRefs(cStream.str(), symbolNames),
-        binaryData, baseAddr, detectedBase), rawTypes);
+        binaryData, baseAddr, detectedBase));
     if (!outputFile.empty()) {
         std::ofstream ofs(outputFile);
         if (!ofs) {

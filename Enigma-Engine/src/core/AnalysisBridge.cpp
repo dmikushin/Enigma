@@ -29,6 +29,7 @@
 #include <sleigh_arch.hh>
 #include <type.hh>
 
+#include <unordered_map>
 #include <unordered_set>
 
 namespace ghidra {
@@ -301,6 +302,16 @@ void AnalysisBridge::bridgeTypes() {
         "uint8", "uint16", "uint32", "uint64"
     };
 
+    static const std::unordered_map<std::string, ghidra_decompiler::type_metatype> pointerSizedTypedefs = {
+        {"size_t", ghidra_decompiler::TYPE_UINT}, {"ssize_t", ghidra_decompiler::TYPE_INT},
+        {"ptrdiff_t", ghidra_decompiler::TYPE_INT}, {"intptr_t", ghidra_decompiler::TYPE_INT},
+        {"uintptr_t", ghidra_decompiler::TYPE_UINT}, {"SIZE_T", ghidra_decompiler::TYPE_UINT},
+        {"DWORD_PTR", ghidra_decompiler::TYPE_UINT}, {"INT_PTR", ghidra_decompiler::TYPE_INT},
+        {"UINT_PTR", ghidra_decompiler::TYPE_UINT}, {"LONG_PTR", ghidra_decompiler::TYPE_INT},
+        {"ULONG_PTR", ghidra_decompiler::TYPE_UINT}, {"LPARAM", ghidra_decompiler::TYPE_INT},
+        {"WPARAM", ghidra_decompiler::TYPE_UINT}, {"LRESULT", ghidra_decompiler::TYPE_INT}
+    };
+
     // Bridge cache: ghidra type name -> decompiler Datatype
     // Used to avoid duplicates and resolve circular dependencies
     std::unordered_map<std::string, ghidra_decompiler::Datatype*> bridgeCache;
@@ -338,6 +349,10 @@ void AnalysisBridge::bridgeTypes() {
             // If base is the same as this typedef, avoid infinite recursion
             if (!baseDt || baseDt == dt) return nullptr;
             ghidra_decompiler::Datatype* baseDecomp = convert(baseDt);
+            // ApplyDataArchiveAnalyzer describes these by the "int"/"uint" of a 32-bit target
+            auto pointerSized = pointerSizedTypedefs.find(name);
+            if (pointerSized != pointerSizedTypedefs.end())
+                baseDecomp = tf->getBase(tf->getSizeOfPointer(), pointerSized->second);
             if (!baseDecomp) return nullptr;
             ghidra_decompiler::Datatype* result = tf->getTypedef(baseDecomp, name, 0, 0);
             bridgeCache[name] = result;

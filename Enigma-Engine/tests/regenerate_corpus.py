@@ -10,10 +10,11 @@ ENGINE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def find_exe():
     for d in ("build", "build-cmake"):
-        p = os.path.join(ENGINE_ROOT, d, "enigma_decompile_full.exe")
-        if os.path.exists(p):
-            return p
-    print("Error: enigma_decompile_full.exe not found"); sys.exit(1)
+        for name in ("enigma_decompile_full.exe", "enigma_decompile_full"):
+            p = os.path.join(ENGINE_ROOT, d, name)
+            if os.path.exists(p):
+                return p
+    print("Error: enigma_decompile_full not found"); sys.exit(1)
 
 EXE_PATH = find_exe()
 EXPECTED = os.path.join(ENGINE_ROOT, "tests", "corpus", "expected")
@@ -54,10 +55,10 @@ regen("avx.bin", ["-base", "1000", "-entry", "1000", corpus_bin("avx.bin")])
 regen("branch_test.bin", ["-base", "1000", "-entry", "1000", corpus_bin("branch_test.bin")])
 regen("call_test.bin", ["-base", "1000", "-entry", "1000", corpus_bin("call_test.bin")])
 
-for name in ("arm32_fib.elf", "mipsel_fib.elf", "ppc32_fib.elf"):
+for name in ("aarch64_fib.elf", "arm32_fib.elf", "mipsel_fib.elf", "ppc32_fib.elf"):
     regen(name, ["-max-func", "4", corpus_bin(name)], timeout=60)
 
-regen("large_x86_64.elf", ["-all", "-max-func", "50", corpus_bin("large_x86_64.elf")], timeout=120)
+regen("large_x86_64.elf", ["-all", "-max-func", "50", corpus_bin("large_x86_64.elf")], timeout=240)
 
 # Dynamically-linked AArch64 PIE: PLT/GOT imports resolved via ELF relocations.
 regen("aarch64_pie_dyn.elf", ["-all", "-max-func", "50", corpus_bin("aarch64_pie_dyn.elf")], timeout=120)
