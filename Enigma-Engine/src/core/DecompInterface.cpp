@@ -478,9 +478,9 @@ struct DecompInterface::Impl {
 
         std::ostringstream xmlStream, textStream;
         try {
-            arch->print->setPackedOutput(false);
             arch->print->setMarkup(true);
             arch->print->setOutputStream(&xmlStream);
+            arch->print->setPackedOutput(false);
             arch->print->docFunction(fd);
             // The C text is printed as text: the markup escapes '<', '>' and '&'.
             arch->print->setMarkup(false);

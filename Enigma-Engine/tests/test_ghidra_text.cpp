@@ -41,13 +41,25 @@ int main() {
         if (symbol.name == "fib" && symbol.isFunction && symbol.address != 0) fib = symbol.address;
     ghidra::DecompInterface decompiler;
     check("decompiler opened", decompiler.openProgram(&program));
-    const std::string text =
-        decompiler.decompileFunction(ghidra::Address(&ram, static_cast<int64_t>(fib)), nullptr).cCode;
+    const ghidra::Address entry(&ram, static_cast<int64_t>(fib));
+    const ghidra::DecompileResults results = decompiler.decompileFunction(entry, nullptr);
+    const std::string& text = results.cCode;
     std::cout << text << "\n";
     auto has = [&text](const char* part) { return text.find(part) != std::string::npos; };
     check("comparison is not escaped", has(" < ") && !has("&lt;"));
     check("variables have Ghidra's names", has("iVar1") && !has("v_1"));
     check("int is spelled int", has("\n  int iVar1;") && !has("int32_t"));
     check("function brace on its own line, body indented by two", has(")\n\n{\n  int"));
+
+    // The GUI and the driver parse markupXml as XML; the decompiler's default encoding is binary.
+    auto isXml = [](const std::string& markup) {
+        const size_t first = markup.find_first_not_of(" \n"), last = markup.find_last_not_of(" \n");
+        const std::string open = "<function", close = "</function>";
+        return first != std::string::npos && markup.compare(first, open.size(), open) == 0 &&
+               last + 1 >= close.size() && markup.compare(last + 1 - close.size(), close.size(), close) == 0;
+    };
+    check("markup is XML", isXml(results.markupXml));
+    check("markup is XML when a function is decompiled again",
+          isXml(decompiler.decompileFunction(entry, nullptr).markupXml));
     return failures != 0;
 }
