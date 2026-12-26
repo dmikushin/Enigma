@@ -523,6 +523,9 @@ int4 xml_parse(istream &i,ContentHandler *hand,int4 dbg)
 #if YYDEBUG
   yydebug = dbg;
 #endif
+  // The generated parser keeps its state in global variables: one parse at a time
+  static std::mutex parserLock;
+  std::lock_guard<std::mutex> lock(parserLock);
   global_scan = new XmlScan(i);
   handler = hand;
   handler->startDocument();

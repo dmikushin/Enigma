@@ -41,12 +41,12 @@ OpToken PrintC::binary_minus = { "-", "", 2, 50, false, OpToken::binary, 1, 4, (
 OpToken PrintC::shift_left = { "<<", "", 2, 46, false, OpToken::binary, 1, 0, (OpToken *)0 };
 OpToken PrintC::shift_right = { ">>", "", 2, 46, false, OpToken::binary, 1, 0, (OpToken *)0 };
 OpToken PrintC::shift_sright = { ">>", "", 2, 46, false, OpToken::binary, 1, 0, (OpToken *)0 };
-OpToken PrintC::less_than = { "<", "", 2, 42, false, OpToken::binary, 1, 4, (OpToken *)0 };
-OpToken PrintC::less_equal = { "<=", "", 2, 42, false, OpToken::binary, 1, 4, (OpToken *)0 };
-OpToken PrintC::greater_than = { ">", "", 2, 42, false, OpToken::binary, 1, 4, (OpToken *)0 };
-OpToken PrintC::greater_equal = { ">=", "", 2, 42, false, OpToken::binary, 1, 4, (OpToken *)0 };
-OpToken PrintC::equal = { "==", "", 2, 38, false, OpToken::binary, 1, 4, (OpToken *)0 };
-OpToken PrintC::not_equal = { "!=", "", 2, 38, false, OpToken::binary, 1, 4, (OpToken *)0 };
+OpToken PrintC::less_than = { "<", "", 2, 42, false, OpToken::binary, 1, 4, &PrintC::greater_equal };
+OpToken PrintC::less_equal = { "<=", "", 2, 42, false, OpToken::binary, 1, 4, &PrintC::greater_than };
+OpToken PrintC::greater_than = { ">", "", 2, 42, false, OpToken::binary, 1, 4, &PrintC::less_equal };
+OpToken PrintC::greater_equal = { ">=", "", 2, 42, false, OpToken::binary, 1, 4, &PrintC::less_than };
+OpToken PrintC::equal = { "==", "", 2, 38, false, OpToken::binary, 1, 4, &PrintC::not_equal };
+OpToken PrintC::not_equal = { "!=", "", 2, 38, false, OpToken::binary, 1, 4, &PrintC::equal };
 OpToken PrintC::bitwise_and = { "&", "", 2, 34, true, OpToken::binary, 1, 4, (OpToken *)0 };
 OpToken PrintC::bitwise_xor = { "^", "", 2, 30, true, OpToken::binary, 1, 4, (OpToken *)0 };
 OpToken PrintC::bitwise_or = { "|", "", 2, 26, true, OpToken::binary, 1, 4, (OpToken *)0 };
@@ -125,14 +125,6 @@ PrintC::PrintC(Architecture *g,const string &nm) : PrintLanguage(g,nm)
 {
   nullToken = "NULL";
   
-  // Set the flip tokens
-  less_than.negate = &greater_equal;
-  less_equal.negate = &greater_than;
-  greater_than.negate = &less_equal;
-  greater_equal.negate = &less_than;
-  equal.negate = &not_equal;
-  not_equal.negate = &equal;
-
   castStrategy = new CastStrategyC();
   resetDefaultsPrintC();
 }

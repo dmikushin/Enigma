@@ -1340,6 +1340,9 @@ bool CParse::runParse(uint4 doctype)
   default:
     throw LowlevelError("Bad document type");
   }
+  // The generated parser keeps its state in global variables: one parse at a time
+  static std::mutex parserLock;
+  std::lock_guard<std::mutex> lock(parserLock);
   parse = this;			// Setup global object for yyparse
   int4 res = yyparse();
   if (res != 0) {

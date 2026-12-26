@@ -265,6 +265,15 @@ target_compile_definitions(enigma_test_decompile_analysis PRIVATE
 enigma_apply_warning_policy(enigma_test_decompile_analysis)
 add_test(NAME enigma_test_decompile_analysis COMMAND enigma_test_decompile_analysis)
 
+find_package(Threads REQUIRED)
+add_executable(enigma_test_translator_lifetime tests/test_translator_lifetime.cpp)
+target_link_libraries(enigma_test_translator_lifetime PRIVATE enigma_engine Threads::Threads)
+target_include_directories(enigma_test_translator_lifetime SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/src/decompiler)
+target_compile_definitions(enigma_test_translator_lifetime PRIVATE
+    ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}" ENIGMA_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+enigma_apply_warning_policy(enigma_test_translator_lifetime)
+add_test(NAME enigma_test_translator_lifetime COMMAND enigma_test_translator_lifetime)
+
 add_executable(enigma_test_pe_imports tests/test_pe_imports.cpp)
 target_link_libraries(enigma_test_pe_imports PRIVATE enigma_engine)
 target_compile_definitions(enigma_test_pe_imports PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}"

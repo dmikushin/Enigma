@@ -114,6 +114,8 @@ class SleighArchitecture : public Architecture {
   static std::mutex translatorLock;			///< Guards \b idleTranslators
   std::unique_ptr<Sleigh> reusedTranslator;			///< Idle translator taken for \b this, until buildTranslator()
   static vector<LanguageDescription> description;	///< List of languages we know about
+  static FileManage specpaths;				///< Known directories that contain .ldefs files.
+  static std::mutex specLock;				///< Guards \b description (constant once filled) and \b specpaths
   int4 languageindex;					///< Index (within LanguageDescription array) of the active language
   string filename;					///< Name of active load-image file
   string target;					///< The \e language \e id of the active load-image
@@ -153,7 +155,7 @@ public:
   static void scanForSleighDirectories(const string &rootpath);
   static const vector<LanguageDescription> &getDescriptions(void);	///< Get list of all known language descriptions
   static void shutdown(void);					///< Shutdown all Translate objects and free global resources.
-  static FileManage specpaths;					///< Known directories that contain .ldefs files.
+  static void addSpecDirectory(const string &path);		///< Add a directory that contains .ldefs files.
 };
 
 } // End namespace ghidra_decompiler

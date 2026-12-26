@@ -18,6 +18,7 @@
 #ifndef __XML_HH__
 #define __XML_HH__
 
+#include <mutex>
 #include "types.h"
 #include <fstream>
 #include <iomanip>

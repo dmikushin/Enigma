@@ -16,6 +16,7 @@
 #ifndef __GRAMMAR_HH__
 #define __GRAMMAR_HH__
 
+#include <mutex>
 #include "funcdata.hh"
 
 namespace ghidra_decompiler {

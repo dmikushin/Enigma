@@ -17,6 +17,7 @@
 #include "ghidra/Memory.h"
 #include "ghidra/Msg.h"
 #include "ghidra/AnalysisBridge.h"
+#include "ghidra/DecompInterface.h"
 
 #include <libdecomp.hh>
 #include <sleigh_arch.hh>
@@ -37,76 +38,6 @@ using namespace ghidra_decompiler;
 namespace ghidra {
 
 namespace {
-
-#ifndef ENIGMA_SLEIGH_DIR
-#define ENIGMA_SLEIGH_DIR ""
-#endif
-
-bool hasLanguageDefinition(const std::filesystem::path& dir) {
-    std::error_code ec;
-    if (!std::filesystem::is_directory(dir, ec)) {
-        return false;
-    }
-
-    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-        if (!ec && entry.is_regular_file(ec) && entry.path().extension() == ".ldefs") {
-            return true;
-        }
-    }
-    return false;
-}
-
-std::vector<std::filesystem::path> getSleighCandidates() {
-    std::vector<std::filesystem::path> candidates;
-
-    if (const char* envPath = std::getenv("ENIGMA_SLEIGH_DIR")) {
-        if (*envPath != '\0') {
-            candidates.emplace_back(envPath);
-        }
-    }
-
-    if (std::string compilePath = ENIGMA_SLEIGH_DIR; !compilePath.empty()) {
-        candidates.emplace_back(compilePath);
-    }
-
-    std::error_code ec;
-    auto cwdSleigh = std::filesystem::current_path(ec) / "sleigh";
-    if (!ec) {
-        candidates.emplace_back(cwdSleigh);
-    }
-
-    return candidates;
-}
-
-std::string registerSleighSpecs() {
-    for (const auto& root : getSleighCandidates()) {
-        std::error_code ec;
-        if (!std::filesystem::is_directory(root, ec)) {
-            continue;
-        }
-
-        if (hasLanguageDefinition(root)) {
-            ghidra_decompiler::SleighArchitecture::scanForSleighDirectories(root.string());
-        }
-
-        bool registeredAny = hasLanguageDefinition(root);
-        for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
-            if (ec) {
-                break;
-            }
-            if (entry.is_directory(ec) && hasLanguageDefinition(entry.path())) {
-                ghidra_decompiler::SleighArchitecture::scanForSleighDirectories(entry.path().string());
-                registeredAny = true;
-            }
-        }
-
-        if (registeredAny) {
-            return root.string();
-        }
-    }
-
-    return {};
-}
 
 std::string resolveLanguageId(ProgramDB* program) {
     if (program) {
@@ -198,13 +129,7 @@ public:
         ss << "PrintJava: " << (uintptr_t)&ghidra_decompiler::PrintJavaCapability::printJavaCapability << "\n";
         (void)ss.str();
 
-        // Initialize the decompiler library
-        ghidra_decompiler::AttributeId::initialize();
-        ghidra_decompiler::ElementId::initialize();
-        ghidra_decompiler::CapabilityPoint::initializeAll();
-        ghidra_decompiler::ArchitectureCapability::sortCapabilities();
-
-        sleighHome_ = registerSleighSpecs();
+        if (!DecompInterface::initializeLibrary()) return false;
 
         // Create loader
         loader_ = std::make_unique<LoadImageEnigma>(program, "enigma_program");

@@ -38,7 +38,7 @@ void startDecompilerLibrary(const vector<string> &extrapaths)
   ArchitectureCapability::sortCapabilities();
 
   for(uint4 i=0;i<extrapaths.size();++i)
-    SleighArchitecture::specpaths.addDir2Path(extrapaths[i]);
+    SleighArchitecture::addSpecDirectory(extrapaths[i]);
 }
 
 void startDecompilerLibrary(const char *sleighhome,const vector<string> &extrapaths)
@@ -53,7 +53,7 @@ void startDecompilerLibrary(const char *sleighhome,const vector<string> &extrapa
     SleighArchitecture::scanForSleighDirectories(sleighhome);
 
   for(uint4 i=0;i<extrapaths.size();++i)
-    SleighArchitecture::specpaths.addDir2Path(extrapaths[i]);
+    SleighArchitecture::addSpecDirectory(extrapaths[i]);
 }
 
 void shutdownDecompilerLibrary(void)

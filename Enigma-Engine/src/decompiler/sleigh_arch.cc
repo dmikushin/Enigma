@@ -38,6 +38,7 @@ std::mutex SleighArchitecture::translatorLock;
 vector<LanguageDescription> SleighArchitecture::description;
 
 FileManage SleighArchitecture::specpaths; // Global specfile manager
+std::mutex SleighArchitecture::specLock;
 
 /// Parse file attributes from a \<compiler> element
 /// \param decoder is the stream decoder
@@ -351,6 +352,7 @@ void SleighArchitecture::resolveArchitecture(void)
   archid = normalizeArchitecture(archid);
   string baseid = archid.substr(0,archid.rfind(':'));
   int4 i;
+  std::lock_guard<std::mutex> lock(specLock);
   languageindex = -1;
   for(i=0;i<description.size();++i) {
     if (description[i].getId() == baseid) {
@@ -377,13 +379,15 @@ void SleighArchitecture::buildSpecFile(DocumentStorage &store)
   string compilerfile;
   string slafile;
   
-  specpaths.findFile(processorfile,language.getProcessorSpec());
-  specpaths.findFile(compilerfile,compilertag.getSpec());
-  if (!language_reuse) {
-    specpaths.findFile(slafile,language.getSlaFile());
-    if (slafile.empty())
-      throw SleighError("Could not find .sla file for " + archid);
+  {
+    std::lock_guard<std::mutex> lock(specLock);
+    specpaths.findFile(processorfile,language.getProcessorSpec());
+    specpaths.findFile(compilerfile,compilertag.getSpec());
+    if (!language_reuse)
+      specpaths.findFile(slafile,language.getSlaFile());
   }
+  if (!language_reuse && slafile.empty())
+    throw SleighError("Could not find .sla file for " + archid);
   
   try {
     Document *doc = store.openDocument(processorfile);
@@ -465,6 +469,7 @@ SleighArchitecture::SleighArchitecture(const string &fname,const string &targ,os
 void SleighArchitecture::collectSpecFiles(ostream &errs)
 
 {
+  std::lock_guard<std::mutex> lock(specLock);
   if (!description.empty()) return; // Have we already collected before
 
   vector<string> testspecs;
@@ -621,7 +626,15 @@ void SleighArchitecture::scanForSleighDirectories(const string &rootpath)
     languagesubdirs.push_back( rootpath );
 
   for(uint4 i=0;i<languagesubdirs.size();++i)
-    specpaths.addDir2Path(languagesubdirs[i]);
+    addSpecDirectory(languagesubdirs[i]);
+}
+
+/// \param path is the directory to add
+void SleighArchitecture::addSpecDirectory(const string &path)
+
+{
+  std::lock_guard<std::mutex> lock(specLock);
+  specpaths.addDir2Path(path);
 }
 
 /// Parse all .ldef files and a return the list of all LanguageDescription objects

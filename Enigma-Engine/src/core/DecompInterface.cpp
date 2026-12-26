@@ -141,10 +141,7 @@ struct DecompInterface::Impl {
     Impl() : program(nullptr), loader(nullptr), archInitialized(false) {}
 
     bool setup(Program* prog) {
-        if (!s_libraryInitialized) {
-            if (!DecompInterface::initializeLibrary())
-                return false;
-        }
+        if (!DecompInterface::initializeLibrary()) return false;
 
         program = prog;
         if (!program || !program->getMemory()) return false;
