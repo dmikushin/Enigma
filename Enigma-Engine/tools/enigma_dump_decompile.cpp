@@ -5,10 +5,14 @@
 /// writes <out_dir>/<entryhex>.c for every requested entry (all functions when
 /// none is given) and <out_dir>/facts with what the analyzers left in the
 /// program: function bodies, no-return flags and memory references.
-/// Usage: enigma_dump_decompile <binary> <out_dir> [entryhex...]
+/// Usage: enigma_dump_decompile <binary> <out_dir> [-members <file>] [entryhex...]
+/// <file> lists the entries (hex, one per line) of functions that take `this`,
+/// which a mangled name does not say.
 
+#include <ghidra/AutoAnalysisManager.h>
 #include <ghidra/BinaryLoader.h>
 #include <ghidra/DecompInterface.h>
+#include <ghidra/DemangledSignatureAnalyzer.h>
 #include <ghidra/Function.h>
 #include <ghidra/FunctionIterator.h>
 #include <ghidra/FunctionManager.h>
@@ -18,6 +22,7 @@
 #include <ghidra/ProgramDB.h>
 #include <ghidra/Reference.h>
 #include <ghidra/ReferenceManager.h>
+#include <ghidra/TaskMonitor.h>
 
 #include <cctype>
 #include <filesystem>
@@ -61,8 +66,18 @@ static std::string layout(const std::string& code) {
 
 int main(int argc, char* argv[]) {
     if (argc < 3) {
-        std::cerr << "Usage: enigma_dump_decompile <binary> <out_dir> [entryhex...]\n";
+        std::cerr << "Usage: enigma_dump_decompile <binary> <out_dir> [-members <file>] [entryhex...]\n";
         return 1;
+    }
+    int firstEntry = 3;
+    std::ifstream members;
+    if (argc > 4 && std::string(argv[3]) == "-members") {
+        members.open(argv[4]);
+        if (!members) {
+            std::cerr << "enigma_dump_decompile: cannot read " << argv[4] << "\n";
+            return 1;
+        }
+        firstEntry = 5;
     }
     auto loader = createLoader();
     if (!loader || !loader->load(argv[1])) {
@@ -82,6 +97,14 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    AutoAnalysisManager analysis(&prog);
+    analysis.initializeDefaultAnalyzers();
+    analysis.analyze(&getDummyMonitor());
+    for (std::string line; std::getline(members, line);) {
+        Address at(&ram, static_cast<int64_t>(std::stoull(line, nullptr, 16)));
+        DemangledSignatureAnalyzer::apply(&prog, prog.getFunctionManager()->getFunctionAt(at), true);
+    }
+
     DecompInterface decomp;
     if (!decomp.openProgram(&prog)) {
         std::cerr << "enigma_dump_decompile: DecompInterface::openProgram failed\n";
@@ -89,7 +112,7 @@ int main(int argc, char* argv[]) {
     }
 
     std::vector<uint64_t> entries;
-    for (int i = 3; i < argc; ++i) entries.push_back(std::stoull(argv[i], nullptr, 16));
+    for (int i = firstEntry; i < argc; ++i) entries.push_back(std::stoull(argv[i], nullptr, 16));
     std::ofstream facts(outDir / "facts");
     facts << std::hex;
     bool all = entries.empty();

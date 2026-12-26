@@ -9886,7 +9886,7 @@ int main() {
         ghidra::AutoAnalysisManager aam(&prog);
         aam.initializeDefaultAnalyzers();
         auto aamCount = aam.getAnalyzers().size();
-        TEST("W112.AAM.analyzers.count", aamCount == 141);
+        TEST("W112.AAM.analyzers.count", aamCount == 142);
         {
             auto allAnalyzers = aam.getAnalyzers();
             bool hasFuncDiscover = false, hasImportThunk = false, hasSubRef = false;

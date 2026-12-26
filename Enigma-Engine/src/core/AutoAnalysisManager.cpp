@@ -27,6 +27,7 @@
 #include <ghidra/EmbeddedMediaAnalyzer.h>
 #include <iostream>
 #include <ghidra/DWARFAnalyzer.h>
+#include <ghidra/DemangledSignatureAnalyzer.h>
 #include <ghidra/ApplyDataArchiveAnalyzer.h>
 #include <ghidra/AggressiveInstructionFinderAnalyzer.h>
 #include <ghidra/CallFixupAnalyzer.h>
@@ -253,6 +254,7 @@ void AutoAnalysisManager::initializeDefaultAnalyzers() {
     registerAnalyzer(std::make_unique<SharedReturnJumpAnalyzer>());
     registerAnalyzer(std::make_unique<EmbeddedMediaAnalyzer>());
     registerAnalyzer(std::make_unique<DWARFAnalyzer>());
+    registerAnalyzer(std::make_unique<DemangledSignatureAnalyzer>());
     registerAnalyzer(std::make_unique<ApplyDataArchiveAnalyzer>());
     registerAnalyzer(std::make_unique<AggressiveInstructionFinderAnalyzer>());
     registerAnalyzer(std::make_unique<CallFixupAnalyzer>());
