@@ -205,14 +205,16 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 255; ++i)
         table += little(static_cast<int64_t>(codeAddress + 0x18 + 6 * (i % 3)) - static_cast<int64_t>(tableAddress));
     run("whole_jump_table", {{codeAddress, jump, true}, ret, {tableAddress, table, false}}, "unused",
-        {{"switch", "0x21"}, {"Treating indirect jump as call"}});
+        {{"switch", "0x21"}, {"Treating indirect jump as call", "halt_baddata"}});
     checkAdapter("whole_jump_table", work + "/whole_jump_table.elf",
                  {{"switch", "0x21"}, {"Treating indirect jump as call", "halt_baddata"}});
     // The code admits 255 entries, the file holds three.
     run("cut_off_jump_table", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 12), false}}, "unused",
-        {{"Could not emulate address calculation", "Treating indirect jump as call"}, {"halt_baddata"}});
+        {{"* 4 + 0x403000) + 0x403000)", "return 0;", "Could not emulate address calculation",
+          "Treating indirect jump as call"}, {"switch", "halt_baddata"}});
     checkAdapter("cut_off_jump_table", work + "/cut_off_jump_table.elf",
-                 {{}, {"Could not emulate address calculation", "Treating indirect jump as call", "halt_baddata", "switch"}});
+                 {{"* 4 + 0x403000) + 0x403000)", "return 0;"},
+                  {"Could not emulate address calculation", "Treating indirect jump as call", "halt_baddata", "switch"}});
 
     // A case jumps to another function, and the symbol of this one has no size.
     std::string tail = jump;
@@ -298,9 +300,11 @@ int main(int argc, char** argv) {
 
     // The code admits four entries, the file holds three and a half.
     run("cut_off_table_entry", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 14), false}}, "unused",
-        {{"Could not emulate address calculation", "Treating indirect jump as call"}, {"switch", "halt_baddata"}});
+        {{"* 4 + 0x403000) + 0x403000)", "return 0;", "Could not emulate address calculation",
+          "Treating indirect jump as call"}, {"switch", "halt_baddata"}});
     checkAdapter("cut_off_table_entry", work + "/cut_off_table_entry.elf",
-                 {{}, {"Could not emulate address calculation", "Treating indirect jump as call", "switch", "halt_baddata"}});
+                 {{"* 4 + 0x403000) + 0x403000)", "return 0;"},
+                  {"Could not emulate address calculation", "Treating indirect jump as call", "switch", "halt_baddata"}});
 
     // The bytes exist, but in two adjacent memory blocks: nothing is missing.
     const std::string call42 = callStub + "\xb8" + little(42) + "\xc3";
