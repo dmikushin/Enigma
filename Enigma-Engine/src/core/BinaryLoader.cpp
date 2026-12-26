@@ -390,8 +390,11 @@ public:
         }
         if (!ramSpace) return false;
 
-        // Map ELF header + program/section header tables at file offsets (address 0)
-        // so format analyzers can read and mark up the header structures.
+        // Map the ELF header and the header tables where the image has them: at
+        // the segment that maps file offset 0, i.e. the image base. Bytes that no
+        // segment maps stay out of memory, as in Ghidra: at address 0 of an image
+        // with another base they would be read as the target of null pointers.
+        // Without program headers there is no layout; then use file offsets.
         if (formatName_ == "ELF" && rawData_.size() >= 64) {
             bool is64 = (rawData_[4] == 2);
             auto rdU16 = [&](size_t off) -> uint16_t {
@@ -427,19 +430,24 @@ public:
             // blocks make getBlock() return the read-only header block for
             // section writes ("Writing is not allowed"). Mirrors the PE path,
             // which already clips to the first section (hdrSize above).
-            uint64_t firstAllocStart = UINT64_MAX;
+            uint64_t hdrVa = 0;
+            uint64_t hdrSize = phdrs_.empty() ? hdrEnd : 0;
+            for (const auto& p : phdrs_) {
+                if (p.type != 1 || p.offset != 0 || p.filesz == 0) continue; // PT_LOAD
+                hdrVa = p.vaddr;
+                hdrSize = std::min(hdrEnd, p.filesz);
+                break;
+            }
             for (const auto& section : sections_) {
                 if (section.virtualSize == 0 || !section.isAllocated) continue;
-                if (section.virtualAddress < firstAllocStart)
-                    firstAllocStart = section.virtualAddress;
+                if (section.virtualAddress + section.virtualSize <= hdrVa) continue;
+                hdrSize = std::min(hdrSize, section.virtualAddress > hdrVa
+                                                ? section.virtualAddress - hdrVa : 0);
             }
-            uint64_t hdrSize = hdrEnd;
-            if (firstAllocStart != UINT64_MAX && firstAllocStart < hdrSize)
-                hdrSize = firstAllocStart;
             if (hdrSize > 64) {
                 std::vector<uint8_t> hdrBytes(rawData_.begin(),
                                               rawData_.begin() + static_cast<std::ptrdiff_t>(hdrSize));
-                Address hdrAddr(ramSpace, 0);
+                Address hdrAddr(ramSpace, static_cast<int64_t>(hdrVa));
                 auto* hdrBlock = mem->createInitializedBlock(
                     "ELF_HEADER", hdrAddr, static_cast<long long>(hdrBytes.size()), false);
                 if (hdrBlock) {
