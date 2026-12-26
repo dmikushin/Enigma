@@ -566,7 +566,14 @@ static void testSharedFileParts() {
         put(b, o + 4, 1, 4); put(b, o + 8, flags, 8);
         put(b, o + 16, va, 8); put(b, o + 24, off, 8); put(b, o + 32, size, 8);
     };
-    for (size_t i = 1; i <= 2000; ++i) shdr(i, 2, i << 24, 0, b.size());
+    // The last 1700 are beyond the copy limit. Two of them are writable, and a
+    // RELATIVE relocation points into each.
+    const uint64_t other = uint64_t{1999} << 24, shared = uint64_t{2000} << 24;
+    for (size_t i = 1; i <= 2000; ++i) shdr(i, i >= 1999 ? 3 : 2, i << 24, 0, b.size());
+    put(b, 0x11A0, shared + 0x600, 8);
+    put(b, 0x11B8, other + 0x600, 8);
+    put(b, 0x11B8 + 8, 8, 8);
+    put(b, 0x11B8 + 16, 0x1234, 8);
     const uint64_t last = uint64_t{1} << 40;
     shdr(2001, 7, last, 0x500, 16);
     put(b, 0x28, table, 8);
@@ -584,12 +591,21 @@ static void testSharedFileParts() {
     long pages = 0, resident = 0;
     std::ifstream("/proc/self/statm") >> pages >> resident;
     TEST("without a copy for each", resident > 0 && resident * 4 < 300 * 1024);
-    if (p) {
-        const uint8_t value = 0x5A;
-        try { p->getMemory()->setBytes(Address(ram, last), &value, 1); } catch (const std::exception&) {}
-    }
-    TEST("a write changes only its own section",
-         p && read(last) == 0x5A && read(last + 1) == 0 && read((uint64_t{2000} << 24) + 0x500) == 0xA5);
+    auto word = [&](uint64_t va) {
+        std::vector<uint8_t> v(8, 0xFF);
+        try { if (p) p->getMemory()->getBytes(Address(ram, va), v.data(), 8); } catch (const std::exception&) {}
+        return u64(v);
+    };
+    TEST("a shared section has its relocated pointers", word(shared + 0x600) == 0x388 && word(other + 0x600) == 0x1234);
+    TEST("also in a read that starts inside the pointer", word(shared + 0x601) == 0x3);
+
+    const std::vector<uint8_t> value = {0x5A, 0x5B};
+    try { if (p) p->getMemory()->setBytes(Address(ram, shared + 0x500), value.data(), 2); } catch (const std::exception&) {}
+    TEST("a write to a shared section is kept", read(shared + 0x500) == 0x5A && read(shared + 0x501) == 0x5B);
+    TEST("the rest of that section stays", read(shared + 1) == 'E' && word(shared + 0x600) == 0x388 &&
+         read(shared + b.size() - 1) == 0);
+    TEST("the other shared section does not change",
+         read(other + 0x500) == 0xA5 && read(other + 0x501) == 0 && word(other + 0x600) == 0x1234);
 }
 
 int main() {
