@@ -272,6 +272,13 @@ target_compile_definitions(enigma_test_main_recognition PRIVATE
 enigma_apply_warning_policy(enigma_test_main_recognition)
 add_test(NAME enigma_test_main_recognition COMMAND enigma_test_main_recognition)
 
+add_executable(enigma_test_pdb_disabled tests/test_pdb_disabled.cpp)
+target_link_libraries(enigma_test_pdb_disabled PRIVATE enigma_engine)
+target_compile_definitions(enigma_test_pdb_disabled PRIVATE
+    ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}" ENIGMA_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+enigma_apply_warning_policy(enigma_test_pdb_disabled)
+add_test(NAME enigma_test_pdb_disabled COMMAND enigma_test_pdb_disabled)
+
 find_package(Threads REQUIRED)
 add_executable(enigma_test_translator_lifetime tests/test_translator_lifetime.cpp)
 target_link_libraries(enigma_test_translator_lifetime PRIVATE enigma_engine Threads::Threads)
