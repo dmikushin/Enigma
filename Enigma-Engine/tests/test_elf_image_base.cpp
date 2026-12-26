@@ -204,6 +204,45 @@ static void testSizes(const std::vector<uint8_t>& good) {
          blockAt(*p, 0x2400) && !blockAt(*p, 0x2400)->isInitialized());
 }
 
+// A symbol table whose sh_offset is one entry below the top of the offset
+// type: "offset + entry size" wraps to 0 and passes a check against the file
+// size. The 64-bit image is the fuzzing reproducer hand_elf_symtab_wrap.
+static void testSymtabWrap() {
+    std::vector<uint8_t> b(512, 0);
+    std::memcpy(b.data(), "\x7f" "ELF\x02\x01\x01", 7);
+    put(b, 0x10, 2, 2);
+    put(b, 0x12, 0x3E, 2);
+    put(b, 0x14, 1, 4);
+    put(b, 0x18, 0x1000, 8);
+    put(b, 0x28, 0x40, 8);               // e_shoff
+    put(b, 0x34, 64, 2);
+    put(b, 0x36, 56, 2);
+    put(b, 0x3A, 64, 2);
+    put(b, 0x3C, 2, 2);                  // e_shnum
+    put(b, 0x84, 2, 4);                  // section 1: SHT_SYMTAB
+    put(b, 0x98, uint64_t{0} - 0x18, 8); // sh_offset
+    put(b, 0xA0, 0x18, 8);               // sh_size
+    put(b, 0xB0, 1, 8);
+    put(b, 0xB8, 0x18, 8);
+    TEST("ELF64 symtab at 2^64 - 24 has no symbols",
+         load(b, "elf_symtab_wrap64.tmp")->getSymbols().empty());
+
+    b.assign(512, 0);
+    std::memcpy(b.data(), "\x7f" "ELF\x01\x01\x01", 7);
+    put(b, 0x10, 2, 2);
+    put(b, 0x12, 3, 2);
+    put(b, 0x14, 1, 4);
+    put(b, 0x20, 0x40, 4);               // e_shoff
+    put(b, 0x2E, 40, 2);
+    put(b, 0x30, 2, 2);                  // e_shnum
+    put(b, 0x6C, 2, 4);                  // section 1: SHT_SYMTAB
+    put(b, 0x78, uint32_t{0} - 0x10, 4); // sh_offset
+    put(b, 0x7C, 0x10, 4);               // sh_size
+    put(b, 0x8C, 0x10, 4);
+    TEST("ELF32 symtab at 2^32 - 16 has no symbols",
+         load(b, "elf_symtab_wrap32.tmp")->getSymbols().empty());
+}
+
 int main() {
     std::cout << "=== ELF Image Base Tests ===\n";
     const auto pieImage = buildELF(0, 3, 0x388);
@@ -219,6 +258,7 @@ int main() {
     checkImage("PIE back at 0", *pie, 0);
 
     testSizes(pieImage);
+    testSymtabWrap();
 
     auto exec = load(buildELF(0x400000, 2, 0x400388), "elf_base_exec.tmp");
     checkImage("EXEC", *exec, 0x400000);
