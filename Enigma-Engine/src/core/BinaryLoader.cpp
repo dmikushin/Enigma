@@ -963,14 +963,16 @@ private:
 
     uint16_t elf16(size_t off) const {
         if (off > rawData_.size() || rawData_.size() - off < 2) return 0;
-        uint16_t v = *reinterpret_cast<const uint16_t*>(rawData_.data() + off);
+        uint16_t v;
+        std::memcpy(&v, rawData_.data() + off, sizeof(v)); // off need not be aligned
         if (elfBigEndian_) return static_cast<uint16_t>((v >> 8) | (v << 8));
         return v;
     }
 
     uint32_t elf32(size_t off) const {
         if (off > rawData_.size() || rawData_.size() - off < 4) return 0;
-        uint32_t v = *reinterpret_cast<const uint32_t*>(rawData_.data() + off);
+        uint32_t v;
+        std::memcpy(&v, rawData_.data() + off, sizeof(v)); // off need not be aligned
         if (elfBigEndian_)
             return ((v & 0xFF) << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | (v >> 24);
         return v;
@@ -980,7 +982,8 @@ private:
 
     uint64_t elf64(size_t off) const {
         if (off > rawData_.size() || rawData_.size() - off < 8) return 0;
-        uint64_t v = *reinterpret_cast<const uint64_t*>(rawData_.data() + off);
+        uint64_t v;
+        std::memcpy(&v, rawData_.data() + off, sizeof(v)); // off need not be aligned
         if (elfBigEndian_)
             return ((v & 0xFFULL) << 56) | ((v & 0xFF00ULL) << 40) | ((v & 0xFF0000ULL) << 24) |
                    ((v & 0xFF000000ULL) << 8) | ((v >> 8) & 0xFF000000ULL) |

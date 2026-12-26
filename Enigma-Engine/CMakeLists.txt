@@ -280,6 +280,15 @@ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/unmapped_flow)
 add_test(NAME enigma_test_unmapped_flow COMMAND enigma_test_unmapped_flow
     $<TARGET_FILE:enigma_decompile_full> ${CMAKE_CURRENT_BINARY_DIR}/unmapped_flow)
 
+# The ELF loader and Address compiled again, with a trap on undefined behaviour
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_executable(enigma_test_elf_ub tests/test_elf_ub.cpp src/address/Address.cpp src/core/BinaryLoader.cpp)
+    target_compile_options(enigma_test_elf_ub PRIVATE
+        -fsanitize=alignment,signed-integer-overflow -fsanitize-undefined-trap-on-error)
+    target_link_libraries(enigma_test_elf_ub PRIVATE enigma_engine)
+    add_test(NAME enigma_test_elf_ub COMMAND enigma_test_elf_ub)
+endif()
+
 add_executable(enigma_test_loader tests/test_loader.cpp)
 target_link_libraries(enigma_test_loader PRIVATE enigma_engine)
 target_compile_definitions(enigma_test_loader PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")

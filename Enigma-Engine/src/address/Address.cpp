@@ -16,6 +16,15 @@
 
 namespace ghidra {
 
+// An offset is the bit pattern of an unsigned address, so arithmetic on it wraps
+// modulo 2^64. On int64_t the same operation is undefined once it overflows.
+static int64_t wrappingAdd(int64_t a, int64_t b) {
+    return static_cast<int64_t>(static_cast<uint64_t>(a) + static_cast<uint64_t>(b));
+}
+static int64_t wrappingSubtract(int64_t a, int64_t b) {
+    return static_cast<int64_t>(static_cast<uint64_t>(a) - static_cast<uint64_t>(b));
+}
+
 // Static NO_ADDRESS constant
 const Address Address::NO_ADDRESS = Address("NO_ADDRESS");
 
@@ -61,18 +70,18 @@ bool Address::hasSameAddressSpace(const Address& other) const {
 // Add displacement (wrapping)
 Address Address::addWrap(int64_t displacement) const {
     if (displacement == 0 || !space_) return *this;
-    return Address(space_, space_->truncateOffset(offset_ + displacement));
+    return Address(space_, space_->truncateOffset(wrappingAdd(offset_, displacement)));
 }
 
 // Subtract displacement (wrapping)
 Address Address::subtractWrap(int64_t displacement) const {
-    return addWrap(-displacement);
+    return addWrap(wrappingSubtract(0, displacement));
 }
 
 // Add displacement (no wrap, throws on overflow, matching Ghidra Java semantics)
 Address Address::addNoWrap(int64_t displacement) const {
     if (displacement == 0 || !space_) return *this;
-    int64_t result = offset_ + displacement;
+    int64_t result = wrappingAdd(offset_, displacement);
     bool overflow = false;
     // The max-offset bound compares as unsigned: a 64-bit space stores its
     // max offset as -1LL (all bits set), which as a signed value would make
@@ -101,32 +110,32 @@ Address Address::add(int64_t displacement) const {
 
 // Subtract displacement (general)
 Address Address::subtract(int64_t displacement) const {
-    return addWrap(-displacement);
+    return addWrap(wrappingSubtract(0, displacement));
 }
 
 // Compute displacement between addresses
 int64_t Address::subtract(const Address& other) const {
-    return offset_ - other.offset_;
+    return wrappingSubtract(offset_, other.offset_);
 }
 
 // Next address (returns invalid if at max, matching Ghidra Java semantics)
 Address Address::next() const {
     if (!space_) return Address();
     if (offset_ == space_->getMaxOffset()) return Address();
-    return Address(space_, offset_ + 1);
+    return Address(space_, wrappingAdd(offset_, 1));
 }
 
 // Previous address (returns invalid if at min, matching Ghidra Java semantics)
 Address Address::previous() const {
     if (!space_) return Address();
     if (offset_ == space_->getMinOffset()) return Address();
-    return Address(space_, offset_ - 1);
+    return Address(space_, wrappingSubtract(offset_, 1));
 }
 
 // Get successor check
 bool Address::isSuccessor(const Address& other) const {
     if (!hasSameAddressSpace(other)) return false;
-    return other.offset_ == offset_ + 1;
+    return other.offset_ == wrappingAdd(offset_, 1);
 }
 
 // String representation (default)
