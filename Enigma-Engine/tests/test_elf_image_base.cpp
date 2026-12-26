@@ -497,6 +497,33 @@ static void testPltHeader() {
         }
     }
 
+    // RISC-V and i386, built from tests/data/plt.c; also without section headers.
+    struct { const char* file; uint64_t plt0, first, second; } samples[] = {
+        {"/tests/data/plt_riscv64.elf", 0x1330, 0x1350, 0x1360},
+        {"/tests/data/plt_i386.elf", 0x1C0, 0x1E0, 0x1D0}};
+    for (const auto& s : samples) {
+        std::ifstream in(src + s.file, std::ios::binary);
+        std::vector<uint8_t> image((std::istreambuf_iterator<char>(in)), {});
+        TEST(std::string("reads ") + s.file, image.size() > 64);
+        if (image.size() <= 64) continue;
+        AddressSpace* ram = nullptr;
+        auto function = [&](ProgramDB& p, uint64_t va) { return p.getFunctionManager()->getFunctionAt(Address(ram, va)); };
+        auto p = populate(image, "elf_plt.tmp", ram);
+        TEST(std::string("PLT0 is a function: ") + s.file, p && function(*p, s.plt0));
+        auto named = [&](uint64_t va, const char* name) {
+            for (auto* label : p->getSymbolTable()->getSymbols(Address(ram, va)))
+                if (label->getName() == name) return true;
+            return false;
+        };
+        TEST(std::string("PLT stubs have their names: ") + s.file,
+             p && named(s.first, "first") && named(s.second, "second"));
+        const bool is64 = image[4] == 2;
+        put(image, is64 ? 0x28 : 0x20, 0, is64 ? 8 : 4);  // e_shoff
+        put(image, is64 ? 0x3C : 0x30, 0, 4);             // e_shnum, e_shstrndx
+        p = populate(image, "elf_plt.tmp", ram);
+        TEST(std::string("PLT0 is a function without section headers: ") + s.file, p && function(*p, s.plt0));
+    }
+
     // One JUMP_SLOT whose lazy stub is `stub`, with `plt0` at 0x388.
     auto header = [](std::vector<uint8_t> stub, std::vector<uint8_t> plt0) {
         auto b = buildELF(0, 3, 0);
@@ -514,6 +541,16 @@ static void testPltHeader() {
     TEST("PLT0 behind a plain stub", header({0x68, 0, 0, 0, 0, 0xE9, 0xDE, 0xFF, 0xFF, 0xFF}, plt0));
     TEST("PLT0 behind an IBT stub",
          header({0xF3, 0x0F, 0x1E, 0xFA, 0x68, 0, 0, 0, 0, 0xE9, 0xDA, 0xFF, 0xFF, 0xFF}, plt0));
+    TEST("an equal value in both slots that is not code is not PLT0", [&] {
+        auto b = buildELF(0, 3, 0);
+        put(b, 0x1220 + 8, (uint64_t{2} << 32) | 7, 8);
+        put(b, 0x11E8 + 8, (uint64_t{2} << 32) | 7, 8);   // a second JUMP_SLOT, at 0x2318
+        put(b, 0x1318, 0x2100, 8);
+        put(b, 0x1320, 0x2100, 8);
+        AddressSpace* ram = nullptr;
+        auto p = populate(b, "elf_plt.tmp", ram);
+        return p && !p->getFunctionManager()->getFunctionAt(Address(ram, 0x2100));
+    }());
     TEST("a jump to other code is not PLT0",
          !header({0x68, 0, 0, 0, 0, 0xE9, 0xDE, 0xFF, 0xFF, 0xFF}, {0x90, 0xC3}));
 }

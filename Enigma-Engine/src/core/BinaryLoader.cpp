@@ -1618,6 +1618,7 @@ private:
         };
 
         auto dyn = readELFDynamic();
+        std::vector<uint64_t> jumpSlots;
         const uint64_t symtab = dyn.count(6) ? fileOffsetOf(dyn[6]) : INVALID_FILE_OFFSET;
         const uint64_t strtab = dyn.count(5) ? fileOffsetOf(dyn[5]) : INVALID_FILE_OFFSET;
 
@@ -1654,10 +1655,7 @@ private:
                     continue;
                 }
                 const bool slot = type == kinds.globDat || type == kinds.jumpSlot;
-                if (type == kinds.jumpSlot && elfPltHeader_ == 0) {
-                    if (const uint64_t header = findX86PltHeader(where))
-                        elfPltHeader_ = header + elfLoadBias_;
-                }
+                if (type == kinds.jumpSlot) jumpSlots.push_back(where);
                 if ((!slot && type != kinds.absolute) || symtab == INVALID_FILE_OFFSET) continue;
                 const uint64_t entry = symtab + sym * (is64 ? 24 : 16);
                 if (entry + (is64 ? 24 : 16) > rawData_.size()) continue;
@@ -1681,6 +1679,9 @@ private:
         if (dyn.count(17)) table(dyn[17], dyn[18], false);       // DT_REL, DT_RELSZ
         if (dyn.count(23)) table(dyn[23], dyn[2], dyn[20] == 7); // DT_JMPREL, DT_PLTRELSZ, DT_PLTREL
 
+        if (const uint64_t header = findPltHeader(std::move(jumpSlots)))
+            elfPltHeader_ = header + elfLoadBias_;
+
         if (dyn.count(36) && fileOffsetOf(dyn[36]) != INVALID_FILE_OFFSET)
             forEachELFRelr(fileOffsetOf(dyn[36]), dyn[35], [&](uint64_t linkVa) {
                 uint64_t at = fileOffsetOf(linkVa);
@@ -1690,9 +1691,35 @@ private:
                          [](const auto& a, const auto& b) { return a.first < b.first; });
     }
 
-    // x86: the link-time address of PLT0, the first PLT entry, which calls the
-    // dynamic linker; 0 if it is not found. No symbol or relocation names it.
-    // Before its first call a JUMP_SLOT holds the address of the lazy stub
+    // The link-time address of PLT0, the first PLT entry, which calls the dynamic
+    // linker; 0 if it is not found. No symbol or relocation names it.
+    // On RISC-V, ARM and AArch64 every JUMP_SLOT holds the address of PLT0 until
+    // the first call. Ghidra's test for this (ElfDefaultGotPltMarkup, "PLT head")
+    // is that the first two slots have the same contents.
+    uint64_t findPltHeader(std::vector<uint64_t> jumpSlots) const {
+        std::sort(jumpSlots.begin(), jumpSlots.end());
+        if (jumpSlots.size() >= 2) {
+            const uint64_t first = slotContents(jumpSlots[0]);
+            if (first != 0 && first == slotContents(jumpSlots[1])) {
+                for (const auto& p : phdrs_) {
+                    const uint64_t va = first + elfLoadBias_;
+                    if (p.type == 1 && (p.flags & 1) && va >= p.vaddr && va - p.vaddr < p.filesz) return first;
+                }
+            }
+        }
+        for (uint64_t slot : jumpSlots)
+            if (const uint64_t header = findX86PltHeader(slot)) return header;
+        return 0;
+    }
+
+    // The pointer that the file has at a link-time address; 0 if it has none.
+    uint64_t slotContents(uint64_t slot) const {
+        const uint64_t off = phdrVaToFileOffset(slot + elfLoadBias_);
+        if (off == INVALID_FILE_OFFSET) return 0;
+        return bitness_ == 64 ? elf64(off) : elf32(off);
+    }
+
+    // x86: before its first call a JUMP_SLOT holds the address of the lazy stub
     // `push index; jmp PLT0`, after an endbr if the program is built for IBT.
     uint64_t findX86PltHeader(uint64_t slot) const {
         const uint16_t machine = elf16(18);
@@ -1700,9 +1727,7 @@ private:
         auto at = [&](uint64_t linkVa) { return phdrVaToFileOffset(linkVa + elfLoadBias_); };
         auto byte = [&](uint64_t off) -> int { return off < rawData_.size() ? rawData_[off] : -1; };
 
-        const uint64_t slotOffset = at(slot);
-        if (slotOffset == INVALID_FILE_OFFSET) return 0;
-        const uint64_t stub = bitness_ == 64 ? elf64(slotOffset) : elf32(slotOffset);
+        const uint64_t stub = slotContents(slot);
         const uint64_t start = at(stub);
         if (start == INVALID_FILE_OFFSET) return 0;
         uint64_t off = start;
@@ -2470,7 +2495,7 @@ private:
     }
 
     // PLT layout per arch: {header bytes, stub size}. Standard values used by
-    // the system linkers: AArch64 = 32-byte header + 16-byte stubs,
+    // the system linkers: AArch64, RISC-V = 32-byte header + 16-byte stubs,
     // x86/x86-64 = 16-byte header + 16-byte stubs. ARM is detected from the
     // .plt bytes (see armPltStubLayout) because lld and binutils emit
     // different layouts. MIPS and PPC have no contiguous .plt stub region:
@@ -2478,9 +2503,9 @@ private:
     // whose values are stub addresses in .text (already named by the linker's
     // .plt_pic32.* symbols), so {0, 0} skips the phantom stub import.
     static std::pair<uint64_t, uint64_t> pltLayout(const std::string& arch) {
-        if (arch == "AARCH64") return {32, 16};
+        if (arch == "AARCH64" || arch == "RISCV") return {32, 16};
         if (arch == "MIPS" || arch == "PowerPC") return {0, 0};
-        return {16, 16}; // x86, RISCV, default
+        return {16, 16}; // x86, default
     }
 
     // ARM PLT layouts differ per linker: lld emits a 32-byte header (16 bytes
