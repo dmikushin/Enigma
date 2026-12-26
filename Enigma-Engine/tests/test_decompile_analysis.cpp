@@ -104,6 +104,17 @@ int main() {
         TEST("the caller can keep the analysis for itself", !image.program.isAnalyzed());
     }
 
+    {
+        // The known no-return functions are looked up after DWARF has named its functions.
+        Image image(path);
+        image.program.getFunctionManager()->removeFunction(image.at(0x405c00));
+        DecompInterface decomp;
+        decomp.openProgram(&image.program);
+        Function* panic = image.function(0x405c00);
+        TEST("panic() comes from the debug information", panic && panic->getName() == "panic");
+        TEST("panic() does not return", panic && panic->hasNoReturn());
+    }
+
     std::cout << passed << "/" << total << " tests passed\n";
     return passed == total ? 0 : 1;
 }

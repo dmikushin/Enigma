@@ -22,7 +22,8 @@ NoReturnFunctionAnalyzer::NoReturnFunctionAnalyzer()
                        "Locates known functions by name, that generally do not return (exit, abort, etc).",
                        AnalyzerType::BYTE_ANALYZER) {
     setDefaultEnablement(true);
-    setPriority(AnalysisPriority::FORMAT_ANALYSIS.before().before().before());
+    // After the DWARF and PDB analyzers, which name functions the symbol table does not have.
+    setPriority(AnalysisPriority::FORMAT_ANALYSIS.after().after().after().after());
     functionNames_ = defaultNoReturnNames();
 }
 

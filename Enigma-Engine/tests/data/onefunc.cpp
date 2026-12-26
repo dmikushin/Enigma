@@ -42,6 +42,10 @@ AT("greet") void greet(const char *who) {
     report("hello from greet", (int)strlen(who));
 }
 
+// On the list of functions that do not return. The test drops its symbol-table
+// function, so only the debug information names it.
+AT("panic") __attribute__((naked)) void panic() { asm("ret"); }
+
 // The debug information says (void); the code reads RDI.
 AT("untyped") __attribute__((naked)) void untyped() { asm("movl (%rdi), %eax; ret"); }
 }
