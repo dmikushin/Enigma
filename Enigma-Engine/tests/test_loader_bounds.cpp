@@ -141,6 +141,15 @@ static Bytes machO(const std::vector<Bytes>& commands, size_t size) {
     if (b.size() < size) b.resize(size);
     return b;
 }
+// 32-bit Mach-O of `count` LC_SEGMENT commands, each with `sections` section headers according to its nsects.
+static Bytes machO32(uint32_t count, uint32_t sections, size_t size) {
+    Bytes b;
+    b.add(0xCEFAEDFE, 4).add(7, 4).add(3, 4).add(2, 4).add(count, 4).add(56 * count, 4).add(0, 4);
+    for (uint32_t i = 0; i < count; ++i)
+        b.add(1, 4).add(56, 4).text("__TEXT", 16).add(0x1000, 4).add(0x1000, 4).add(0, 8).add(7, 8).add(sections, 4).add(0, 4);
+    if (b.size() < size) b.resize(size);
+    return b;
+}
 // The blob of LC_DYLD_CHAINED_FIXUPS at `at`: one import, every segment uses the same page starts.
 static void chains(Bytes& b, size_t at, uint32_t segments, uint16_t pageSize, uint16_t format,
                    const std::vector<uint16_t>& pages, const std::string& name) {
@@ -167,14 +176,16 @@ static Bytes coff(const std::vector<CoffSection>& sections, uint32_t symbols, ui
     if (b.size() < size) b.resize(size);
     return b;
 }
-static Bytes archive(const std::string& memberSize, const std::string& member) {
+static Bytes archive(const std::string& memberSize, const std::string& member, size_t members = 1) {
     Bytes b;
-    b += "!<arch>\n";
     std::string header = "a.obj/";
     header.resize(48, ' ');
     header += memberSize;
     header.resize(58, ' ');
-    b += header + "`\n" + member;
+    header += "`\n" + member;
+    b.reserve(8 + members * header.size());
+    b += "!<arch>\n";
+    for (size_t i = 0; i < members; ++i) b += header;
     return b;
 }
 
@@ -237,9 +248,10 @@ static void machOChecks() {
     });
     check("Mach-O: a section that starts behind the indirect symbols", [] {
         Bytes b = machO({segment("__DATA", BASE, 0, {{"__got", BASE, 64, 0x800, 64, 5}}), symtab(0x900, 1, 0x920),
-                         dysymtab(0xFF0, 1)}, PAGE);
-        b.at(0x904, 1, 1).at(0x920, 'f', 1);
-        return load(b) != nullptr;
+                         dysymtab(0xF00, 1)}, PAGE);
+        b.at(0x904, 1, 1).at(0x920, 'f', 1).at(0xF14, 2, 4); // entry 5 names f, but the table has one entry
+        auto l = load(b);
+        return l && l->getImports().size() == 1 && l->getImports()[0].address == 0;
     });
     check("Mach-O: a chained pointer at the end of 64 bits", [] {
         Bytes b = machO({segment("__DATA", BASE, UINT64_MAX - 7, {}), fixups(0x800)}, PAGE);
@@ -252,6 +264,24 @@ static void machOChecks() {
         const Bytes b = machO(commands, 400000);
         auto l = load(b);
         return l && l->getSections().empty();
+    });
+    check("Mach-O, 32-bit: a load command at the end of 32 bits", [] {
+        Bytes b = machO32(0, 0, PAGE);
+        b.at(20, 0xFFFFFFFF - 28, 4).at(28, 0x7F, 4).at(32, 0xFFFFFFFC - 28, 4);
+        return load(b) != nullptr;
+    });
+    check("Mach-O, 32-bit: segments own only the section headers inside them", [] {
+        auto l = load(machO32(100, 0xFFFFFFFF, 400000));
+        return l && l->getSections().empty();
+    });
+    check("Mach-O, 32-bit: a section that leaves the file and the address space", [] {
+        Bytes b = machO32(1, 1, PAGE);
+        b.at(20, 124, 4).at(32, 124, 4).at(28 + 56, 0x74786574, 4); // "text"
+        b.at(28 + 56 + 32, 0xFFFFFF00, 4).at(28 + 56 + 36, 0xFFFFFFFF, 4).at(28 + 56 + 40, 0xF00, 4);
+        b.at(28 + 56 + 44, 0xFFFFFFFF, 4);
+        auto l = load(b);
+        return l && l->getSections().size() == 1 && l->getSections()[0].fileSize == 0x100 &&
+               l->getSections()[0].virtualSize == 0xFF;
     });
     check("Mach-O: a section of 2^64 - 1 bytes", [] {
         auto l = load(machO({segment("__TEXT", BASE, 0, {{"__text", BASE, UINT64_MAX, 0, 0, 0}})}, PAGE));
@@ -290,10 +320,33 @@ static void machOChecks() {
         return staysSmall(b);
     });
     check("Mach-O: 64 segments of 60000 pages share one chain", [] {
-        Bytes b = machO({segment("__TEXT", BASE, 0x1000, {}), fixups(0x40000)}, 0x40000);
-        for (size_t i = 0x1000; i + 8 <= 0x40000; i += 8) b.at(i, (1ULL << 63) | (1ULL << 51), 8); // authenticated
-        chains(b, 0x40000, 64, 1, 7, std::vector<uint16_t>(60000, 0), "f");
+        std::vector<Bytes> commands(64, segment("__TEXT", BASE, 0x2000, {}));
+        commands.push_back(fixups(0x40000));
+        Bytes b = machO(commands, 0x40000);
+        for (size_t i = 0x2000; i + 8 <= 0x40000; i += 8) b.at(i, (1ULL << 63) | (1ULL << 51), 8); // authenticated
+        chains(b, 0x40000, 64, 8, 7, std::vector<uint16_t>(60000, 0), "f");
         return load(b) != nullptr;
+    });
+    check("Mach-O: 40000 symbol table commands share one table", [] {
+        const size_t table = 0x100000;
+        Bytes b = machO(std::vector<Bytes>(40000, symtab(table, 0xFFFFFF, 0)), table);
+        b.append(1000000, '\0');
+        return load(b) != nullptr;
+    });
+    check("Mach-O: 100000 binds, each a new import", [] {
+        Bytes b = machO({segment("__DATA", BASE, 0x1000, {}), segment("__MORE", BASE, 0x81000, {}), fixups(0x110000)}, 0x110000);
+        for (size_t i = 0x1000; i + 8 <= 0x101000; i += 8) b.at(i, (1ULL << 63) | (2ULL << 51), 8);
+        chains(b, 0x110000, 2, 0x1000, 1, {0}, "f");
+        auto l = load(b);
+        return l && l->getImports().size() >= 100000;
+    });
+    check("Mach-O: 100000 stubs, each a new import", [] {
+        Bytes b = machO({segment("__DATA", BASE, 0, {{"__got", BASE, 8 * 100000, 0, 0, 0}}), symtab(0x800, 1, 0x900),
+                         dysymtab(0x1000, 100000)}, 0x1000);
+        b.at(0x804, 1, 1).at(0x900, 'f', 1);
+        for (int i = 0; i < 100000; ++i) b.add(2, 4);
+        auto l = load(b);
+        return l && l->getImports().size() == 100001;
     });
 }
 
@@ -359,6 +412,10 @@ static void coffChecks() {
     check("COFF archive: 60000 sections share 65535 relocations", [] {
         Bytes member = coff(std::vector<CoffSection>(60000, {".text", 16, 0x100, 3000000, 65535}), 0, 0, 3655356);
         return load(archive(std::to_string(member.size()), member)) != nullptr;
+    });
+    check("COFF archive: 100000 members", [] {
+        auto l = load(archive("60", coff({{".text", 16, 20, 0, 0}}, 0, 0, 60), 100000));
+        return l && l->getSections().size() == 100000 && l->getSections().back().virtualAddress == 99999 * 0x1000;
     });
 }
 

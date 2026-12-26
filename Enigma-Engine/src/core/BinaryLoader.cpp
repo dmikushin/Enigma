@@ -3600,7 +3600,7 @@ private:
             nsyms = static_cast<uint32_t>((rawData_.size() - symoff) / 12);
         if (nsyms == 0) return;
         machONlistNames_.resize(nsyms);
-        for (uint32_t i = 0; i < nsyms && nameBudget_ != 0; i++) {
+        for (uint32_t i = 0; i < nsyms; i++) {
             uint64_t entryOffset = uint64_t{symoff} + uint64_t{i} * 12;
             if (entryOffset + 12 > rawData_.size()) break;
 
@@ -3653,7 +3653,7 @@ private:
             nsyms = static_cast<uint32_t>((rawData_.size() - symoff) / 16);
         if (nsyms == 0) return;
         machONlistNames_.resize(nsyms);
-        for (uint32_t i = 0; i < nsyms && nameBudget_ != 0; i++) {
+        for (uint32_t i = 0; i < nsyms; i++) {
             uint64_t entryOffset = uint64_t{symoff} + uint64_t{i} * 16;
             if (entryOffset + 16 > rawData_.size()) break;
 
