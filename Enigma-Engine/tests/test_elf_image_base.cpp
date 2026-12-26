@@ -555,6 +555,43 @@ static void testPltHeader() {
          !header({0x68, 0, 0, 0, 0, 0xE9, 0xDE, 0xFF, 0xFF, 0xFF}, {0x90, 0xC3}));
 }
 
+// 2000 sections that all map the whole 300 KB file, then one with 16 bytes of it.
+static void testSharedFileParts() {
+    auto b = buildELF(0, 3, 0x388);
+    const size_t table = b.size(), count = 2002;
+    b.resize(table + count * 64 + 0x28000, 0);
+    b[0x500] = 0xA5;
+    auto shdr = [&](size_t i, uint64_t flags, uint64_t va, uint64_t off, uint64_t size) {
+        const size_t o = table + 64 * i;
+        put(b, o + 4, 1, 4); put(b, o + 8, flags, 8);
+        put(b, o + 16, va, 8); put(b, o + 24, off, 8); put(b, o + 32, size, 8);
+    };
+    for (size_t i = 1; i <= 2000; ++i) shdr(i, 2, i << 24, 0, b.size());
+    const uint64_t last = uint64_t{1} << 40;
+    shdr(2001, 7, last, 0x500, 16);
+    put(b, 0x28, table, 8);
+    put(b, 0x3C, count, 2);
+    put(b, 0x3E, 0, 2);
+
+    AddressSpace* ram = nullptr;
+    auto p = populate(b, "elf_shared_parts.tmp", ram);
+    auto read = [&](uint64_t va) -> int {
+        try { return p->getMemory()->getByte(Address(ram, va)); } catch (const std::exception&) { return -1; }
+    };
+    TEST("a section behind 600 MB of repeated file bytes keeps its bytes", p && read(last) == 0xA5 && read(last + 1) == 0);
+    TEST("so does each of the repeated sections", p && read((uint64_t{2000} << 24) + 0x500) == 0xA5 &&
+         read((uint64_t{2000} << 24) + 1) == 'E');
+    long pages = 0, resident = 0;
+    std::ifstream("/proc/self/statm") >> pages >> resident;
+    TEST("without a copy for each", resident > 0 && resident * 4 < 300 * 1024);
+    if (p) {
+        const uint8_t value = 0x5A;
+        try { p->getMemory()->setBytes(Address(ram, last), &value, 1); } catch (const std::exception&) {}
+    }
+    TEST("a write changes only its own section",
+         p && read(last) == 0x5A && read(last + 1) == 0 && read((uint64_t{2000} << 24) + 0x500) == 0xA5);
+}
+
 int main() {
     std::cout << "=== ELF Image Base Tests ===\n";
     const auto pieImage = buildELF(0, 3, 0x388);
@@ -576,6 +613,7 @@ int main() {
     testLongNames();
     testBadSymbols();
     testPltHeader();
+    testSharedFileParts();
 
     auto exec = load(buildELF(0x400000, 2, 0x400388), "elf_base_exec.tmp");
     checkImage("EXEC", *exec, 0x400000);

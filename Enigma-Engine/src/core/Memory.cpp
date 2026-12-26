@@ -183,6 +183,12 @@ void Memory::setLong(const Address& addr, uint64_t value, bool bigEndian) {
 
 // DefaultMemoryBlock implementations
 
+// Bytes from a to b. Unsigned: a block may reach across the middle of the
+// address space, where the difference of the signed offsets overflows.
+static long long distance(const Address& a, const Address& b) {
+    return static_cast<long long>(static_cast<uint64_t>(b.getOffset()) - static_cast<uint64_t>(a.getOffset()));
+}
+
 DefaultMemoryBlock::DefaultMemoryBlock(const std::string& name, const Address& start, long long size,
                                        bool initialized, uint8_t initialValue,
                                        bool overlay, bool loaded)
@@ -195,11 +201,27 @@ DefaultMemoryBlock::DefaultMemoryBlock(const std::string& name, const Address& s
     }
 }
 
+DefaultMemoryBlock::DefaultMemoryBlock(const std::string& name, const Address& start, long long size,
+                                       Source source)
+    : DefaultMemoryBlock(name, start, size, false) {
+    initialized_ = true;
+    source_ = std::move(source);
+}
+
+std::vector<uint8_t>& DefaultMemoryBlock::writableData() {
+    if (source_) {
+        data_.resize(static_cast<size_t>(getSize()));
+        source_(0, data_.data(), data_.size());
+        source_ = nullptr;
+    }
+    return data_;
+}
+
 const Address& DefaultMemoryBlock::getStart() const { return start_; }
 const Address& DefaultMemoryBlock::getEnd() const { return end_; }
 
 long long DefaultMemoryBlock::getSize() const {
-    return end_.getOffset() - start_.getOffset() + 1;
+    return distance(start_, end_) + 1;
 }
 
 std::string DefaultMemoryBlock::getName() const { return name_; }
@@ -247,7 +269,12 @@ uint8_t DefaultMemoryBlock::getByte(const Address& addr) const {
     if (!initialized_) {
         throw MemoryAccessException("Block is uninitialized");
     }
-    long long offset = addr.getOffset() - start_.getOffset();
+    long long offset = distance(start_, addr);
+    if (source_) {
+        uint8_t value = 0;
+        source_(static_cast<uint64_t>(offset), &value, 1);
+        return value;
+    }
     return data_[static_cast<size_t>(offset)];
 }
 
@@ -258,9 +285,13 @@ int DefaultMemoryBlock::getBytes(const Address& addr, uint8_t* buf, int len) con
     if (!initialized_) {
         throw MemoryAccessException("Block is uninitialized");
     }
-    long long offset = addr.getOffset() - start_.getOffset();
-    long long available = static_cast<long long>(data_.size()) - offset;
+    long long offset = distance(start_, addr);
+    long long available = (source_ ? getSize() : static_cast<long long>(data_.size())) - offset;
     int toRead = static_cast<int>(std::min(static_cast<long long>(len), available));
+    if (source_) {
+        source_(static_cast<uint64_t>(offset), buf, static_cast<size_t>(toRead));
+        return toRead;
+    }
     std::memcpy(buf, data_.data() + static_cast<size_t>(offset), static_cast<size_t>(toRead));
     return toRead;
 }
@@ -272,8 +303,8 @@ void DefaultMemoryBlock::putByte(const Address& addr, uint8_t value) {
     if (!isWrite()) {
         throw MemoryAccessException("Block is not writable");
     }
-    long long offset = addr.getOffset() - start_.getOffset();
-    data_[static_cast<size_t>(offset)] = value;
+    long long offset = distance(start_, addr);
+    writableData()[static_cast<size_t>(offset)] = value;
     initialized_ = true;
 }
 
@@ -284,10 +315,11 @@ int DefaultMemoryBlock::putBytes(const Address& addr, const uint8_t* buf, int le
     if (!isWrite()) {
         throw MemoryAccessException("Block is not writable");
     }
-    long long offset = addr.getOffset() - start_.getOffset();
-    long long available = static_cast<long long>(data_.size()) - offset;
+    long long offset = distance(start_, addr);
+    std::vector<uint8_t>& data = writableData();
+    long long available = static_cast<long long>(data.size()) - offset;
     int toWrite = static_cast<int>(std::min(static_cast<long long>(len), available));
-    std::memcpy(data_.data() + static_cast<size_t>(offset), buf, static_cast<size_t>(toWrite));
+    std::memcpy(data.data() + static_cast<size_t>(offset), buf, static_cast<size_t>(toWrite));
     initialized_ = true;
     return toWrite;
 }
@@ -370,6 +402,17 @@ DefaultMemoryBlock* DefaultMemory::createInitializedBlock(const std::string& nam
     }
     auto block = std::make_unique<DefaultMemoryBlock>(name, start, size, true, initialValue, overlay);
     return insertBlock(std::move(block));
+}
+
+DefaultMemoryBlock* DefaultMemory::createSourcedBlock(const std::string& name, const Address& start,
+                                                      long long size, DefaultMemoryBlock::Source source) {
+    if (!isValidMemoryBlockName(name)) {
+        throw std::invalid_argument("Invalid memory block name");
+    }
+    if (size <= 0) {
+        throw std::invalid_argument("Block size must be positive");
+    }
+    return insertBlock(std::make_unique<DefaultMemoryBlock>(name, start, size, std::move(source)));
 }
 
 DefaultMemoryBlock* DefaultMemory::createUninitializedBlock(const std::string& name, const Address& start,

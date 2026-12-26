@@ -311,7 +311,7 @@ public:
             current += chunk;
         }
 
-        applyELFPointers(address, result);
+        applyELFPointers(address, result.data(), result.size());
         return result;
     }
 
@@ -515,10 +515,12 @@ public:
 
         // Memory a program may take. Zeros (.bss) and file bytes are counted apart,
         // so that a huge .bss cannot take the place of code. In a sound file no byte
-        // is mapped much more than once; the 64 MiB allow for some overlap. What is
-        // beyond a limit becomes an uninitialized block, which holds no bytes.
+        // is mapped much more than once; the 64 MiB allow for some overlap. Zeros
+        // beyond the limit become an uninitialized block. File bytes beyond it are
+        // read from one copy of the loader (`shared`) instead of being copied again.
         uint64_t zeroBudget = uint64_t{256} << 20;
         uint64_t fileBudget = rawData_.size() + (uint64_t{64} << 20);
+        std::shared_ptr<const SimplePELoader> shared;
         int unnamedCounter = 0;
         for (const auto& section : sections_) {
             if (section.virtualSize == 0) continue;
@@ -564,26 +566,40 @@ public:
             }
 
             Address startAddr(ramSpace, static_cast<int64_t>(section.virtualAddress));
-            const uint64_t filePart = std::min(section.fileSize, section.virtualSize);
+            const uint64_t inFile = section.fileOffset < rawData_.size() ? rawData_.size() - section.fileOffset : 0;
+            const uint64_t filePart = std::min({section.fileSize, section.virtualSize, inFile});
             const uint64_t zeroPart = section.virtualSize - filePart;
-            uint64_t held = filePart <= fileBudget ? filePart : 0;
-            fileBudget -= held;
+            uint64_t held = filePart;
             // .bss has no bytes, as in Ghidra, unless a relocation writes into it. Without section headers
             // the part of a segment beyond its file bytes is not known to be .bss; there it holds zeros.
             const bool noBytes = formatName_ == "ELF" && section.type == 8 && !elfFromSegments_ &&
                 !isELFRelocated(section.virtualAddress, section.virtualSize);
-            if (held == filePart && zeroPart <= zeroBudget && !noBytes) {
+            if (zeroPart <= zeroBudget && !noBytes) {
                 held += zeroPart;
                 zeroBudget -= zeroPart;
             }
-            std::vector<uint8_t> bytes = getBytes(section.virtualAddress, held);
-            if (held > 0 && bytes.empty() && section.fileSize > 0 && section.fileOffset + section.fileSize <= rawData_.size()) {
+            const bool share = filePart > fileBudget;
+            if (!share) fileBudget -= filePart;
+            std::vector<uint8_t> bytes;
+            if (!share) bytes = getBytes(section.virtualAddress, held);
+            if (!share && held > 0 && bytes.empty() && section.fileSize > 0 && section.fileOffset + section.fileSize <= rawData_.size()) {
                 bytes.assign(rawData_.begin() + static_cast<size_t>(section.fileOffset),
                              rawData_.begin() + static_cast<size_t>(section.fileOffset + section.fileSize));
             }
 
             DefaultMemoryBlock* block = nullptr;
-            if (!bytes.empty() && formatName_ == "ELF") {
+            if (share) {
+                if (!shared) shared = std::make_shared<const SimplePELoader>(*this);
+                block = mem->createSourcedBlock(blockName, startAddr, static_cast<long long>(held),
+                    [shared, filePart, file = section.fileOffset, va = section.virtualAddress]
+                    (uint64_t offset, uint8_t* dest, size_t len) {
+                        std::memset(dest, 0, len);
+                        if (offset < filePart)
+                            std::memcpy(dest, shared->rawData_.data() + file + offset,
+                                        static_cast<size_t>(std::min<uint64_t>(len, filePart - offset)));
+                        shared->applyELFPointers(va + offset, dest, len);
+                    });
+            } else if (!bytes.empty() && formatName_ == "ELF") {
                 createELFBlock(mem, blockName, startAddr, bytes, section.type != 8, // SHT_NOBITS
                                section.isReadable, section.isWritable, section.isExecutable);
             } else if (!bytes.empty()) {
@@ -970,7 +986,7 @@ private:
                                                                      [](uint8_t b) { return b != 0; }))) {
                     fileBudget -= size;
                     std::vector<uint8_t> bytes(first, first + static_cast<std::ptrdiff_t>(size));
-                    applyELFPointers(at, bytes);
+                    applyELFPointers(at, bytes.data(), bytes.size());
                     createELFBlock(mem, "segment_" + std::to_string(i) + "." + std::to_string(++part),
                                    Address(ramSpace, static_cast<int64_t>(at)), bytes, true,
                                    (p.flags & 4) != 0, (p.flags & 2) != 0, false);
@@ -1747,17 +1763,17 @@ private:
     }
 
     // Overwrite the parts of `bytes` (read at `address`) that relocations set.
-    void applyELFPointers(uint64_t address, std::vector<uint8_t>& bytes) const {
-        if (elfPointers_.empty() || bytes.empty()) return;
+    void applyELFPointers(uint64_t address, uint8_t* bytes, size_t size) const {
+        if (elfPointers_.empty() || size == 0) return;
         const uint64_t ptr = bitness_ == 64 ? 8 : 4;
         const uint64_t first = address >= ptr ? address - (ptr - 1) : 0;
         auto it = std::lower_bound(elfPointers_.begin(), elfPointers_.end(), first,
             [](const std::pair<uint64_t, uint64_t>& p, uint64_t va) { return p.first < va; });
         for (; it != elfPointers_.end(); ++it) {
-            if (it->first >= address && it->first - address >= bytes.size()) break;
+            if (it->first >= address && it->first - address >= size) break;
             for (uint64_t i = 0; i < ptr; ++i) {
                 const uint64_t at = it->first + i - address;
-                if (it->first + i < address || at >= bytes.size()) continue;
+                if (it->first + i < address || at >= size) continue;
                 const uint64_t shift = 8 * (elfBigEndian_ ? ptr - 1 - i : i);
                 bytes[static_cast<size_t>(at)] = static_cast<uint8_t>(it->second >> shift);
             }

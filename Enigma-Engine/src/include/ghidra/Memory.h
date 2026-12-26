@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 #include <map>
@@ -98,6 +99,10 @@ public:
  * Stores data in a contiguous byte array.
  */
 class DefaultMemoryBlock : public MemoryBlock {
+public:
+    /// Writes the initial bytes [offset, offset + len) of a block to dest.
+    using Source = std::function<void(uint64_t offset, uint8_t* dest, size_t len)>;
+
 private:
     Address start_;
     Address end_;
@@ -109,11 +114,15 @@ private:
     bool overlay_;
     bool loaded_;
     std::vector<uint8_t> data_;
+    Source source_;  // stands in for data_ until the first write
+    std::vector<uint8_t>& writableData();
 
 public:
     DefaultMemoryBlock(const std::string& name, const Address& start, long long size,
                        bool initialized, uint8_t initialValue = 0,
                        bool overlay = false, bool loaded = true);
+    /// An initialized block that reads through `source` and holds no bytes itself.
+    DefaultMemoryBlock(const std::string& name, const Address& start, long long size, Source source);
 
     const Address& getStart() const override;
     const Address& getEnd() const override;
@@ -171,6 +180,8 @@ public:
     DefaultMemoryBlock* createInitializedBlock(const std::string& name, const Address& start,
                                                 long long size, uint8_t initialValue,
                                                 bool overlay = false);
+    DefaultMemoryBlock* createSourcedBlock(const std::string& name, const Address& start,
+                                            long long size, DefaultMemoryBlock::Source source);
     DefaultMemoryBlock* createUninitializedBlock(const std::string& name, const Address& start,
                                                   long long size, bool overlay = false);
     bool removeBlock(MemoryBlock* block);
