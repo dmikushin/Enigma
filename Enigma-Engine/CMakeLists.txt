@@ -394,6 +394,17 @@ if(ENABLE_GUI AND Qt6_FOUND)
     target_compile_definitions(enigma_test_gui_smoke PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
     enigma_apply_warning_policy(enigma_test_gui_smoke)
     add_test(NAME enigma_test_gui_smoke COMMAND enigma_test_gui_smoke)
+
+    # The markup DecompInterface produces, read by the GUI's decompiler view
+    add_executable(enigma_test_decompiler_view tests/test_decompiler_view.cpp
+        src/gui/DecompilerView.cpp src/gui/FieldView.cpp
+        src/gui/EditorTheme.cpp src/gui/SelectionManager.cpp)
+    target_include_directories(enigma_test_decompiler_view PRIVATE ${CMAKE_SOURCE_DIR}/src/gui)
+    target_link_libraries(enigma_test_decompiler_view PRIVATE enigma_engine Qt6::Widgets)
+    target_compile_definitions(enigma_test_decompiler_view PRIVATE
+        ENIGMA_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    enigma_apply_warning_policy(enigma_test_decompiler_view)
+    add_test(NAME enigma_test_decompiler_view COMMAND enigma_test_decompiler_view)
 endif()
 
 add_executable(enigma_test_apply_known_signature tests/test_apply_known_signature.cpp)
