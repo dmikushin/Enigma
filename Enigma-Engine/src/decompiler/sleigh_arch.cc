@@ -214,26 +214,25 @@ void SleighArchitecture::buildCoreTypes(DocumentStorage &store)
     // Put in the core types
     types->setCoreType("void",1,TYPE_VOID,false);
     types->setCoreType("bool",1,TYPE_BOOL,false);
-    types->setCoreType("uint1",1,TYPE_UINT,false);
-    types->setCoreType("uint2",2,TYPE_UINT,false);
-    types->setCoreType("uint4",4,TYPE_UINT,false);
-    types->setCoreType("uint8",8,TYPE_UINT,false);
-    types->setCoreType("int1",1,TYPE_INT,false);
-    types->setCoreType("int2",2,TYPE_INT,false);
-    types->setCoreType("int4",4,TYPE_INT,false);
-    types->setCoreType("int8",8,TYPE_INT,false);
-    types->setCoreType("float4",4,TYPE_FLOAT,false);
-    types->setCoreType("float8",8,TYPE_FLOAT,false);
+    // Integers carry the names Ghidra derives from the compiler spec's data organization
+    // (AbstractIntegerDataType.getSignedDataTypes): a C name if a C type has the size, a sized name otherwise
+    static const char *intNames[] = { "sbyte", "sword", "int3", "sdword", "int5", "int6", "int7", "sqword" };
+    static const char *uintNames[] = { "byte", "word", "uint3", "dword", "uint5", "uint6", "uint7", "qword" };
+    for(int4 size=1;size<=8;++size) {
+      const char *cName = (size == types->getSizeOfInt()) ? "uint" : (size == 2) ? "ushort" :
+	(size == types->getSizeOfLong()) ? "ulong" : (size == 8) ? "ulonglong" : (const char *)0;
+      types->setCoreType((cName != (const char *)0) ? cName+1 : intNames[size-1],size,TYPE_INT,false);
+      types->setCoreType((cName != (const char *)0) ? cName : uintNames[size-1],size,TYPE_UINT,false);
+      types->setCoreType("undefined" + to_string(size),size,TYPE_UNKNOWN,false);
+    }
+    types->setCoreType("float",4,TYPE_FLOAT,false);
+    types->setCoreType("double",8,TYPE_FLOAT,false);
     types->setCoreType("float10",10,TYPE_FLOAT,false);
     types->setCoreType("float16",16,TYPE_FLOAT,false);
-    types->setCoreType("undefined1",1,TYPE_UNKNOWN,false);
-    types->setCoreType("undefined2",2,TYPE_UNKNOWN,false);
-    types->setCoreType("undefined4",4,TYPE_UNKNOWN,false);
-    types->setCoreType("undefined8",8,TYPE_UNKNOWN,false);
     types->setCoreType("code",1,TYPE_CODE,false);
     types->setCoreType("char",1,TYPE_INT,true);
-    types->setCoreType("wchar2",2,TYPE_INT,true);
-    types->setCoreType("wchar4",4,TYPE_INT,true);
+    types->setCoreType((types->getSizeOfWChar() == 2) ? "wchar_t" : "wchar16",2,TYPE_INT,true);
+    types->setCoreType((types->getSizeOfWChar() == 4) ? "wchar_t" : "wchar32",4,TYPE_INT,true);
     types->cacheCoreTypes();
   }
 }
