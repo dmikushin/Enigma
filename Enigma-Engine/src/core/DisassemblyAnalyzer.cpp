@@ -191,6 +191,9 @@ bool DisassemblyAnalyzer::added(Program* program, const AddressSetView& set,
         }
     }
 
+    // 4. Targets handed in by the caller; they start no function
+    for (uint64_t target : targets_) addEntry(target, false);
+
     // BFS recursive descent disassembly
     uint64_t totalInstructions = 0;
     uint64_t totalEntries = workQueue.size();

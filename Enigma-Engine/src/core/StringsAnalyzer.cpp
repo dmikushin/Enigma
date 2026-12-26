@@ -73,7 +73,8 @@ bool StringsAnalyzer::added(Program* program, const AddressSetView& set, TaskMon
                     break;
                 }
                 
-                if (byteVal >= 0x20 && byteVal <= 0x7E) {
+                // Ghidra's ASCIICharSetRecognizer: printable, tab, line feed, carriage return
+                if ((byteVal >= 0x20 && byteVal <= 0x7E) || byteVal == '\t' || byteVal == '\n' || byteVal == '\r') {
                     stringLen++;
                     testAddr = testAddr.add(1);
                 } else {

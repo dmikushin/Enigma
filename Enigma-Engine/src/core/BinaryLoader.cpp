@@ -486,6 +486,13 @@ public:
         int unnamedCounter = 0;
         for (const auto& section : sections_) {
             if (section.virtualSize == 0) continue;
+            if (formatName_ == "ELF" && !section.isAllocated && section.name.rfind(".debug_", 0) == 0 &&
+                section.fileOffset <= rawData_.size() &&
+                section.fileSize <= rawData_.size() - section.fileOffset) {
+                auto first = rawData_.begin() + static_cast<std::ptrdiff_t>(section.fileOffset);
+                program->setDebugSection(section.name,
+                    std::vector<uint8_t>(first, first + static_cast<std::ptrdiff_t>(section.fileSize)));
+            }
             // Non-allocated ELF sections (.symtab, .pdr, .comment...) live at
             // file offsets that collide with the memory image; mapping them
             // creates overlapping blocks that shadow real sections in
@@ -571,8 +578,12 @@ public:
         for (const auto& sym : symbols_) {
             if (sym.isFunction || sym.address == 0) continue;
             Address symAddr(ramSpace, static_cast<int64_t>(sym.address));
-            if (mem->getBlock(symAddr) && formatName_ == "COFF") {
+            if (!mem->getBlock(symAddr)) continue;
+            if (formatName_ == "COFF") {
                 symTable->createLabel(symAddr, sym.name, SourceType::IMPORTED);
+            } else if (formatName_ == "ELF" && sym.elfSymbolType == 1 && !sym.name.empty()) {  // STT_OBJECT
+                Symbol* object = symTable->createLabel(symAddr, sym.name, SourceType::IMPORTED);
+                if (object) object->setSymbolType(SymbolType::GLOBAL_VARIABLE);
             }
         }
 

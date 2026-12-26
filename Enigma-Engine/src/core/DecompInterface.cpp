@@ -11,6 +11,8 @@
 #include <ghidra/AddressSet.h>
 #include <ghidra/AnalysisBridge.h>
 #include <ghidra/CallSpacing.h>
+#include <ghidra/AutoAnalysisManager.h>
+#include <ghidra/TaskMonitor.h>
 #include <ghidra/TrackedRegisterSeeder.h>
 #include <ghidra/TypeDatabase.h>
 #include <ghidra/ProgramDB.h>
@@ -99,16 +101,16 @@ public:
                 nread = 0;
             }
         }
-        if (nread < size) {
-            if (nread == 0) {
-                static int warnCount = 0;
-                if (++warnCount <= 3)
-                    std::cerr << "[WARN] LoadImageFromProgram: zero-filling " << size
-                              << " bytes at 0x" << std::hex << addr.getOffset()
-                              << std::dec << " (unmapped memory)" << std::endl;
-            }
-            std::memset(ptr + nread, 0, size - nread);
+        // Ghidra's client reports unmapped memory instead of inventing bytes. The
+        // decompiler ends the flow there with halt_baddata(); zeros decode as
+        // "ADD [RAX],AL" and the flow runs on until the instruction limit.
+        if (nread <= 0) {
+            std::ostringstream msg;
+            msg << "LoadImageFromProgram: no memory mapped at 0x" << std::hex << addr.getOffset();
+            throw ghidra_decompiler::DataUnavailError(msg.str());
         }
+        if (nread < size)
+            std::memset(ptr + nread, 0, size - nread);
     }
 
     std::string getArchType() const override { return "raw"; }
@@ -176,6 +178,10 @@ struct DecompInterface::Impl {
             std::cerr << "DecompInterface: Architecture init failed: " << e.what() << std::endl;
             return false;
         }
+
+        // DecompileOptions "Respect readonly flags", which Ghidra sets by default:
+        // a load from read-only memory becomes the constant stored there.
+        arch->readonlypropagate = true;
 
         // GP-6766 MIPS16e: paint ISA_MODE=1 over the STO_MIPS16 ranges the
         // loader recorded, so the 16-bit SLEIGH tables decode there. With
@@ -328,10 +334,12 @@ struct DecompInterface::Impl {
                 bridge.bridgeFunctions();
                 bridge.bridgeFlowOverrides();
                 bridge.bridgeTypes();
+                bridge.bridgeFunctionSignatures();
                 bridge.bridgeImportSignatures();
                 bridge.bridgeNoReturnFlags();
+                bridge.bridgeReadOnlyRanges();  // first: a symbol takes the property when it is added
+                bridge.bridgeData();
                 bridge.bridgeLabels();
-                bridge.bridgeReadOnlyRanges();
             } catch (const std::exception& e) {
                 std::cerr << "DecompInterface: type bridge failed: " << e.what() << "\n";
             } catch (...) {
@@ -461,6 +469,14 @@ struct DecompInterface::Impl {
         }
         results.callCount = static_cast<int>(results.calls.size());
 
+        for (ghidra_decompiler::int4 i = 0; i < fd->numJumpTables(); ++i) {
+            const ghidra_decompiler::JumpTable* table = fd->getJumpTable(i);
+            std::vector<uint64_t> targets;
+            for (ghidra_decompiler::int4 j = 0; j < table->numEntries(); ++j)
+                targets.push_back(table->getAddressByIndex(j).getOffset());
+            results.jumpTables.emplace_back(table->getOpAddress().getOffset(), std::move(targets));
+        }
+
         const ghidra_decompiler::BlockGraph& blockGraph = fd->getBasicBlocks();
         for (ghidra_decompiler::int4 i = 0; i < blockGraph.getSize(); ++i) {
             ghidra_decompiler::FlowBlock* fb = blockGraph.getBlock(i);
@@ -535,8 +551,13 @@ DecompInterface::~DecompInterface() {
     closeProgram();
 }
 
-bool DecompInterface::openProgram(Program* program) {
+bool DecompInterface::openProgram(Program* program, bool analyze) {
     closeProgram();
+    if (analyze && program && !program->isAnalyzed()) {
+        AutoAnalysisManager manager(program);
+        manager.initializeDefaultAnalyzers();
+        manager.analyze(&getDummyMonitor());
+    }
     return impl->setup(program);
 }
 
@@ -556,7 +577,7 @@ void DecompInterface::refreshFunctionSymbols() {
     if (!impl->archInitialized || !impl->arch || !impl->program) return;
     Program* saved = impl->program;
     closeProgram();
-    openProgram(saved);
+    openProgram(saved, false);
 }
 
 std::vector<DecompFunctionSummary> DecompInterface::getFunctions() const {

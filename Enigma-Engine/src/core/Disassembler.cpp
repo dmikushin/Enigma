@@ -170,11 +170,14 @@ static void extractOperandScalars(const cs_insn* insn, DisassembledInstruction& 
 }
 
 FlowType* Disassembler::determineFlowType(const std::string& mnemonic, const std::vector<std::string>& operands) {
-    // An indirect jump through memory (JMP [table + idx*scale]) is a computed
+    // An indirect jump through memory (JMP [table + idx*scale]) or a register
+    // (JMP RDX, the form of position-independent switches) is a computed
     // jump, not a direct UNCONDITIONAL_JUMP. Classifying it correctly is what
-    // lets ScalarOperandAnalyzer recognise the data table behind it.
+    // lets ScalarOperandAnalyzer recognise the data table behind it and
+    // DecompilerSwitchAnalyzer follow it. A direct target is a number.
     if ((mnemonic == "jmp" || mnemonic == "jmpq") && !operands.empty() &&
-        operands[0].find('[') != std::string::npos) {
+        (operands[0].find('[') != std::string::npos ||
+         std::isalpha(static_cast<unsigned char>(operands[0].empty() ? '0' : operands[0][0])))) {
         return const_cast<FlowType*>(&RefTypes::COMPUTED_JUMP);
     }
     if (mnemonic == "jmp" || mnemonic == "b" || mnemonic == "br" || mnemonic == "jr" ||

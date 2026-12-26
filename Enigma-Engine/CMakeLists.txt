@@ -258,6 +258,13 @@ target_compile_definitions(enigma_test_ghidra_text PRIVATE ENIGMA_SOURCE_DIR="${
 enigma_apply_warning_policy(enigma_test_ghidra_text)
 add_test(NAME enigma_test_ghidra_text COMMAND enigma_test_ghidra_text)
 
+add_executable(enigma_test_decompile_analysis tests/test_decompile_analysis.cpp)
+target_link_libraries(enigma_test_decompile_analysis PRIVATE enigma_engine)
+target_compile_definitions(enigma_test_decompile_analysis PRIVATE
+    ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}" ENIGMA_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+enigma_apply_warning_policy(enigma_test_decompile_analysis)
+add_test(NAME enigma_test_decompile_analysis COMMAND enigma_test_decompile_analysis)
+
 add_executable(enigma_test_loader tests/test_loader.cpp)
 target_link_libraries(enigma_test_loader PRIVATE enigma_engine)
 target_compile_definitions(enigma_test_loader PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
@@ -472,6 +479,12 @@ target_link_libraries(enigma_dump_listing PRIVATE enigma_engine)
 target_include_directories(enigma_dump_listing SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/src/decompiler)
 target_compile_definitions(enigma_dump_listing PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
 enigma_apply_warning_policy(enigma_dump_listing)
+
+add_executable(enigma_dump_decompile tools/enigma_dump_decompile.cpp)
+target_link_libraries(enigma_dump_decompile PRIVATE enigma_engine)
+target_include_directories(enigma_dump_decompile SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/src/decompiler)
+target_compile_definitions(enigma_dump_decompile PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
+enigma_apply_warning_policy(enigma_dump_decompile)
 
 add_executable(enigma_naming_audit tools/enigma_naming_audit.cpp)
 target_link_libraries(enigma_naming_audit PRIVATE enigma_engine)

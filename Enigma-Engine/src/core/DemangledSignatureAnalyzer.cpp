@@ -1,0 +1,241 @@
+#include <ghidra/DemangledSignatureAnalyzer.h>
+#include <ghidra/AddressSet.h>
+#include <ghidra/CharDataType.h>
+#include <ghidra/Composite.h>
+#include <ghidra/Enum.h>
+#include <ghidra/DataTypeManagerImpl.h>
+#include <ghidra/Function.h>
+#include <ghidra/FunctionDefinitionDataType.h>
+#include <ghidra/FunctionManager.h>
+#include <ghidra/FunctionSignatureImpl.h>
+#include <ghidra/Msg.h>
+#include <ghidra/ParameterImpl.h>
+#include <ghidra/PointerDataType.h>
+#include <ghidra/Program.h>
+#include <ghidra/SignatureSource.h>
+#include <ghidra/StructureDataType.h>
+#include <ghidra/TaskMonitor.h>
+#include <ghidra/TypeDef.h>
+#include <ghidra/UnsignedCharDataType.h>
+
+#include <cctype>
+#include <cstdlib>
+#include <cxxabi.h>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace ghidra {
+
+namespace {
+
+std::string trim(const std::string& s) {
+    size_t a = s.find_first_not_of(' '), b = s.find_last_not_of(' ');
+    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
+}
+
+// Splits at `separator` outside of all brackets.
+std::vector<std::string> split(const std::string& s, const std::string& separator) {
+    std::vector<std::string> parts;
+    int depth = 0;
+    size_t begin = 0;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '<' || s[i] == '(' || s[i] == '[' || s[i] == '{') ++depth;
+        else if (s[i] == '>' || s[i] == ')' || s[i] == ']' || s[i] == '}') --depth;
+        else if (depth == 0 && s.compare(i, separator.size(), separator) == 0) {
+            parts.push_back(s.substr(begin, i - begin));
+            i += separator.size() - 1;
+            begin = i + 1;
+        }
+    }
+    parts.push_back(s.substr(begin));
+    return parts;
+}
+
+// The last component of a qualified name without template arguments.
+std::string baseName(const std::string& qualified) {
+    std::string name = split(qualified, "::").back();
+    size_t arguments = name.find('<');
+    if (arguments != std::string::npos && arguments > 0) {
+        // The library's own typedefs: basic_string<char, ...> is string.
+        bool ofChar = name.compare(arguments, 5, "<char") == 0;
+        name.resize(arguments);
+        if (ofChar && name.compare(0, 6, "basic_") == 0) name.erase(0, 6);
+    }
+    return trim(name);
+}
+
+class Types {
+public:
+    explicit Types(DataTypeManagerImpl* dtm) : dtm_(dtm) {}
+
+    DataType* pointer(DataType* to) { return keep(new PointerDataType(to, 8, dtm_)); }
+
+    DataType* structure(const std::string& name) {
+        DataType* known = dtm_->getDataType(CategoryPath::ROOT(), name);
+        if (!known) return keep(new StructureDataType(CategoryPath::ROOT(), name, 0, dtm_));
+        if (dynamic_cast<Composite*>(known) || dynamic_cast<Enum*>(known) || dynamic_cast<TypeDef*>(known))
+            return known;
+        // The class std::string is not the built-in type "string".
+        return keep(new StructureDataType(CategoryPath("/Demangler"), name, 0, dtm_));
+    }
+
+    DataType* parse(std::string text) {
+        // "R (*)(A)" and "R (&)[4]": all that matters is that it is a pointer.
+        if (text.find("(*") != std::string::npos || text.find("(&") != std::string::npos ||
+            text.find("::*") != std::string::npos)
+            return pointer(keep(new FunctionDefinitionDataType("code", dtm_)));
+        int indirections = 0;
+        text = trim(text);
+        for (bool stripped = true; stripped && !text.empty();) {
+            stripped = false;
+            for (const char* qualifier : {" const", " volatile", " restrict", " __restrict"}) {
+                size_t n = std::char_traits<char>::length(qualifier);
+                if (text.size() > n && text.compare(text.size() - n, n, qualifier) == 0) {
+                    text = trim(text.substr(0, text.size() - n));
+                    stripped = true;
+                }
+            }
+            if (text.size() > 1 && text.compare(text.size() - 2, 2, "&&") == 0) {
+                text = trim(text.substr(0, text.size() - 2));
+                ++indirections;
+                stripped = true;
+            } else if (!text.empty() && (text.back() == '*' || text.back() == '&')) {
+                text = trim(text.substr(0, text.size() - 1));
+                ++indirections;
+                stripped = true;
+            }
+        }
+        if (text.empty()) return nullptr;
+        DataType* type = builtin(text);
+        if (!type) {
+            std::string name = baseName(text);
+            if (name.empty()) return nullptr;
+            // A class or enumeration passed by value has an unknown size, so the
+            // registers of the parameters are unknown: Ghidra's decompiler ignores
+            // such a signature and infers the call.
+            if (!indirections) return nullptr;
+            type = structure(name);
+        }
+        for (; indirections > 0; --indirections) type = pointer(type);
+        return type;
+    }
+
+private:
+    DataTypeManagerImpl* dtm_;
+
+    DataType* keep(DataType* type) {
+        DataType* kept = dtm_->addDataType(type);
+        if (kept != type) delete type;
+        return kept;
+    }
+
+    DataType* builtin(const std::string& name) {
+        static const std::map<std::string, std::string> NAMES = {
+            {"void", "void"}, {"bool", "bool"}, {"char", "char"}, {"signed char", "char"},
+            {"unsigned char", "uchar"}, {"short", "short"}, {"unsigned short", "ushort"},
+            {"int", "int"}, {"unsigned int", "uint"}, {"long", "long"}, {"unsigned long", "ulong"},
+            {"long long", "longlong"}, {"unsigned long long", "ulonglong"},
+            {"float", "float"}, {"double", "double"}, {"long double", "longdouble"}};
+        auto it = NAMES.find(name);
+        if (it == NAMES.end()) return nullptr;
+        if (DataType* type = dtm_->getDataType(CategoryPath::ROOT(), it->second)) return type;
+        if (it->second == "char") return keep(new CharDataType(dtm_));
+        if (it->second == "uchar") return keep(new UnsignedCharDataType(dtm_));
+        return nullptr;
+    }
+};
+
+} // namespace
+
+DemangledSignatureAnalyzer::DemangledSignatureAnalyzer()
+    : AbstractAnalyzer("Demangled Signatures",
+                       "Applies the parameters stated by mangled C++ names.",
+                       AnalyzerType::BYTE_ANALYZER) {
+    setPriority(AnalysisPriority::FORMAT_ANALYSIS.after().after());  // debug information comes first
+    setDefaultEnablement(true);
+    setSupportsOneTimeAnalysis(true);
+}
+
+bool DemangledSignatureAnalyzer::canAnalyze(Program* program) const {
+    return program != nullptr;
+}
+
+bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, bool member) {
+    auto* dtm = program ? dynamic_cast<DataTypeManagerImpl*>(program->getDataTypeManager()) : nullptr;
+    if (!dtm || !function) return false;
+    if (signatureSourceOutranks(function->getSignatureSource(), SignatureSource::IMPORT_HEURISTIC)) return false;
+    std::string mangled = function->getName();
+    if (mangled.compare(0, 2, "_Z") != 0) return false;
+    mangled = mangled.substr(0, mangled.find('.'));  // .constprop.0, .part.0
+
+    int status = 0;
+    char* raw = abi::__cxa_demangle(mangled.c_str(), nullptr, nullptr, &status);
+    if (status != 0 || !raw) return false;
+    std::string text = raw;
+    std::free(raw);
+
+    // NAME(PARAMETERS) QUALIFIERS; data and special names have no parameter list.
+    size_t close = text.rfind(')');
+    if (close == std::string::npos) return false;
+    size_t open = close;
+    for (int depth = 0;; --open) {
+        if (text[open] == ')') ++depth;
+        if (text[open] == '(' && --depth == 0) break;
+        if (open == 0) return false;
+    }
+    std::string list = text.substr(open + 1, close - open - 1);
+    std::vector<std::string> scope = split(text.substr(0, open), "::");
+    if (list.find("anonymous namespace") == 0) return false;
+
+    Types types(dtm);
+    std::vector<DataType*> parameters;
+    bool variadic = false;
+    if (!trim(list).empty()) {
+        for (const std::string& part : split(list, ",")) {
+            if (trim(part) == "...") {
+                variadic = true;
+                break;
+            }
+            DataType* type = types.parse(part);
+            if (!type) return false;
+            parameters.push_back(type);
+        }
+    }
+
+    std::string owner = scope.size() > 1 ? baseName(scope[scope.size() - 2]) : "";
+    size_t space = owner.rfind(' ');  // a template's return type precedes its name
+    if (space != std::string::npos) owner.erase(0, space + 1);
+    std::string name = baseName(scope.back());
+    bool structor = !owner.empty() && (name == owner || name == "~" + owner);
+    bool takesThis = !owner.empty() && (structor || member);
+
+    while (!function->getParameters().empty()) function->removeVariable(function->getParameters().front());
+    if (takesThis)
+        function->addParameter(new ParameterImpl("this", types.pointer(types.structure(owner)), program));
+    for (size_t i = 0; i < parameters.size(); ++i)
+        function->addParameter(new ParameterImpl("param_" + std::to_string(i + 1), parameters[i], program));
+    if (name == "operator new" || name == "operator new[]")
+        function->setReturnType(types.parse("void*"));
+    else if (name == "operator delete" || name == "operator delete[]")
+        function->setReturnType(types.parse("void"));
+    auto* signature = new FunctionSignatureImpl(function->getName());
+    signature->setHasVarArgs(variadic);
+    function->setSignature(signature);
+    function->setSignatureSource(SignatureSource::IMPORT_HEURISTIC);
+    return true;
+}
+
+bool DemangledSignatureAnalyzer::added(Program* program, const AddressSetView& set,
+                                       TaskMonitor* monitor, MessageLog& log) {
+    FunctionManager* funcMgr = program ? program->getFunctionManager() : nullptr;
+    if (!funcMgr) return false;
+    int applied = 0;
+    FunctionIterator it = funcMgr->getFunctions(set, true);
+    while (it.hasNext() && !(monitor && monitor->isCancelled()))
+        if (apply(program, it.next(), false)) ++applied;
+    Msg::info(getName(), "applied " + std::to_string(applied) + " signatures");
+    return true;
+}
+
+} // namespace ghidra

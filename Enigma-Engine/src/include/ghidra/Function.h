@@ -76,6 +76,7 @@ public:
 
     const std::vector<Variable*>& getParameters() const { return parameters_; }
     void addParameter(Variable* param) { parameters_.push_back(param); }
+    /// Appends a parameter unless a better source already declared the parameters.
     bool addParameter(Variable* param, SignatureSource source);
 
     const std::vector<Variable*>& getLocalVariables() const { return localVariables_; }

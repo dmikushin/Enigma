@@ -27,6 +27,7 @@
 #include <ghidra/EmbeddedMediaAnalyzer.h>
 #include <iostream>
 #include <ghidra/DWARFAnalyzer.h>
+#include <ghidra/DemangledSignatureAnalyzer.h>
 #include <ghidra/ApplyDataArchiveAnalyzer.h>
 #include <ghidra/AggressiveInstructionFinderAnalyzer.h>
 #include <ghidra/CallFixupAnalyzer.h>
@@ -142,6 +143,7 @@
 #include <ghidra/AddressSet.h>
 #include <ghidra/AddressFactory.h>
 #include <ghidra/Memory.h>
+#include <ghidra/MemoryBlock.h>
 #include <ghidra/AnalysisScheduler.h>
 #include <ghidra/AggressiveRecoveryAnalyzer.h>
 #include <ghidra/FunctionBodyFinalizer.h>
@@ -252,6 +254,7 @@ void AutoAnalysisManager::initializeDefaultAnalyzers() {
     registerAnalyzer(std::make_unique<SharedReturnJumpAnalyzer>());
     registerAnalyzer(std::make_unique<EmbeddedMediaAnalyzer>());
     registerAnalyzer(std::make_unique<DWARFAnalyzer>());
+    registerAnalyzer(std::make_unique<DemangledSignatureAnalyzer>());
     registerAnalyzer(std::make_unique<ApplyDataArchiveAnalyzer>());
     registerAnalyzer(std::make_unique<AggressiveInstructionFinderAnalyzer>());
     registerAnalyzer(std::make_unique<CallFixupAnalyzer>());
@@ -403,19 +406,14 @@ AnalysisTaskList* AutoAnalysisManager::getTaskList(AnalyzerType type) {
 }
 
 AddressSet AutoAnalysisManager::buildFullAddressSet() {
+    // Every mapped byte. Program's minimum and maximum address are no guide:
+    // no loader sets them.
     AddressSet entireSet;
-    if (!program_) return entireSet;
-    auto* memory = program_->getMemory();
-    if (memory) {
-        Address minAddress = program_->getMinAddress();
-        Address maxAddress = program_->getMaxAddress();
-        if (minAddress != Address::NO_ADDRESS && maxAddress != Address::NO_ADDRESS && minAddress < maxAddress) {
-            entireSet.addRange(minAddress, maxAddress);
-        } else {
-            Address imageBase = program_->getImageBase();
-            entireSet.addRange(imageBase, imageBase.add(0x100000));
-        }
-    } else {
+    Memory* memory = program_ ? program_->getMemory() : nullptr;
+    if (!memory) return entireSet;
+    for (MemoryBlock* block : memory->getBlocks())
+        if (block && block->getSize() > 0) entireSet.addRange(block->getStart(), block->getEnd());
+    if (entireSet.isEmpty()) {  // a program without memory: analyzers can still use its loader
         Address imageBase = program_->getImageBase();
         entireSet.addRange(imageBase, imageBase.add(0x100000));
     }
@@ -428,6 +426,7 @@ void AutoAnalysisManager::analyze(TaskMonitor* monitor) {
     AddressSet entireSet = buildFullAddressSet();
     analyzeRange(entireSet, monitor);
     processSchedulerQueue();
+    if (!monitor || !monitor->isCancelled()) program_->setAnalyzed(true);
     notifyAnalysisEnded(monitor ? monitor->isCancelled() : false);
     isAnalyzing_ = false;
 }

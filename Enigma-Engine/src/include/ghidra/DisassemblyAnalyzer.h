@@ -21,7 +21,12 @@ public:
                TaskMonitor* monitor, MessageLog& log) override;
     bool canAnalyze(Program* program) const override;
 
+    /// Also start at these addresses inside functions, e.g. the targets of a jump table
+    void follow(std::vector<uint64_t> targets) { targets_ = std::move(targets); }
+
 private:
+    std::vector<uint64_t> targets_;
+
     // Compressed-ISA context tracking (GP-6766). NOTE: this Capstone has no
     // MIPS16e mode: mode 1 selects microMIPS tables, so native 2-byte rows
     // have plausible lengths but microMIPS-flavored mnemonics. The

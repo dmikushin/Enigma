@@ -164,30 +164,17 @@ size_t Listing::getInstructionCount() const { return instructions_.size(); }
 size_t Listing::getDataCount() const { return data_.size(); }
 
 std::vector<Instruction*> Listing::getInstructions(const AddressSetView& set) const {
+    // In address order, touching only the ranges asked for: callers do this once
+    // per function, so a scan of the whole listing is quadratic in the program.
+    if (instructionsDirty_) rebuildSortedInstructions();
     std::vector<Instruction*> result;
-    // A function body is far smaller than the program: probe its addresses
-    // instead of testing every instruction, or per-function callers become
-    // quadratic in the size of the program.
-    if (static_cast<uint64_t>(set.getNumAddresses()) < instructions_.size()) {
-        std::unique_ptr<AddressRangeIterator> ranges(set.getAddressRanges());
-        while (ranges && ranges->hasNext()) {
-            const AddressRange& range = ranges->next();
-            uint64_t offset = static_cast<uint64_t>(range.getMinAddress().getOffset());
-            uint64_t last = static_cast<uint64_t>(range.getMaxAddress().getOffset());
-            for (;; ++offset) {
-                auto it = instructions_.find(offset);
-                if (it != instructions_.end() && it->second &&
-                    set.contains(it->second->getAddress()))
-                    result.push_back(it->second);
-                if (offset == last) break;
-            }
-        }
-        return result;
-    }
-    for (const auto& pair : instructions_) {
-        if (pair.second && set.contains(pair.second->getAddress())) {
-            result.push_back(pair.second);
-        }
+    std::unique_ptr<AddressRangeIterator> ranges(set.getAddressRanges());
+    while (ranges && ranges->hasNext()) {
+        const AddressRange range = ranges->next();
+        auto it = std::lower_bound(sortedInstructions_.begin(), sortedInstructions_.end(), range.getMinAddress(),
+            [](const Instruction* inst, const Address& addr) { return inst->getAddress() < addr; });
+        for (; it != sortedInstructions_.end() && (*it)->getAddress() <= range.getMaxAddress(); ++it)
+            result.push_back(*it);
     }
     return result;
 }

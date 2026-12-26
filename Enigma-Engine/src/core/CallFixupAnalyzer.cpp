@@ -138,7 +138,6 @@ bool CallFixupAnalyzer::added(Program* program, const AddressSetView& set, TaskM
             function->setCallFixup(fixupName);
         }
 
-        bool hasCallFixup = !function->getCallFixup().empty();
         bool noReturn = function->hasNoReturn();
 
         // Check if this is a known non-returning function (even if not flagged yet)
@@ -150,9 +149,10 @@ bool CallFixupAnalyzer::added(Program* program, const AddressSetView& set, TaskM
             }
         }
 
-        if (!noReturn && !hasCallFixup) continue;
+        // A fixup replaces the call by injected p-code that falls through; only a
+        // call that does not return ends its caller's flow.
+        if (!noReturn) continue;
 
-        // For non-returning functions, set CALL_RETURN override on all call references
         std::vector<Reference*> refs = refMgr->getReferencesTo(function->getEntryPoint());
         for (Reference* ref : refs) {
             if (!ref || !ref->getReferenceType()->isCall()) continue;

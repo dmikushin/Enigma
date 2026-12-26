@@ -1211,6 +1211,8 @@ if (!dt) continue;
         }
     }
 
+    // A snapshot carries the stored analysis results and the user's edits.
+    program->setAnalyzed(true);
     return program;
 }
 
