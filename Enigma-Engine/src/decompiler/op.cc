@@ -615,12 +615,13 @@ uintb PcodeOp::getNZMaskLocal(bool cliploop) const
 	if (sa >= 8*sz1)
 	  resmask = 0;
 	else if (sa >= 8*sizeof(uintb)) {
-	  // Full mask shifted over 8*sizeof(uintb)
-	  resmask = calc_mask( sz1-sizeof(uintb) );
-	  // Shift over remaining portion of sa
-	  resmask >>= (sa-8*sizeof(uintb));
+	  // Only bits beyond the precision of the mask remain, all of them possibly set
+	  int4 numbits = 8*sz1 - sa;
+	  resmask = ~((uintb)0);
+	  if (numbits < 8*sizeof(uintb))
+	    resmask >>= 8*sizeof(uintb) - numbits;
 	}
-	else {
+	else if (sa != 0) {
 	  // Fill in one bits from part of mask not originally
 	  // calculated
 	  uintb tmp = 0;
@@ -642,7 +643,7 @@ uintb PcodeOp::getNZMaskLocal(bool cliploop) const
       }
       else {
 	resmask = pcode_right(resmask,sa);
-	resmask |= (fullmask >> sa) ^ fullmask;			// Don't know what the new high bits are
+	resmask |= pcode_right(fullmask,sa) ^ fullmask;			// Don't know what the new high bits are
       }
     }
     break;

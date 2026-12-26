@@ -2519,7 +2519,7 @@ bool LessConstForm::applyRule(SplitVarnode &i,PcodeOp *op,bool workishi,Funcdata
   signcompare = ((op->code()==CPUI_INT_SLESSEQUAL)||(op->code()==CPUI_INT_SLESS));
   hilessequalform = ((op->code()==CPUI_INT_SLESSEQUAL)||(op->code()==CPUI_INT_LESSEQUAL));
 
-  uintb val = cvn->getOffset() << 8*losize;
+  uintb val = pcode_left(cvn->getOffset(),8*losize);
   if (hilessequalform != (inslot==1))
     val |= calc_mask(losize);
 

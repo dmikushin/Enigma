@@ -1663,7 +1663,9 @@ int4 RuleAndPiece::applyOp(PcodeOp *op,Funcdata &data)
     if (!lowvn->isHeritageKnown()) continue;
     maskhigh = highvn->getNZMask();
     masklow = lowvn->getNZMask();
-    if ((maskhigh & (othermask>>(lowvn->getSize()*8)))==0) {
+    // Nothing is known about mask bits beyond the precision of uintb
+    uintb otherhigh = (lowvn->getSize() < sizeof(uintb)) ? othermask>>(lowvn->getSize()*8) : ~((uintb)0);
+    if ((maskhigh & otherhigh)==0) {
       if ((maskhigh==0)&&(highvn->isConstant())) continue; // Handled by piece2zext
       opc = CPUI_INT_ZEXT;
       break;
@@ -10336,14 +10338,13 @@ Varnode *RulePopcountBoolXor::getBooleanResult(Varnode *vn,int4 bitPos,int4 &con
 
 {
   constRes = -1;
-  uintb mask = 1;
-  mask <<= bitPos;
+  uintb mask = pcode_left(1,bitPos);
   Varnode *vn0;
   Varnode *vn1;
   int4 sa;
   for(;;) {
     if (vn->isConstant()) {
-      constRes = (vn->getOffset() >> bitPos) & 1;
+      constRes = pcode_right(vn->getOffset(),bitPos) & 1;
       return (Varnode *)0;
     }
     if (!vn->isWritten()) return (Varnode *)0;
@@ -10378,7 +10379,7 @@ Varnode *RulePopcountBoolXor::getBooleanResult(Varnode *vn,int4 bitPos,int4 &con
       case CPUI_SUBPIECE:
 	sa = (int4)op->getIn(1)->getOffset() * 8;
 	bitPos += sa;
-	mask <<= sa;
+	mask = pcode_left(1,bitPos);
 	vn = op->getIn(0);
 	break;
       case CPUI_PIECE:
@@ -10388,7 +10389,7 @@ Varnode *RulePopcountBoolXor::getBooleanResult(Varnode *vn,int4 bitPos,int4 &con
 	if (bitPos >= sa) {
 	  vn = vn0;
 	  bitPos -= sa;
-	  mask >>= sa;
+	  mask = pcode_left(1,bitPos);
 	}
 	else {
 	  vn = vn1;
@@ -10400,7 +10401,7 @@ Varnode *RulePopcountBoolXor::getBooleanResult(Varnode *vn,int4 bitPos,int4 &con
 	sa = (int4) vn1->getOffset();
 	if (sa > bitPos) return (Varnode *)0;
 	bitPos -= sa;
-	mask >>= sa;
+	mask = pcode_left(1,bitPos);
 	vn = op->getIn(0);
 	break;
       case CPUI_INT_RIGHT:
@@ -10411,7 +10412,7 @@ Varnode *RulePopcountBoolXor::getBooleanResult(Varnode *vn,int4 bitPos,int4 &con
 	vn = op->getIn(0);
 	bitPos += sa;
 	if (bitPos >= vn->getSize() * 8) return (Varnode *)0;
-	mask <<= sa;
+	mask = pcode_left(1,bitPos);
 	break;
       default:
 	return (Varnode *)0;

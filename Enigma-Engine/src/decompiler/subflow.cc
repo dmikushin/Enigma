@@ -807,7 +807,11 @@ bool SubvariableFlow::traceBackward(ReplaceVarnode *rvn)
     return true;
   case CPUI_SUBPIECE:
     sa = (int4)op->getIn(1)->getOffset() * 8;
+    if (sa >= sizeof(uintb)*8)
+      break;			// Beyond precision of mask
     newmask = rvn->mask << sa;
+    if ((newmask>>sa) != rvn->mask)
+      break;			// Subvariable extends beyond precision of mask
     rop = createOp(CPUI_COPY,1,rvn);
     if (!createLink(rop,newmask,0,op->getIn(0))) return false;
     return true;
@@ -2480,7 +2484,7 @@ void SplitDatatype::buildInConstants(Varnode *rootVn,vector<Varnode *> &inVarnod
     int4 off = dataTypePieces[i].offset;
     if (bigEndian)
       off = rootVn->getSize() - off - dt->getSize();
-    uintb val = (baseVal >> (8*off)) & calc_mask(dt->getSize());
+    uintb val = pcode_right(baseVal,8*off) & calc_mask(dt->getSize());
     Varnode *outVn = data.newConstant(dt->getSize(), val);
     inVarnodes.push_back(outVn);
     outVn->updateType(dt);
