@@ -578,8 +578,12 @@ public:
         for (const auto& sym : symbols_) {
             if (sym.isFunction || sym.address == 0) continue;
             Address symAddr(ramSpace, static_cast<int64_t>(sym.address));
-            if (mem->getBlock(symAddr) && formatName_ == "COFF") {
+            if (!mem->getBlock(symAddr)) continue;
+            if (formatName_ == "COFF") {
                 symTable->createLabel(symAddr, sym.name, SourceType::IMPORTED);
+            } else if (formatName_ == "ELF" && sym.elfSymbolType == 1 && !sym.name.empty()) {  // STT_OBJECT
+                Symbol* object = symTable->createLabel(symAddr, sym.name, SourceType::IMPORTED);
+                if (object) object->setSymbolType(SymbolType::GLOBAL_VARIABLE);
             }
         }
 

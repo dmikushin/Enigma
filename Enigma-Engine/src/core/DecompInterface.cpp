@@ -179,6 +179,10 @@ struct DecompInterface::Impl {
             return false;
         }
 
+        // DecompileOptions "Respect readonly flags", which Ghidra sets by default:
+        // a load from read-only memory becomes the constant stored there.
+        arch->readonlypropagate = true;
+
         // GP-6766 MIPS16e: paint ISA_MODE=1 over the STO_MIPS16 ranges the
         // loader recorded, so the 16-bit SLEIGH tables decode there. With
         // the default context (ISA_MODE=0) those bytes mis-decode as 32-bit.
@@ -333,8 +337,9 @@ struct DecompInterface::Impl {
                 bridge.bridgeFunctionSignatures();
                 bridge.bridgeImportSignatures();
                 bridge.bridgeNoReturnFlags();
+                bridge.bridgeReadOnlyRanges();  // first: a symbol takes the property when it is added
+                bridge.bridgeData();
                 bridge.bridgeLabels();
-                bridge.bridgeReadOnlyRanges();
             } catch (const std::exception& e) {
                 std::cerr << "DecompInterface: type bridge failed: " << e.what() << "\n";
             } catch (...) {

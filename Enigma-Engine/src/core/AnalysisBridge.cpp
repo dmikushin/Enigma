@@ -102,6 +102,8 @@ void AnalysisBridge::enrichSymbolNames() {
         if (!sym) continue;
         uint64_t addrVal = static_cast<uint64_t>(sym->getAddress().getOffset());
         if (addrVal == 0) continue;
+        // These names become functions of the decompiler; see bridgeData() for variables.
+        if (sym->getSymbolType() == SymbolType::GLOBAL_VARIABLE) continue;
         std::string name = sym->getName();
         if (name.empty()) continue;
 
@@ -313,6 +315,45 @@ void AnalysisBridge::bridgeTypes() {
     }
 }
 
+void AnalysisBridge::bridgeData() {
+    if (!program_ || !arch_ || !arch_->types) return;
+    ghidra_decompiler::Scope* globalScope = getGlobalScope();
+    ghidra_decompiler::AddrSpace* dataSpace = arch_->getDefaultDataSpace();
+    Memory* memory = program_->getMemory();
+    SymbolTable* symbols = program_->getSymbolTable();
+    if (!globalScope || !memory || !symbols) return;
+
+    // A symbol lets the decompiler recognize the constant that addresses it, and
+    // the type of a string makes it print the text.
+    auto add = [&](const Address& at, const std::string& name, ghidra_decompiler::Datatype* type, bool typed) {
+        ghidra_decompiler::Address to(dataSpace, mapAddress(static_cast<uint64_t>(at.getOffset())));
+        if (globalScope->queryContainer(to, 1, ghidra_decompiler::Address())) return;
+        ghidra_decompiler::SymbolEntry* entry =
+            globalScope->addSymbol(name, type, to, ghidra_decompiler::Address());
+        uint32_t locks = ghidra_decompiler::Varnode::namelock;
+        if (typed) locks |= ghidra_decompiler::Varnode::typelock;
+        globalScope->setAttribute(entry->getSymbol(), locks);
+    };
+    auto isData = [&](const Address& at) {
+        MemoryBlock* block = memory->getBlock(at);
+        return block && !block->isExecute();
+    };
+
+    for (Data* data : program_->getListing()->getAllData()) {
+        if (!data || !dynamic_cast<StringDataType*>(data->getDataType()) || !isData(data->getAddress())) continue;
+        std::ostringstream name;
+        name << "s_" << std::hex << data->getAddress().getOffset();
+        add(data->getAddress(), name.str(),
+            arch_->types->getTypeArray(data->getLength(), arch_->types->getTypeChar(1)), true);
+    }
+    SymbolIterator it = symbols->getAllProgramSymbols();
+    while (it.hasNext()) {
+        Symbol* symbol = it.next();
+        if (symbol && symbol->getSymbolType() == SymbolType::GLOBAL_VARIABLE && isData(symbol->getAddress()))
+            add(symbol->getAddress(), symbol->getName(), arch_->types->getBase(1, ghidra_decompiler::TYPE_UNKNOWN), false);
+    }
+}
+
 void AnalysisBridge::bridgeLabels() {
     if (!program_ || !arch_) return;
 
@@ -342,6 +383,7 @@ void AnalysisBridge::bridgeLabels() {
         ghidra_decompiler::Address decompAddr(codeSpc, mappedAddr);
         if (globalScope->queryFunction(decompAddr)) continue;
         if (globalScope->queryCodeLabel(decompAddr)) continue;
+        if (globalScope->queryContainer(decompAddr, 1, ghidra_decompiler::Address())) continue;  // data
 
         SymbolType symType = sym->getSymbolType();
         if (isFunctionType(symType)) continue;
@@ -374,6 +416,9 @@ void AnalysisBridge::bridgeReadOnlyRanges() {
     for (const auto& block : mem->getBlocks()) {
         if (!block) continue;
         if (block->isWrite() || block->getSize() == 0) continue;
+        // The loader's view of the file header at address 0 is not memory of the
+        // image: a load through a null pointer has no constant value.
+        if (block->getName() == "ELF_HEADER") continue;
 
         uint64_t startVal = static_cast<uint64_t>(block->getStart().getOffset());
         uint64_t endVal = static_cast<uint64_t>(block->getEnd().getOffset());
