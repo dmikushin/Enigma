@@ -5,12 +5,15 @@
 //     enigma_test_unmapped_flow ENIGMA_DECOMPILE_FULL WORK_DIRECTORY
 //
 // Each ELF goes through both front ends: DecompInterface and the command line tool, whose load
-// images are different classes.
+// images are different classes, and DecompilerAdapter where a case names it.
 #include "ghidra/PassedArguments.h"
 #include "ghidra/Address.h"
 #include "ghidra/AddressSpace.h"
 #include "ghidra/BinaryLoader.h"
 #include "ghidra/DecompInterface.h"
+#include "ghidra/DecompilerAdapter.h"
+#include "ghidra/Function.h"
+#include "ghidra/FunctionManager.h"
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/ProgramDB.h"
 #include "ghidra/TaskMonitor.h"
@@ -97,7 +100,7 @@ std::string little(int64_t value) {
     return s;
 }
 
-std::string throughInterface(const std::string& path) {
+std::string throughLibrary(const std::string& path, uint64_t entry, bool adapter) {
     auto loader = ghidra::createLoader();
     if (!loader->load(path)) return "not loaded";
     ghidra::GenericAddressSpace ram("ram", 64, ghidra::AddressSpace::TYPE_RAM, 1);
@@ -111,22 +114,38 @@ std::string throughInterface(const std::string& path) {
         if (!stub) return "no function to mark as a thunk";
         stub->setThunk(true);
     }
+    const ghidra::Address at(&ram, static_cast<int64_t>(entry));
+    if (adapter) {
+        auto* functions = program.getFunctionManager();
+        auto* function = functions->getFunctionAt(at);
+        if (!function)
+            function = functions->createFunction("function", at, ghidra::AddressSet(at, at),
+                                                 ghidra::SourceType::USER_DEFINED);
+        auto decompiler = ghidra::createDecompilerAdapter();
+        if (!decompiler->initialize(&program)) return "not initialized";
+        const auto result = decompiler->decompileFunction(function);
+        std::string text = result.cCode;
+        for (const auto& w : result.warnings) text += w + "\n";
+        return text;
+    }
     ghidra::DecompInterface decompiler;
     if (!decompiler.openProgram(&program)) return "not opened";
     ghidra::StubTaskMonitor monitor;
-    const auto result = decompiler.decompileFunction(ghidra::Address(&ram, codeAddress), &monitor);
+    const auto result = decompiler.decompileFunction(at, &monitor);
     return result.decompiled ? result.cCode : monitor.getMessage();
 }
 
-std::string throughTool(const std::string& path) {
-    const std::string out = path + ".c";
+std::string throughInterface(const std::string& path) { return throughLibrary(path, codeAddress, false); }
+
+std::string throughTool(const std::string& path, uint64_t entry, const std::string& options = "") {
+    const std::string out = work + "/" + path.substr(path.rfind('/') + 1) + ".c";
     std::remove(out.c_str());
     std::ostringstream command;
-    command << "\"" << tool << "\" -no-crt -max-func 1 -entry " << std::hex << codeAddress
-            << " -o \"" << out << "\" \"" << path << "\" > \"" << path << ".log\" 2>&1";
+    command << "\"" << tool << "\" -no-crt -max-func 1 " << options << " -entry " << std::hex << entry
+            << " -o \"" << out << "\" \"" << path << "\" > \"" << out << ".log\" 2>&1";
     const int status = std::system(command.str().c_str());
     std::ostringstream text;
-    if (status) text << "exit status " << status << "\n" << std::ifstream(path + ".log").rdbuf();
+    if (status) text << "exit status " << status << "\n" << std::ifstream(out + ".log").rdbuf();
     else text << std::ifstream(out).rdbuf();
     return text.str();
 }
@@ -134,16 +153,24 @@ std::string throughTool(const std::string& path) {
 struct Expected { std::vector<std::string> present, absent; };
 bool withTool = true; // the tool has a pipeline of its own, which gives calls no prototypes
 
+void checkText(const std::string& name, const std::string& text, const Expected& e) {
+    bool ok = true;
+    for (const auto& p : e.present) ok = ok && text.find(p) != std::string::npos;
+    for (const auto& p : e.absent) ok = ok && text.find(p) == std::string::npos;
+    check(name, ok, text.substr(0, 3000));
+}
+
+void checkAdapter(const std::string& name, const std::string& path, const Expected& e) {
+    checkText(name + ", DecompilerAdapter", throughLibrary(path, codeAddress, true), e);
+}
+
 void run(const std::string& name, const std::vector<Section>& sections, const std::string& stub, const Expected& e) {
     const std::string path = work + "/" + name + ".elf";
     std::ofstream(path, std::ios::binary) << elf(sections, stub);
     for (const bool cli : {false, true}) {
         if (cli && !withTool) continue;
-        const std::string text = cli ? throughTool(path) : throughInterface(path);
-        bool ok = true;
-        for (const auto& p : e.present) ok = ok && text.find(p) != std::string::npos;
-        for (const auto& p : e.absent) ok = ok && text.find(p) == std::string::npos;
-        check(name + (cli ? ", tool" : ", DecompInterface"), ok, text.substr(0, 3000));
+        const std::string text = cli ? throughTool(path, codeAddress) : throughInterface(path);
+        checkText(name + (cli ? ", tool" : ", DecompInterface"), text, e);
     }
 }
 
@@ -159,9 +186,13 @@ int main(int argc, char** argv) {
     // The last instruction calls a function that does not return but is not known to be one.
     run("call_at_end", {{codeAddress, callStub, true}, ret}, "myAssert",
         {{"myAssert(", "Bad instruction - Truncating control flow here", "halt_baddata"}, {}});
+    checkAdapter("call_at_end", work + "/call_at_end.elf",
+                 {{"halt_baddata"}, {"myAssert(", "Bad instruction - Truncating control flow here"}});
     // Only two of the five bytes of the call exist: flow ends at the call, not behind it.
     run("cut_off_instruction", {{codeAddress, std::string("\x90\xe8\x00", 3), true}, ret}, "myAssert",
         {{"Bad instruction - Truncating control flow here", "halt_baddata()"}, {"myAssert("}});
+    checkAdapter("cut_off_instruction", work + "/cut_off_instruction.elf",
+                 {{"halt_baddata_0x401001"}, {"myAssert("}});
 
     // movzx eax,dil; cmp al,0xff; je +0x22; lea rdx,[table]; movsxd rax,[rdx+rax*4]; add rax,rdx; jmp rax;
     // at 0x18, 0x1e, 0x24: mov eax,N; ret; at 0x2a: xor eax,eax; ret
@@ -173,9 +204,13 @@ int main(int argc, char** argv) {
         table += little(static_cast<int64_t>(codeAddress + 0x18 + 6 * (i % 3)) - static_cast<int64_t>(tableAddress));
     run("whole_jump_table", {{codeAddress, jump, true}, ret, {tableAddress, table, false}}, "unused",
         {{"switch", "0x21"}, {"Treating indirect jump as call"}});
+    checkAdapter("whole_jump_table", work + "/whole_jump_table.elf",
+                 {{"switch", "0x21"}, {"Treating indirect jump as call", "halt_baddata"}});
     // The code admits 255 entries, the file holds three.
     run("cut_off_jump_table", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 12), false}}, "unused",
         {{"Could not emulate address calculation", "Treating indirect jump as call"}, {"halt_baddata"}});
+    checkAdapter("cut_off_jump_table", work + "/cut_off_jump_table.elf",
+                 {{}, {"Could not emulate address calculation", "Treating indirect jump as call", "halt_baddata", "switch"}});
 
     // A case jumps to another function, and the symbol of this one has no size.
     std::string tail = jump;
@@ -258,5 +293,16 @@ int main(int argc, char** argv) {
     check("losesArguments", !ghidra::losesArguments(passed, passed) && !ghidra::losesArguments(passed, {{0x10, 3}, {0x20, 0}, {0x30, 1}}) &&
           ghidra::losesArguments(passed, {{0x10, 1}, {0x20, 0}}) && ghidra::losesArguments(passed, {{0x10, 2}}), "");
     run("enumeration_by_value", {{codeAddress, enumeration, true}, ret}, "_Z4sendPvi4Kind", {{"7,0)"}, {}});
+
+    // Raw binaries, which the tool maps as a whole: jmp to the last instruction; a stub; a call of the stub.
+    for (const size_t size : {size_t(100001)}) {
+        std::string raw(size, '\x90');
+        raw.replace(0, 6, "\xe9" + little(static_cast<int64_t>(size) - 10) + "\xc3");
+        raw.replace(size - 5, 5, "\xe8" + little(5 - static_cast<int64_t>(size)));
+        const std::string name = "raw_" + std::to_string(size), path = work + "/" + name + ".bin";
+        std::ofstream(path, std::ios::binary) << raw;
+        checkText(name + ", tool", throughTool(path, 0x1000, "-base 1000"),
+                  {{"sub_0x1005(", "halt_baddata"}, {}});
+    }
     return failures != 0;
 }
