@@ -152,6 +152,11 @@ bool Function::addParameter(Variable* param, SignatureSource source) {
     return true;
 }
 
+void Function::clearParameters(SignatureSource source) {
+    if (signatureSourceOutranks(paramSource_, source)) return;
+    while (!parameters_.empty()) removeVariable(parameters_.back());
+}
+
 bool Function::setHasNoReturn(bool v, SignatureSource source) {
     if (!signatureSourceOutranks(source, noReturnSource_)) return false;
     hasNoReturn_ = v;

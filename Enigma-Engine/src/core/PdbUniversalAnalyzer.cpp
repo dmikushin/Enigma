@@ -342,6 +342,7 @@ bool PdbUniversalAnalyzer::added(Program* program, const AddressSetView& set,
             auto* argList = typeReader.getType(procType->argListId);
             if (argList && argList->kind == pdb::PdbType::ARGLIST) {
                 int paramOrdinal = 0;
+                func->clearParameters(SignatureSource::PDB);
                 for (uint32_t paramTypeId : argList->memberTypeIds) {
                     DataType* paramDt = typeReader.resolveType(paramTypeId, dtm, typeCache);
                     if (!paramDt) paramDt = dtm->getDataType(CategoryPath::ROOT(), "byte");

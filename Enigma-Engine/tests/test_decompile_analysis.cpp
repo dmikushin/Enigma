@@ -167,6 +167,17 @@ int main() {
              has(decompile(firstDecomp, first.at(0x402000)), "returnfactor*("));
     }
 
+    {
+        // "Auto Analyze" of the GUI runs the analyzers again on the same program.
+        Image image(path);
+        for (int run = 0; run < 2; ++run) {
+            AutoAnalysisManager analysis(&image.program);
+            analysis.initializeDefaultAnalyzers();
+            analysis.analyze(&getDummyMonitor());
+        }
+        TEST("a second analysis does not repeat the parameters", image.function(0x402000)->getParameters().size() == 2);
+    }
+
     std::cout << passed << "/" << total << " tests passed\n";
     return passed == total ? 0 : 1;
 }
