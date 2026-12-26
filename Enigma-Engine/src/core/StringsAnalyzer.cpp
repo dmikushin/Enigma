@@ -94,9 +94,7 @@ bool StringsAnalyzer::added(Program* program, const AddressSetView& set, TaskMon
                 }
 
                 if (allUndefined) {
-                    StringDataType* stringType = new StringDataType();
-                    Data* data = new Data(program, current, stringType, stringLen);
-                    listing->addData(data);
+                    listing->addData(std::make_unique<Data>(program, current, &StringDataType::dataType(), stringLen));
                 }
                 current = current.add(stringLen);
             } else {

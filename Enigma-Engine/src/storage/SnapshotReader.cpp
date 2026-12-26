@@ -711,7 +711,7 @@ if (newDt) {
                     if (mnemonic.empty()) continue;
                     auto* inst = new Instruction(program.get(), addr, mnemonic,
                                                  fbUnit->length(), nullptr);
-                    listing->addInstruction(inst);
+                    listing->addInstruction(std::unique_ptr<Instruction>(inst));
 } else {
                     DataType* dt = nullptr;
                     if (fbUnit->data_type_id() > 0) {

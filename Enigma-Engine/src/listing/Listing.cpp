@@ -135,8 +135,9 @@ Data* Listing::createData(Address addr, DataType* dataType, int length) {
     if (getDataAt(addr) || getInstructionAt(addr)) return nullptr;
     if (length < 0) length = dataType->getLength();
     if (length <= 0) return nullptr;
-    Data* data = new Data(getProgram(), addr, dataType, length);
-    addData(data);
+    auto owned = std::make_unique<Data>(getProgram(), addr, dataType, length);
+    Data* data = owned.get();
+    addData(std::move(owned));
     return data;
 }
 
@@ -144,6 +145,18 @@ void Listing::addData(Data* data) {
     if (!data) return;
     data_[static_cast<uint64_t>(data->getAddress().getOffset())] = data;
     dataDirty_ = true;
+}
+
+void Listing::addInstruction(std::unique_ptr<Instruction> inst) {
+    if (!inst) return;
+    addInstruction(inst.get());
+    owned_.push_back(std::move(inst));
+}
+
+void Listing::addData(std::unique_ptr<Data> data) {
+    if (!data) return;
+    addData(data.get());
+    owned_.push_back(std::move(data));
 }
 
 void Listing::removeInstruction(Address addr) {

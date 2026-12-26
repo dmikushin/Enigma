@@ -60,7 +60,7 @@ static bool tryDisassembleAt(ProgramDB* programDB, Disassembler* disassembler,
         for (const auto& op : di.operands) {
             inst->setOperand(static_cast<int>(inst->getNumOperands()), op);
         }
-        listing->addInstruction(inst);
+        listing->addInstruction(std::unique_ptr<Instruction>(inst));
         offset += di.length;
         ++discovered;
     }

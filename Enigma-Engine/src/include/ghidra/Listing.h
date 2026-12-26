@@ -21,6 +21,7 @@
 #include <string>
 #include <unordered_map>
 #include <cstdint>
+#include <memory>
 
 namespace ghidra {
 
@@ -42,10 +43,15 @@ public:
     CodeUnit* getCodeUnitAt(Address addr) const;
     CodeUnit* getCodeUnitContaining(Address addr) const;
 
+    // Non-owning: callers retain ownership (units may live on the stack).
     void addInstruction(Instruction* inst);
     void addData(Data* data);
+    // Owning: the unit lives as long as the listing, even once it is removed or
+    // replaced, because analyzers hold on to units they looked up.
+    void addInstruction(std::unique_ptr<Instruction> inst);
+    void addData(std::unique_ptr<Data> data);
+    // The listing owns the new unit.
     Data* createData(Address addr, DataType* dataType, int length = -1);
-    // Non-owning: callers retain ownership (units may live on the stack).
     // remove* detaches without deleting.
     void removeInstruction(Address addr);
     void removeData(Address addr);
@@ -75,6 +81,7 @@ private:
     Program* program_ = nullptr;
     std::unordered_map<uint64_t, Instruction*, AddressHash> instructions_;
     std::unordered_map<uint64_t, Data*, AddressHash> data_;
+    std::vector<std::unique_ptr<CodeUnit>> owned_;
 
     void rebuildSortedInstructions() const;
     void rebuildSortedData() const;

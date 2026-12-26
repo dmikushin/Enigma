@@ -287,11 +287,11 @@ bool DisassemblyAnalyzer::added(Program* program, const AddressSetView& set,
             for (size_t oi = 0; oi < di.operandScalars.size(); ++oi) {
                 for (auto& scalar : di.operandScalars[oi]) {
                     if (scalar) {
-                        inst->addOperandScalar(static_cast<int>(oi), scalar.release());
+                        inst->addOperandScalar(static_cast<int>(oi), std::move(scalar));
                     }
                 }
             }
-            listing->addInstruction(inst);
+            listing->addInstruction(std::unique_ptr<Instruction>(inst));
             ++totalInstructions;
 
             // Compressed-ISA context-based mode switching (GP-6766)
@@ -345,10 +345,10 @@ bool DisassemblyAnalyzer::added(Program* program, const AddressSetView& set,
                 }
                 for (size_t oi = 0; oi < delay.operandScalars.size(); ++oi) {
                     for (auto& scalar : delay.operandScalars[oi]) {
-                        if (scalar) delayInst->addOperandScalar(static_cast<int>(oi), scalar.release());
+                        if (scalar) delayInst->addOperandScalar(static_cast<int>(oi), std::move(scalar));
                     }
                 }
-                listing->addInstruction(delayInst);
+                listing->addInstruction(std::unique_ptr<Instruction>(delayInst));
                 ++totalInstructions;
             };
 
