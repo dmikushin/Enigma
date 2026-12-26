@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <ghidra/MessageLog.h>
+#include <ghidra/ProgramDB.h>
 #include <ghidra/ApplyKnownSignatureAnalyzer.h>
 #include <ghidra/DataTypeManagerImpl.h>
 #include <ghidra/FunctionManager.h>
@@ -270,13 +273,23 @@ int main() {
         TEST("fm.unknown_name", func2->getName() == "UnknownThing");
     }
 
-    // ----- Test 12: Signature table is public and clearable -----
+    // ----- Test 12: Every program gets signatures in its own types -----
     {
-        auto& table = ghidra::ApplyKnownSignatureAnalyzer::getSignatureTable();
-        // The table is a static member. We can test its API without building it.
-        // We don't clear it to avoid affecting other tests.
-        // Just verify it's a valid map reference.
-        TEST("table.is_map", (void*)&table == (void*)&table);
+        // The managers of destroyed programs were at addresses that new ones get again.
+        int own = 0;
+        for (int i = 0; i < 50; ++i) {
+            ghidra::GenericAddressSpace ram("ram", 64, ghidra::AddressSpace::TYPE_RAM, 1);
+            ghidra::ProgramDB program("program", nullptr, nullptr);
+            const ghidra::Address entry(&ram, 0x1000);
+            auto* func = program.getFunctionManager()->createFunction("strlen", entry,
+                ghidra::AddressSet(entry, entry), ghidra::SourceType::IMPORTED);
+            ghidra::MessageLog log;
+            ghidra::ApplyKnownSignatureAnalyzer().added(&program, ghidra::AddressSet(entry, entry), nullptr, log);
+            const auto* signature = func->getSignature();
+            const auto types = program.getDataTypeManager()->getDataTypes();
+            if (signature && std::count(types.begin(), types.end(), signature->getReturnType()) == 1) ++own;
+        }
+        TEST("known.types_of_own_program", own == 50);
     }
 
     std::cout << "\n=== Results: " << passed << "/" << total << " passed ===\n";
