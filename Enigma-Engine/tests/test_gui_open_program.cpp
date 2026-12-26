@@ -12,6 +12,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
 
 #include <functional>
@@ -24,6 +25,7 @@
 #include "ConsoleWidget.h"
 #include "MainWindow.h"
 #include <ghidra/BinaryLoader.h>
+#include <ghidra/DecompInterface.h>
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/ProgramDB.h>
 #include <ghidra/storage/BranchManager.h>
@@ -93,6 +95,22 @@ struct Answers {
     }
 };
 
+#ifdef ENIGMA_WRAP_OPEN_PROGRAM
+// The linker sends every call of DecompInterface::openProgram() here (--wrap), which
+// shows what the call site asks for even if the program needs no analysis.
+static int opened = 0, askedToAnalyze = 0;
+extern "C" bool __real__ZN6ghidra15DecompInterface11openProgramEPNS_7ProgramEb(
+    ghidra::DecompInterface* self, ghidra::Program* program, bool analyze);
+extern "C" bool __wrap__ZN6ghidra15DecompInterface11openProgramEPNS_7ProgramEb(
+    ghidra::DecompInterface* self, ghidra::Program* program, bool analyze) {
+    if (QThread::currentThread() == qApp->thread()) {
+        ++opened;
+        askedToAnalyze += analyze;
+    }
+    return __real__ZN6ghidra15DecompInterface11openProgramEPNS_7ProgramEb(self, program, analyze);
+}
+#endif
+
 static int completed(MainWindow& window) {
     int count = 0;
     for (QPlainTextEdit* text : window.findChild<ConsoleWidget*>()->findChildren<QPlainTextEdit*>())
@@ -105,6 +123,9 @@ static void check(MainWindow& window, Answers& answers, const std::string& what,
     AnalyzerSpy spy;
     answers.error.clear();
     int before = completed(window);
+#ifdef ENIGMA_WRAP_OPEN_PROGRAM
+    opened = askedToAnalyze = 0;
+#endif
     open();
     QElapsedTimer clock;
     clock.start();
@@ -115,6 +136,9 @@ static void check(MainWindow& window, Answers& answers, const std::string& what,
               << " on the worker\n";
     TEST(what + ": opened and analyzed", completed(window) == before + 1 && spy.onWorker > 0);
     TEST(what + ": nothing analyzed on the GUI thread", spy.onGui == 0);
+#ifdef ENIGMA_WRAP_OPEN_PROGRAM
+    TEST(what + ": the call site leaves the analysis to the worker", opened > 0 && askedToAnalyze == 0);
+#endif
 }
 
 // A project whose working snapshot, commit and second branch hold an unanalyzed program.

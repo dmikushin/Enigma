@@ -430,6 +430,11 @@ if(ENABLE_GUI AND Qt6_FOUND)
         enigma_engine Qt6::Widgets Qt6::Concurrent Qt6::Svg ${GUI_PLATFORM_LIBS})
     target_compile_definitions(enigma_test_gui_open_program PRIVATE
         ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}" ENIGMA_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    if(UNIX AND NOT APPLE)  # GNU ld, gold, lld and mold know --wrap
+        target_compile_definitions(enigma_test_gui_open_program PRIVATE ENIGMA_WRAP_OPEN_PROGRAM)
+        target_link_options(enigma_test_gui_open_program PRIVATE
+            "LINKER:--wrap=_ZN6ghidra15DecompInterface11openProgramEPNS_7ProgramEb")
+    endif()
     enigma_apply_warning_policy(enigma_test_gui_open_program)
     add_test(NAME enigma_test_gui_open_program COMMAND enigma_test_gui_open_program)
 endif()
