@@ -15,7 +15,17 @@
 void Document::clear() {
     lines_.clear();
     addrIndex_.clear();
+    tokenIndex_.clear();
     maxColumns_ = 0;
+}
+
+// Sort by address and keep the first line of each address: the lines of a document,
+// in particular those of C text, need not be in the order of their addresses.
+static void sortIndex(QVector<QPair<uint64_t, int>>& index) {
+    std::sort(index.begin(), index.end());
+    index.erase(std::unique(index.begin(), index.end(),
+                            [](const auto& a, const auto& b) { return a.first == b.first; }),
+                index.end());
 }
 
 void Document::addLine(Line line) {
@@ -25,6 +35,7 @@ void Document::addLine(Line line) {
 void Document::finalize() {
     maxColumns_ = 0;
     addrIndex_.clear();
+    tokenIndex_.clear();
     for (int i = 0; i < lines_.size(); ++i) {
         Line& l = lines_[i];
         l.text.clear();
@@ -35,11 +46,15 @@ void Document::finalize() {
             col += tok.len + tok.spaceAfter;
             l.text += tok.text;
             l.text += QString(tok.spaceAfter, QLatin1Char(' '));
+            if (tok.addr != 0 && tok.addr != l.addr)
+                tokenIndex_.append({tok.addr, i});
         }
         maxColumns_ = std::max(maxColumns_, col);
         if (l.addr != 0 && (addrIndex_.isEmpty() || addrIndex_.back().first != l.addr))
             addrIndex_.append({l.addr, i});
     }
+    sortIndex(addrIndex_);
+    sortIndex(tokenIndex_);
 }
 
 int Document::lineForAddress(uint64_t addr) const {
@@ -49,6 +64,11 @@ int Document::lineForAddress(uint64_t addr) const {
     if (it == addrIndex_.begin())
         return addrIndex_.front().second;
     --it;
+    // A token inside a line can be closer than the address of any line.
+    auto token = std::upper_bound(tokenIndex_.begin(), tokenIndex_.end(),
+        QPair<uint64_t, int>(addr, INT_MAX));
+    if (token != tokenIndex_.begin() && (--token)->first > it->first)
+        return token->second;
     return it->second;
 }
 

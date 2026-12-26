@@ -14,9 +14,11 @@
 #include <QApplication>
 #include <QXmlStreamReader>
 
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace ghidra;
@@ -40,21 +42,41 @@ static std::string normalized(const std::string& text) {
     return out.substr(std::min(out.find_first_not_of('\n'), out.size()));
 }
 
-// The address each line of the C text belongs to, read from the markup independently
-// of the view: that of the first element on the line whose p-code operation has an
-// address (the statement, if one starts there); 0 for a line without any.
-static std::vector<uint64_t> lineAddresses(const DecompileResults& result) {
+// The addresses of the p-code operations on each line of the C text, in the order of
+// the text, read from the markup independently of the view. The first one is the
+// address of the line (its statement, if one starts there). Comments and labels name
+// the address they stand at directly.
+static std::vector<std::vector<uint64_t>> lineOperations(const DecompileResults& result) {
     const std::map<uint64_t, uint64_t> operations(result.opAddresses.begin(), result.opAddresses.end());
-    std::vector<uint64_t> lines(1, 0);
+    std::vector<std::vector<uint64_t>> lines(1);
     QXmlStreamReader xml(QString::fromStdString(result.markupXml));
     while (!xml.atEnd()) {
         if (xml.readNext() != QXmlStreamReader::StartElement) continue;
-        if (xml.name() == QLatin1String("break")) lines.push_back(0);
+        if (xml.name() == QLatin1String("break")) lines.emplace_back();
         bool present = false;
         const auto operation = operations.find(xml.attributes().value("opref").toULongLong(&present, 0));
-        if (present && operation != operations.end() && lines.back() == 0) lines.back() = operation->second;
+        if (present && operation != operations.end()) lines.back().push_back(operation->second);
+        if (xml.name() == QLatin1String("comment") || xml.name() == QLatin1String("label"))
+            lines.back().push_back(xml.attributes().value("off").toULongLong(nullptr, 0));
     }
     return lines;
+}
+
+// Where a jump to `address` must land, found by looking at every line: the closest
+// address not above it wins; for equal addresses the line that has it as its own
+// address wins over one that only mentions it, then the first line. The first line
+// of the text stands for the entry of the function.
+static int lineOf(uint64_t address, uint64_t entry, const std::vector<std::vector<uint64_t>>& lines) {
+    uint64_t best = entry;
+    int line = 0;
+    for (bool own : {true, false})
+        for (size_t i = 0; i < lines.size(); ++i)
+            for (size_t k = 0; k < (own ? std::min<size_t>(1, lines[i].size()) : lines[i].size()); ++k)
+                if (lines[i][k] <= address && lines[i][k] > best) {
+                    best = lines[i][k];
+                    line = static_cast<int>(i);
+                }
+    return line;
 }
 
 int main(int argc, char** argv) {
@@ -96,17 +118,39 @@ int main(int argc, char** argv) {
         all += shown;
 
         // The view leaves out the empty line after the last line break.
-        auto expected = lineAddresses(result);
-        if (expected.back() == 0) expected.pop_back();
+        auto expected = lineOperations(result);
+        if (expected.back().empty()) expected.pop_back();
         bool mapped = static_cast<int>(expected.size()) == view.document()->lineCount();
         for (size_t i = 0; mapped && i < expected.size(); ++i) {
             const uint64_t address = view.document()->addressForLine(static_cast<int>(i));
-            if (expected[i] == 0 || address == expected[i]) continue;
+            if (expected[i].empty() || address == expected[i][0]) continue;
             mapped = false;
             std::cout << std::hex << "line \"" << view.document()->line(static_cast<int>(i)).text.toStdString()
-                      << "\" is at " << address << ", its operation at " << expected[i] << std::dec << "\n";
+                      << "\" is at " << address << ", its operation at " << expected[i][0] << std::dec << "\n";
         }
         check(function.name + ": lines carry the addresses of their operations", mapped);
+
+        int wrongJumps = 0;
+        for (const auto& operation : result.opAddresses)
+            wrongJumps += view.document()->lineForAddress(operation.second) !=
+                          lineOf(operation.second, function.entryAddress.getOffset(), expected);
+        check(function.name + ": every operation's address leads to its line", wrongJumps == 0);
+        if (wrongJumps)
+            std::cout << wrongJumps << " of " << result.opAddresses.size() << " addresses lead elsewhere\n";
+
+        if (function.name == "_ZN4Node4findEPS_jPKc") {
+            // Against the disassembly: mov 0x8(%rdi),%rdi; test %rdi,%rdi; cmp %esi,(%rdi); cmp (%rdx),%al
+            const std::pair<uint64_t, const char*> jumps[] = {
+                {0x405010, "head = head->next;"},
+                {0x405014, "if (head == (Node *)0x0) {"},
+                {0x405019, "if (head->id == key) {"},
+                {0x405021, "if (head->name[0] == *text) {"}};
+            for (const auto& jump : jumps) {
+                const int line = view.document()->lineForAddress(jump.first);
+                check(std::string("Node::find: jump to ") + jump.second,
+                      view.document()->line(line).text.trimmed().toStdString() == jump.second);
+            }
+        }
     }
     check("all 12 functions of onefunc.elf were decompiled", functions == 12);
     check("escaped characters are decoded", all.find(" < ") != std::string::npos &&

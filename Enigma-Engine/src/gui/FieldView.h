@@ -50,7 +50,8 @@ public:
     std::pair<uint64_t, uint64_t> instructionRangeForAddress(uint64_t addr) const;
 private:
     QVector<Line> lines_;
-    QVector<QPair<uint64_t, int>> addrIndex_;
+    QVector<QPair<uint64_t, int>> addrIndex_;  // address -> line, sorted by address
+    QVector<QPair<uint64_t, int>> tokenIndex_; // the same for tokens with an address of their own
     int maxColumns_ = 0;
 };
 
