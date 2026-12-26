@@ -308,6 +308,18 @@ static void testHeaderBlock() {
     };
     TEST("ElfAnalyzer returns false without a mapped header", p && analyze(*p) == 0);
 
+    // A block at address 0 that starts like an ELF but ends inside its header.
+    for (int size : {16, 40, 63}) {
+        ProgramDB prog("elfcut", nullptr, nullptr);
+        ram = new GenericAddressSpace("ram", 64, AddressSpace::TYPE_RAM, 1);
+        auto* factory = dynamic_cast<ProgramAddressFactory*>(prog.getAddressFactory());
+        factory->addAddressSpace(ram);
+        factory->setDefaultSpace(ram);
+        dynamic_cast<DefaultMemory*>(prog.getMemory())->createInitializedBlock("cut", Address(ram, 0), size, false);
+        prog.getMemory()->setBytes(Address(ram, 0), buildELF(0, 3, 0x388).data(), size);
+        TEST("ElfAnalyzer returns false for a header of " + std::to_string(size) + " bytes", analyze(prog) == 0);
+    }
+
     // Section header table: 4 entries of 64 bytes at 0x1400 by default.
     b = buildELF(0x2305000, 2, 0);
     std::memmove(b.data() + 0x300, b.data() + 0x1400, 4 * 64);

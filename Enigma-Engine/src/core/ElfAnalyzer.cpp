@@ -116,6 +116,7 @@ bool ElfAnalyzer::added(Program* program, const AddressSetView& set, TaskMonitor
     if (ident[0] != 0x7F || ident[1] != 'E' || ident[2] != 'L' || ident[3] != 'F') return false;
 
     bool is64Bit = (ident[4] == 2);
+    if (!mapped(0, is64Bit ? 64 : 52)) return false;
     bool bigEndian = (ident[5] == 2);
 
     DataTypeManager* dtm = program->getDataTypeManager();
