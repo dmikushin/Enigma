@@ -79,9 +79,6 @@ public:
         return parent && parent->right == this;
     }
 
-    bool isDisposed() const {
-        return !color.has_value();
-    }
 };
 
 } // namespace ghidra

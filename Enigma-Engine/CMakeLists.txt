@@ -288,6 +288,11 @@ target_compile_definitions(enigma_test_translator_lifetime PRIVATE
 enigma_apply_warning_policy(enigma_test_translator_lifetime)
 add_test(NAME enigma_test_translator_lifetime COMMAND enigma_test_translator_lifetime)
 
+add_executable(enigma_test_address_set_copy tests/test_address_set_copy.cpp)
+target_link_libraries(enigma_test_address_set_copy PRIVATE enigma_engine)
+enigma_apply_warning_policy(enigma_test_address_set_copy)
+add_test(NAME enigma_test_address_set_copy COMMAND enigma_test_address_set_copy)
+
 add_executable(enigma_test_pe_imports tests/test_pe_imports.cpp)
 target_link_libraries(enigma_test_pe_imports PRIVATE enigma_engine)
 target_compile_definitions(enigma_test_pe_imports PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}"
