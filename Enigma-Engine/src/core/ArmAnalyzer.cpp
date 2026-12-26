@@ -222,7 +222,7 @@ AddressSet ArmAnalyzer::recoverSwitches(Program* program, const AddressSetView& 
     Listing* listing = program->getListing();
     if (!memory || !symTable || !listing) return results;
 
-    AddressRangeIterator* iter = destSet_.getAddressRanges(true);
+    std::unique_ptr<AddressRangeIterator> iter(destSet_.getAddressRanges(true));
     while (iter->hasNext()) {
         if (monitor && monitor->isCancelled()) break;
         const AddressRange& range = iter->next();

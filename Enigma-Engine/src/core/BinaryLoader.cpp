@@ -645,11 +645,11 @@ public:
                 : nullptr;
             if (elfExternals && elfFunctions && elfSymbols) {
                 if (!externalSpace) {
-                    externalSpace = new GenericAddressSpace("EXTERNAL", 64,
+                    auto space = std::make_unique<GenericAddressSpace>("EXTERNAL", 64,
                         AddressSpace::TYPE_EXTERNAL, 0, 0, 0x7FFFFFFFLL);
-                    if (auto* programFactory =
-                            dynamic_cast<ProgramAddressFactory*>(elfAddressFactory))
-                        programFactory->addAddressSpace(externalSpace);
+                    externalSpace = space.get();
+                    dynamic_cast<ProgramAddressFactory&>(*elfAddressFactory)
+                        .addAddressSpace(std::move(space));
                 }
                 long nextExternalId = 0;
                 uint64_t nextExternalOffset = 0;
@@ -748,10 +748,10 @@ public:
                 externalSpace =
                     const_cast<AddressSpace*>(addrFactory->getAddressSpace("EXTERNAL"));
                 if (!externalSpace) {
-                    externalSpace = new GenericAddressSpace("EXTERNAL", 64,
-                                                            AddressSpace::TYPE_EXTERNAL, 0,
-                                                            0, 0x7FFFFFFFLL);
-                    addrFactory->addAddressSpace(externalSpace);
+                    auto space = std::make_unique<GenericAddressSpace>(
+                        "EXTERNAL", 64, AddressSpace::TYPE_EXTERNAL, 0, 0, 0x7FFFFFFFLL);
+                    externalSpace = space.get();
+                    addrFactory->addAddressSpace(std::move(space));
                 }
             }
 

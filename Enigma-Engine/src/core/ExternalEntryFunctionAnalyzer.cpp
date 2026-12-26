@@ -95,7 +95,7 @@ bool ExternalEntryFunctionAnalyzer::added(Program* program, const AddressSetView
     if (!funcStarts.isEmpty()) {
         std::cerr << "[INFO] ExternalEntryFunctionAnalyzer: creating functions at "
                   << funcStarts.getNumAddresses() << " entry points" << std::endl;
-        auto* rangeIter = funcStarts.getAddressRanges(true);
+        std::unique_ptr<AddressRangeIterator> rangeIter(funcStarts.getAddressRanges(true));
         int createIter_ = 0;
         while (rangeIter->hasNext()) {
             if (monitor && monitor->isCancelled()) break;

@@ -18,6 +18,7 @@
 #include <vector>
 #include <string>
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace ghidra {
@@ -85,6 +86,12 @@ public:
 
     bool equals(const AddressFactory& other) const override;
 
+    // The factory owns the space.
+    void addAddressSpace(std::unique_ptr<AddressSpace> space) {
+        addAddressSpace(space.get());
+        ownedSpaces_.push_back(std::move(space));
+    }
+    // The caller keeps the space, which must outlive the program.
     void addAddressSpace(AddressSpace* space) {
         addressSpaces_.push_back(space);
         if (!defaultSpace_) defaultSpace_ = space;
@@ -117,6 +124,7 @@ private:
     Language* language_ = nullptr;
     CompilerSpec* compilerSpec_ = nullptr;
     std::vector<AddressSpace*> addressSpaces_;
+    std::vector<std::unique_ptr<AddressSpace>> ownedSpaces_;
     AddressSpace* defaultSpace_ = nullptr;
     AddressSpace* constantSpace_ = nullptr;
     AddressSpace* uniqueSpace_ = nullptr;

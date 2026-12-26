@@ -198,9 +198,8 @@ DataTypeManagerImpl::DataTypeManagerImpl(const std::string& name) : name_(name) 
 }
 
 DataTypeManagerImpl::~DataTypeManagerImpl() {
-    // Category nodes are plain members of the manager's tree.
-    delete rootCategory_;
-    rootCategory_ = nullptr;
+    // A category does not delete its subcategories, so go by the list of all of them.
+    for (const auto& [_, category] : categoriesById_) delete category;
 }
 
 const std::string& DataTypeManagerImpl::getName() const {

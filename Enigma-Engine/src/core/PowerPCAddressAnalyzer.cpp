@@ -368,7 +368,7 @@ AddressSet PowerPCAddressAnalyzer::recoverSwitches(Program* program, SymbolicPro
     Listing* listing = program->getListing();
     if (!memory || !symTable || !listing) return results;
 
-    AddressRangeIterator* iter = destinationSet.getAddressRanges(true);
+    std::unique_ptr<AddressRangeIterator> iter(destinationSet.getAddressRanges(true));
     while (iter->hasNext()) {
         if (monitor && monitor->isCancelled()) break;
         const AddressRange& range = iter->next();

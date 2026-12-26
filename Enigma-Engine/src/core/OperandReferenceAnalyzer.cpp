@@ -651,7 +651,7 @@ bool OperandReferenceAnalyzer::added(Program* program, const AddressSetView& set
     // Remove disTargets that have defined data
     AddressSet throwOutSet;
     AddressSet doneDisSet;
-    auto disIter = disTargets.getAddressRanges(true);
+    std::unique_ptr<AddressRangeIterator> disIter(disTargets.getAddressRanges(true));
     while (disIter->hasNext()) {
         if (monitor && monitor->isCancelled()) break;
         const AddressRange& range = disIter->next();
@@ -681,7 +681,7 @@ bool OperandReferenceAnalyzer::added(Program* program, const AddressSetView& set
 
     // Create functions at discovered targets
     if (!doDisTargets.isEmpty()) {
-        auto funcIter = doDisTargets.getAddressRanges(true);
+        std::unique_ptr<AddressRangeIterator> funcIter(doDisTargets.getAddressRanges(true));
         while (funcIter->hasNext()) {
             if (monitor && monitor->isCancelled()) break;
             const AddressRange& range = funcIter->next();
@@ -698,7 +698,7 @@ bool OperandReferenceAnalyzer::added(Program* program, const AddressSetView& set
 
         // Add bookmarks for found code
         foundCodeBookmarkLocations = foundCodeBookmarkLocations.subtract(throwOutSet);
-        auto foundIter = foundCodeBookmarkLocations.getAddressRanges(true);
+        std::unique_ptr<AddressRangeIterator> foundIter(foundCodeBookmarkLocations.getAddressRanges(true));
         while (foundIter->hasNext()) {
             if (monitor && monitor->isCancelled()) break;
             const AddressRange& range = foundIter->next();
