@@ -61,6 +61,10 @@ int main(int argc, char** argv) {
     try { high.addNoWrap(1); } catch (const std::overflow_error&) { thrown = true; }
     check("addNoWrap", thrown);
 
+    ghidra::GenericAddressSpace stack("stack", 64, ghidra::AddressSpace::TYPE_STACK, 5);
+    check("stack address", ghidra::Address(&stack, least).toString() == "Stack[-0x8000000000000000]" &&
+                               ghidra::Address(&stack, -16).toString() == "Stack[-0x10]");
+
     const std::string path = "enigma_test_elf_ub.elf";
     std::ofstream(path, std::ios::binary) << misalignedElf();
     auto loader = ghidra::createLoader();

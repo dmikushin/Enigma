@@ -151,8 +151,8 @@ std::string Address::toString(bool showSpace, int minDigits) const {
     std::ostringstream buf;
     if (space_ && space_->isStackSpace()) {
         buf << "Stack[";
-        int64_t disp = offset_;
-        if (disp < 0) { buf << "-"; disp = -disp; }
+        uint64_t disp = static_cast<uint64_t>(offset_);
+        if (offset_ < 0) { buf << "-"; disp = 0 - disp; }
         buf << "0x" << std::hex << disp << "]";
         return buf.str();
     }
