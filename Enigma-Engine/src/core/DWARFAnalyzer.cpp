@@ -1,161 +1,542 @@
 #include <ghidra/DWARFAnalyzer.h>
-#include <ghidra/Program.h>
+#include <ghidra/ProgramDB.h>
 #include <ghidra/Memory.h>
 #include <ghidra/MemoryBlock.h>
 #include <ghidra/SymbolTable.h>
-#include <ghidra/SourceType.h>
 #include <ghidra/FunctionManager.h>
 #include <ghidra/Function.h>
+#include <ghidra/AddressFactory.h>
 #include <ghidra/AddressSet.h>
-#include <ghidra/Listing.h>
-#include <ghidra/DataTypeManager.h>
-#include <ghidra/DataTypeManagerImpl.h>
-#include <ghidra/IntegerDataType.h>
-#include <ghidra/UnsignedIntegerDataType.h>
-#include <ghidra/UnsignedLongDataType.h>
-#include <ghidra/LongDataType.h>
-#include <ghidra/BooleanDataType.h>
-#include <ghidra/ByteDataType.h>
-#include <ghidra/FloatDataType.h>
-#include <ghidra/DoubleDataType.h>
+#include <ghidra/ArrayDataType.h>
 #include <ghidra/CharDataType.h>
+#include <ghidra/DataTypeManagerImpl.h>
+#include <ghidra/EnumDataType.h>
+#include <ghidra/FunctionDefinitionDataType.h>
+#include <ghidra/ParameterImpl.h>
 #include <ghidra/PointerDataType.h>
 #include <ghidra/StructureDataType.h>
-#include <ghidra/UnionDataType.h>
-#include <ghidra/EnumDataType.h>
 #include <ghidra/TypedefDataType.h>
+#include <ghidra/Undefined1DataType.h>
+#include <ghidra/Undefined2DataType.h>
 #include <ghidra/Undefined4DataType.h>
+#include <ghidra/Undefined8DataType.h>
+#include <ghidra/UnionDataType.h>
+#include <ghidra/UnsignedCharDataType.h>
 #include <ghidra/SignatureSource.h>
-#include <ghidra/ParameterImpl.h>
 #include <ghidra/VariableStorage.h>
-#include <ghidra/Language.h>
-#include <ghidra/AddressSpace.h>
-#include <ghidra/MessageLog.h>
 #include <ghidra/TaskMonitor.h>
-#include <ghidra/AddressSetView.h>
-#include <ghidra/Options.h>
+#include <ghidra/MessageLog.h>
 #include <ghidra/Msg.h>
-#include <ghidra/ULEB128.h>
-#include <cstdint>
-#include <string>
-#include <vector>
-#include <unordered_map>
-#include <cstring>
-#include <cctype>
-#include <fstream>
+
 #include <algorithm>
-#include <map>
+#include <cctype>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace ghidra {
 
 namespace {
 
-enum : uint32_t {
-    DW_TAG_compile_unit      = 0x11,
-    DW_TAG_subprogram        = 0x2e,
-    DW_TAG_variable          = 0x34,
-    DW_TAG_namespace         = 0x39,
-    DW_TAG_lexical_block     = 0x0b,
-    DW_TAG_base_type         = 0x24,
-    DW_TAG_pointer_type      = 0x0f,
-    DW_TAG_structure_type    = 0x13,
-    DW_TAG_class_type        = 0x02,
-    DW_TAG_union_type        = 0x17,
-    DW_TAG_enumeration_type  = 0x04,
-    DW_TAG_typedef           = 0x16,
-    DW_TAG_array_type        = 0x01,
-    DW_TAG_const_type        = 0x26,
-    DW_TAG_volatile_type     = 0x35,
-    DW_TAG_formal_parameter  = 0x05,
+enum Tag : uint32_t {
+    TAG_array = 0x01, TAG_class = 0x02, TAG_enumeration = 0x04, TAG_formal_parameter = 0x05,
+    TAG_member = 0x0d, TAG_pointer = 0x0f, TAG_reference = 0x10, TAG_compile_unit = 0x11,
+    TAG_structure = 0x13, TAG_subroutine = 0x15, TAG_typedef = 0x16, TAG_union = 0x17,
+    TAG_subrange = 0x21, TAG_base = 0x24, TAG_const = 0x26, TAG_enumerator = 0x28,
+    TAG_subprogram = 0x2e, TAG_volatile = 0x35, TAG_restrict = 0x37, TAG_rvalue_reference = 0x42,
+    TAG_atomic = 0x47, TAG_skeleton_unit = 0x4a,
 };
 
-enum : uint32_t {
-    DW_AT_name               = 0x03,
-    DW_AT_low_pc             = 0x11,
-    DW_AT_high_pc            = 0x12,
-    DW_AT_type               = 0x49,
-    DW_AT_external           = 0x3f,
-    DW_AT_linkage_name       = 0x6e,
-    DW_AT_MIPS_linkage_name  = 0x2007,
-    DW_AT_sibling            = 0x21,
-    DW_AT_declaration        = 0x3c,
-    DW_AT_byte_size          = 0x0b,
-    DW_AT_encoding           = 0x3e,
-    DW_AT_bit_size           = 0x0d,
-    DW_AT_bit_offset         = 0x0c,
-    DW_AT_calling_convention = 0x36,
-    DW_AT_noreturn           = 0x46,
-    DW_AT_artificial         = 0x34,
-    DW_AT_abstract_origin    = 0x31,
-    DW_AT_specification      = 0x47,
-    DW_AT_comp_dir           = 0x1b,
-    DW_AT_producer           = 0x25,
-    DW_AT_language           = 0x13,
+enum At : uint32_t {
+    AT_name = 0x03, AT_byte_size = 0x0b, AT_low_pc = 0x11, AT_high_pc = 0x12, AT_const_value = 0x1c,
+    AT_upper_bound = 0x2f, AT_abstract_origin = 0x31, AT_artificial = 0x34, AT_count = 0x37,
+    AT_data_member_location = 0x38, AT_declaration = 0x3c, AT_encoding = 0x3e,
+    AT_specification = 0x47, AT_type = 0x49, AT_object_pointer = 0x64, AT_linkage_name = 0x6e,
+    AT_str_offsets_base = 0x72, AT_addr_base = 0x73, AT_noreturn = 0x87, AT_MIPS_linkage_name = 0x2007,
+    AT_data_bit_offset = 0x6b, AT_bit_size = 0x0d,
 };
 
-enum : uint32_t {
-    DW_FORM_addr        = 0x01, DW_FORM_block2 = 0x03, DW_FORM_block4 = 0x04,
-    DW_FORM_data2       = 0x05, DW_FORM_data4 = 0x06, DW_FORM_data8 = 0x07,
-    DW_FORM_string      = 0x08, DW_FORM_block  = 0x09, DW_FORM_block1 = 0x0a,
-    DW_FORM_data1       = 0x0b, DW_FORM_flag   = 0x0c, DW_FORM_sdata  = 0x0d,
-    DW_FORM_strp        = 0x0e, DW_FORM_udata  = 0x0f, DW_FORM_ref_addr = 0x10,
-    DW_FORM_ref1        = 0x11, DW_FORM_ref2   = 0x12, DW_FORM_ref4 = 0x13,
-    DW_FORM_ref8        = 0x14, DW_FORM_ref_udata = 0x15, DW_FORM_indirect = 0x16,
-    DW_FORM_sec_offset  = 0x17, DW_FORM_exprloc = 0x18, DW_FORM_flag_present = 0x19,
-    DW_FORM_implicit_const = 0x21,
+// Reads one section and throws std::out_of_range instead of leaving it.
+class Reader {
+public:
+    Reader(const std::vector<uint8_t>& data, uint64_t pos, uint64_t end)
+        : data_(data), pos_(pos), end_(std::min<uint64_t>(end, data.size())) {}
+    uint64_t pos() const { return pos_; }
+    bool atEnd() const { return pos_ >= end_; }
+    void skip(uint64_t n) {
+        if (pos_ > end_ || n > end_ - pos_) throw std::out_of_range("DWARF data ends early");
+        pos_ += n;
+    }
+    uint64_t u(int size) {
+        uint64_t at = pos_;
+        skip(size);
+        uint64_t v = 0;
+        for (int i = 0; i < size; ++i) v |= static_cast<uint64_t>(data_[at + i]) << (8 * i);
+        return v;
+    }
+    uint64_t uleb() {
+        uint64_t v = 0;
+        for (int shift = 0;; shift += 7) {
+            uint64_t byte = u(1);
+            if (shift < 64) v |= (byte & 0x7f) << shift;
+            if (!(byte & 0x80)) return v;
+        }
+    }
+    int64_t sleb() {
+        uint64_t v = 0;
+        for (int shift = 0;;) {
+            uint64_t byte = u(1);
+            if (shift < 64) v |= (byte & 0x7f) << shift;
+            shift += 7;
+            if (byte & 0x80) continue;
+            if (shift < 64 && (byte & 0x40)) v |= ~0ULL << shift;
+            return static_cast<int64_t>(v);
+        }
+    }
+    std::string str() {
+        std::string s;
+        while (char c = static_cast<char>(u(1))) s += c;
+        return s;
+    }
+
+private:
+    const std::vector<uint8_t>& data_;
+    uint64_t pos_, end_;
 };
 
-struct DWARFAbbreviation {
-    uint32_t code = 0; uint32_t tag = 0; bool hasChildren = false;
-    std::vector<std::pair<uint32_t, uint32_t>> attributes;
+struct Value {
+    enum Kind { NONE, CONST, ADDR, ADDR_INDEX, REF, STRING, STR, LINE_STR, STR_INDEX } kind = NONE;
+    uint64_t number = 0;  // constant, address, index, or offset in the string section
+    std::string text;     // of an inline string
 };
-struct SectionBuf { std::vector<uint8_t> owned; const uint8_t* data = nullptr; int size = 0;
-    bool valid() const { return data != nullptr && size > 0; } };
 
-static uint16_t r16(const uint8_t* p) { return static_cast<uint16_t>(p[0])|(static_cast<uint16_t>(p[1])<<8); }
-static uint32_t r32(const uint8_t* p) { return static_cast<uint32_t>(p[0])|(static_cast<uint32_t>(p[1])<<8)|(static_cast<uint32_t>(p[2])<<16)|(static_cast<uint32_t>(p[3])<<24); }
-static uint64_t r64(const uint8_t* p) { uint64_t v=0; for(int i=0;i<8;++i) v|=static_cast<uint64_t>(p[i])<<(i*8); return v; }
+struct Die {
+    uint32_t tag = 0;
+    size_t unit = 0;
+    std::vector<std::pair<uint32_t, Value>> attributes;
+    std::vector<size_t> children;
+};
 
-static void skipForm(uint32_t form, const uint8_t* data, int& pos, int maxPos, uint8_t addrSize) {
-    switch(form){case DW_FORM_addr:pos+=addrSize;break;case DW_FORM_block1:if(pos<maxPos){int len=data[pos];pos+=1+len;}break;case DW_FORM_block2:if(pos+2<=maxPos){int len=r16(data+pos);pos+=2+len;}break;case DW_FORM_block4:if(pos+4<=maxPos){int len=static_cast<int>(r32(data+pos));pos+=4+len;}break;case DW_FORM_block:case DW_FORM_exprloc:{uint64_t len=readULEB128(data,pos,maxPos);pos+=static_cast<int>(len);break;}case DW_FORM_data1:case DW_FORM_ref1:case DW_FORM_flag:pos+=1;break;case DW_FORM_data2:case DW_FORM_ref2:pos+=2;break;case DW_FORM_data4:case DW_FORM_ref4:case DW_FORM_sec_offset:pos+=4;break;case DW_FORM_data8:case DW_FORM_ref8:pos+=8;break;case DW_FORM_sdata:case DW_FORM_udata:case DW_FORM_ref_udata:readULEB128(data,pos,maxPos);break;case DW_FORM_string:while(pos<maxPos&&data[pos]!=0)++pos;if(pos<maxPos)++pos;break;case DW_FORM_strp:pos+=4;break;case DW_FORM_flag_present:break;case DW_FORM_ref_addr:pos+=addrSize;break;case DW_FORM_indirect:{uint32_t f=static_cast<uint32_t>(readULEB128(data,pos,maxPos));skipForm(f,data,pos,maxPos,addrSize);break;}case DW_FORM_implicit_const:break;default:pos+=4;break;}
+struct Unit {
+    int version = 0, addressSize = 8, offsetSize = 4;
+    uint64_t offset = 0;
+    size_t root = 0;
+};
+
+class Dwarf {
+public:
+    std::vector<uint8_t> info, abbrev, str, lineStr, strOffsets, addr;
+    std::vector<Die> dies;
+
+    // Reads every unit. A damaged unit ends with a note in the log; the others stay usable.
+    void read(TaskMonitor* monitor, MessageLog& log) {
+        for (uint64_t at = 0; at < info.size() && !monitor->isCancelled();) {
+            Reader header(info, at, info.size());
+            uint64_t end = info.size();
+            try {
+                Unit unit;
+                unit.offset = at;
+                uint64_t length = header.u(4);
+                if (length == 0xffffffff) {
+                    unit.offsetSize = 8;
+                    length = header.u(8);
+                }
+                if (length > info.size() - header.pos()) throw std::out_of_range("unit is longer than .debug_info");
+                end = header.pos() + length;
+                unit.version = static_cast<int>(header.u(2));
+                if (unit.version < 2 || unit.version > 5) throw std::out_of_range("unknown DWARF version");
+                uint64_t type = 1, abbrevs = 0;
+                if (unit.version >= 5) {
+                    type = header.u(1);
+                    unit.addressSize = static_cast<int>(header.u(1));
+                    abbrevs = header.u(unit.offsetSize);
+                    if (type == 4 || type == 5) header.skip(8);                          // skeleton, split_compile
+                    if (type == 2 || type == 6) header.skip(8 + unit.offsetSize);        // type, split_type
+                } else {
+                    abbrevs = header.u(unit.offsetSize);
+                    unit.addressSize = static_cast<int>(header.u(1));
+                }
+                if (unit.addressSize != 4 && unit.addressSize != 8) throw std::out_of_range("unknown address size");
+                units_.push_back(unit);
+                readDies(Reader(info, header.pos(), end), abbreviations(abbrevs));
+            } catch (const std::out_of_range& e) {
+                log.append("DWARF", "unit at .debug_info+" + std::to_string(at) + ": " + e.what());
+            }
+            at = end;
+        }
+    }
+
+    // The attribute of a DIE, or of the declaration or abstract instance it completes.
+    const Value* find(size_t die, uint32_t attribute) const {
+        for (int depth = 0; depth < 8; ++depth) {
+            size_t origin = NO_DIE;
+            for (const auto& a : dies[die].attributes) {
+                if (a.first == attribute) return &a.second;
+                if (a.first == AT_abstract_origin || a.first == AT_specification) origin = target(a.second);
+            }
+            if (origin == NO_DIE) break;
+            die = origin;
+        }
+        return nullptr;
+    }
+    size_t reference(size_t die, uint32_t attribute) const {
+        const Value* v = find(die, attribute);
+        return v ? target(*v) : NO_DIE;
+    }
+    uint64_t number(size_t die, uint32_t attribute, uint64_t missing = 0) const {
+        const Value* v = find(die, attribute);
+        return v && v->kind == Value::CONST ? v->number : missing;
+    }
+    bool own(size_t die, uint32_t attribute) const {
+        for (const auto& a : dies[die].attributes)
+            if (a.first == attribute) return true;
+        return false;
+    }
+    std::string string(size_t die, uint32_t attribute) const {
+        const Value* v = find(die, attribute);
+        if (!v) return "";
+        try {
+            switch (v->kind) {
+                case Value::STRING: return v->text;
+                case Value::STR: return Reader(str, v->number, str.size()).str();
+                case Value::LINE_STR: return Reader(lineStr, v->number, lineStr.size()).str();
+                case Value::STR_INDEX: {
+                    const Unit& unit = units_[dies[die].unit];
+                    uint64_t base = base_(unit, AT_str_offsets_base, unit.offsetSize == 8 ? 16 : 8);
+                    uint64_t at = Reader(strOffsets, base + v->number * unit.offsetSize, strOffsets.size()).u(unit.offsetSize);
+                    return Reader(str, at, str.size()).str();
+                }
+                default: return "";
+            }
+        } catch (const std::out_of_range&) {
+            return "";
+        }
+    }
+    bool address(size_t die, uint32_t attribute, uint64_t& out) const {
+        const Value* v = find(die, attribute);
+        if (!v) return false;
+        out = v->number;
+        if (v->kind == Value::ADDR) return true;
+        if (v->kind != Value::ADDR_INDEX) return false;
+        try {
+            const Unit& unit = units_[dies[die].unit];
+            uint64_t base = base_(unit, AT_addr_base, unit.offsetSize == 8 ? 16 : 8);
+            out = Reader(addr, base + v->number * unit.addressSize, addr.size()).u(unit.addressSize);
+            return true;
+        } catch (const std::out_of_range&) {
+            return false;
+        }
+    }
+    int addressSize(size_t die) const { return units_[dies[die].unit].addressSize; }
+
+    static constexpr size_t NO_DIE = static_cast<size_t>(-1);
+
+private:
+    struct Abbreviation {
+        uint32_t tag = 0;
+        bool hasChildren = false;
+        struct Item { uint32_t attribute, form; int64_t constant; };
+        std::vector<Item> items;
+    };
+    using Abbreviations = std::unordered_map<uint64_t, Abbreviation>;
+
+    std::vector<Unit> units_;
+    std::unordered_map<uint64_t, size_t> byOffset_;
+    std::unordered_map<uint64_t, Abbreviations> abbreviations_;
+
+    size_t target(const Value& v) const {
+        if (v.kind != Value::REF) return NO_DIE;
+        auto it = byOffset_.find(v.number);
+        return it == byOffset_.end() ? NO_DIE : it->second;
+    }
+
+    uint64_t base_(const Unit& unit, uint32_t attribute, uint64_t missing) const {
+        for (const auto& a : dies[unit.root].attributes)
+            if (a.first == attribute) return a.second.number;
+        return missing;
+    }
+
+    const Abbreviations& abbreviations(uint64_t offset) {
+        auto known = abbreviations_.find(offset);
+        if (known != abbreviations_.end()) return known->second;
+        Abbreviations table;
+        Reader r(abbrev, offset, abbrev.size());
+        while (uint64_t code = r.uleb()) {
+            Abbreviation a;
+            a.tag = static_cast<uint32_t>(r.uleb());
+            a.hasChildren = r.u(1) != 0;
+            for (;;) {
+                Abbreviation::Item item{static_cast<uint32_t>(r.uleb()), static_cast<uint32_t>(r.uleb()), 0};
+                if (item.form == 0x21) item.constant = r.sleb();  // DW_FORM_implicit_const
+                if (!item.attribute && !item.form) break;
+                a.items.push_back(item);
+            }
+            table.emplace(code, std::move(a));
+        }
+        return abbreviations_.emplace(offset, std::move(table)).first->second;
+    }
+
+    void readDies(Reader r, const Abbreviations& table) {
+        Unit& unit = units_.back();
+        std::vector<size_t> parents;
+        unit.root = dies.size();
+        while (!r.atEnd()) {
+            uint64_t offset = r.pos();
+            uint64_t code = r.uleb();
+            if (code == 0) {
+                if (parents.size() <= 1) return;
+                parents.pop_back();
+                continue;
+            }
+            auto it = table.find(code);
+            if (it == table.end()) throw std::out_of_range("unknown abbreviation code");
+            Die die;
+            die.tag = it->second.tag;
+            die.unit = units_.size() - 1;
+            for (const auto& item : it->second.items) {
+                Value v = value(r, unit, item.form, item.constant);
+                if (wanted(item.attribute)) die.attributes.emplace_back(item.attribute, std::move(v));
+            }
+            size_t index = dies.size();
+            byOffset_[offset] = index;
+            if (!parents.empty()) dies[parents.back()].children.push_back(index);
+            dies.push_back(std::move(die));
+            if (it->second.hasChildren) parents.push_back(index);
+            else if (parents.empty()) return;
+        }
+    }
+
+    static bool wanted(uint32_t attribute) {
+        switch (attribute) {
+            case AT_name: case AT_byte_size: case AT_low_pc: case AT_high_pc: case AT_const_value:
+            case AT_upper_bound: case AT_abstract_origin: case AT_artificial: case AT_count:
+            case AT_data_member_location: case AT_declaration: case AT_encoding: case AT_specification:
+            case AT_type: case AT_object_pointer: case AT_linkage_name: case AT_str_offsets_base:
+            case AT_addr_base: case AT_noreturn: case AT_MIPS_linkage_name: case AT_data_bit_offset:
+            case AT_bit_size:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static Value value(Reader& r, const Unit& unit, uint32_t form, int64_t constant) {
+        Value v;
+        auto set = [&v](Value::Kind kind, uint64_t number) { v.kind = kind; v.number = number; };
+        switch (form) {
+            case 0x01: set(Value::ADDR, r.u(unit.addressSize)); break;                 // addr
+            case 0x03: r.skip(r.u(2)); break;                                          // block2
+            case 0x04: r.skip(r.u(4)); break;                                          // block4
+            case 0x05: set(Value::CONST, r.u(2)); break;                               // data2
+            case 0x06: set(Value::CONST, r.u(4)); break;                               // data4
+            case 0x07: set(Value::CONST, r.u(8)); break;                               // data8
+            case 0x08: v.kind = Value::STRING; v.text = r.str(); break;                // string
+            case 0x09: case 0x18: r.skip(r.uleb()); break;                             // block, exprloc
+            case 0x0a: r.skip(r.u(1)); break;                                          // block1
+            case 0x0b: case 0x0c: set(Value::CONST, r.u(1)); break;                    // data1, flag
+            case 0x0d: set(Value::CONST, static_cast<uint64_t>(r.sleb())); break;      // sdata
+            case 0x0e: set(Value::STR, r.u(unit.offsetSize)); break;                   // strp
+            case 0x0f: set(Value::CONST, r.uleb()); break;                             // udata
+            case 0x10:                                                                 // ref_addr
+                set(Value::REF, r.u(unit.version == 2 ? unit.addressSize : unit.offsetSize));
+                break;
+            case 0x11: set(Value::REF, unit.offset + r.u(1)); break;                   // ref1
+            case 0x12: set(Value::REF, unit.offset + r.u(2)); break;                   // ref2
+            case 0x13: set(Value::REF, unit.offset + r.u(4)); break;                   // ref4
+            case 0x14: set(Value::REF, unit.offset + r.u(8)); break;                   // ref8
+            case 0x15: set(Value::REF, unit.offset + r.uleb()); break;                 // ref_udata
+            case 0x16: {                                                               // indirect
+                uint32_t actual = static_cast<uint32_t>(r.uleb());
+                if (actual == 0x16) throw std::out_of_range("nested DW_FORM_indirect");
+                return value(r, unit, actual, actual == 0x21 ? r.sleb() : 0);
+            }
+            case 0x17: set(Value::CONST, r.u(unit.offsetSize)); break;                 // sec_offset
+            case 0x19: set(Value::CONST, 1); break;                                    // flag_present
+            case 0x1a: case 0x1f02: set(Value::STR_INDEX, r.uleb()); break;            // strx, GNU_str_index
+            case 0x1b: case 0x1f01: set(Value::ADDR_INDEX, r.uleb()); break;           // addrx, GNU_addr_index
+            case 0x1c: r.skip(4); break;                                               // ref_sup4
+            case 0x1d: case 0x1f20: case 0x1f21: r.skip(unit.offsetSize); break;       // strp_sup, GNU_*_alt
+            case 0x1e: r.skip(16); break;                                              // data16
+            case 0x1f: set(Value::LINE_STR, r.u(unit.offsetSize)); break;              // line_strp
+            case 0x20: case 0x24: r.skip(8); break;                                    // ref_sig8, ref_sup8
+            case 0x21: set(Value::CONST, static_cast<uint64_t>(constant)); break;      // implicit_const
+            case 0x22: case 0x23: r.uleb(); break;                                     // loclistx, rnglistx
+            case 0x25: case 0x26: case 0x27: case 0x28:                                // strx1..strx4
+                set(Value::STR_INDEX, r.u(static_cast<int>(form - 0x24)));
+                break;
+            case 0x29: case 0x2a: case 0x2b: case 0x2c:                                // addrx1..addrx4
+                set(Value::ADDR_INDEX, r.u(static_cast<int>(form - 0x28)));
+                break;
+            default: throw std::out_of_range("unknown form " + std::to_string(form));
+        }
+        return v;
+    }
+};
+
+std::string sanitize(const std::string& s) {
+    std::string out;
+    for (char c : s)
+        out += std::isspace(static_cast<unsigned char>(c)) ? '_' : c;
+    return out;
 }
 
-static uint64_t readFormVal(uint32_t form, const uint8_t* data, int& pos, int maxPos, uint8_t addrSize) {
-    switch(form){case DW_FORM_addr:if(addrSize==8){uint64_t v=r64(data+pos);pos+=8;return v;}{uint64_t v=r32(data+pos);pos+=4;return v;}case DW_FORM_data1:case DW_FORM_ref1:case DW_FORM_flag:{uint64_t v=data[pos];pos+=1;return v;}case DW_FORM_data2:case DW_FORM_ref2:{uint64_t v=r16(data+pos);pos+=2;return v;}case DW_FORM_data4:case DW_FORM_ref4:{uint64_t v=r32(data+pos);pos+=4;return v;}case DW_FORM_data8:case DW_FORM_ref8:{uint64_t v=r64(data+pos);pos+=8;return v;}case DW_FORM_udata:case DW_FORM_ref_udata:return readULEB128(data,pos,maxPos);case DW_FORM_sdata:return static_cast<uint64_t>(readSLEB128(data,pos,maxPos));case DW_FORM_sec_offset:{uint64_t v=r32(data+pos);pos+=4;return v;}case DW_FORM_flag_present:return 1;case DW_FORM_implicit_const:return 0;default:return 0;}
-}
+// Data types for the type DIEs, as DWARFDataTypeImporter makes them.
+class Types {
+public:
+    Types(const Dwarf& dwarf, DataTypeManagerImpl* dtm) : dwarf_(dwarf), dtm_(dtm) {}
 
-static std::string readStr(const uint8_t* data, int& pos, int maxPos) { std::string s; while(pos<maxPos&&data[pos]!=0)s+=static_cast<char>(data[pos++]); if(pos<maxPos)++pos; return s; }
-static bool readFormStr(uint32_t form, const uint8_t* data, int& pos, int maxPos, const SectionBuf& debugStr, std::string& out) {
-    if(form==DW_FORM_string){out=readStr(data,pos,maxPos);return!out.empty();}if(form==DW_FORM_strp){uint64_t off=r32(data+pos);pos+=4;if(static_cast<int>(off)<debugStr.size){out=reinterpret_cast<const char*>(debugStr.data+off);return true;}}return false;
-}
+    // A built-in type; the manager starts without the character and undefined ones.
+    DataType* named(const std::string& name) {
+        if (DataType* type = dtm_->getDataType(CategoryPath::ROOT(), name)) return type;
+        if (name == "char") return add(new CharDataType(dtm_));
+        if (name == "uchar") return add(new UnsignedCharDataType(dtm_));
+        if (name == "undefined2") return add(new Undefined2DataType(dtm_));
+        if (name == "undefined4") return add(new Undefined4DataType(dtm_));
+        if (name == "undefined8") return add(new Undefined8DataType(dtm_));
+        return add(new Undefined1DataType(dtm_));
+    }
 
-struct CUHeader { uint64_t offset=0,length=0,abbrevOffset=0; uint16_t version=0; uint8_t addressSize=0; int dieStart=0,dieEnd=0; };
-static bool readCU(const uint8_t* data, int sz, int& pos, CUHeader& cu) {
-    if(pos+4>sz)return false; cu.offset=static_cast<uint64_t>(pos); uint32_t il=r32(data+pos); pos+=4;
-    if(il==0xFFFFFFFF){if(pos+8>sz)return false; cu.length=r64(data+pos); pos+=8;}else{cu.length=il;}
-    if(pos+2>sz)return false; cu.version=r16(data+pos); pos+=2;
-    if(cu.version>=5){if(pos+2>sz)return false;pos+=1;cu.addressSize=data[pos++];}
-    if(pos+4>sz)return false; cu.abbrevOffset=r32(data+pos); pos+=4;
-    if(cu.version<5){if(pos+1>sz)return false;cu.addressSize=data[pos++];}
-    cu.dieStart=pos; int hs=cu.dieStart-static_cast<int>(cu.offset);
-    cu.dieEnd=static_cast<int>(cu.offset)+hs+static_cast<int>(cu.length)-(il==0xFFFFFFFF?4:0);
-    if(cu.dieEnd>sz)cu.dieEnd=sz; return true;
-}
+    // NO_DIE is void: DWARF leaves DW_AT_type out.
+    DataType* get(size_t die, int depth = 0) {
+        if (die == Dwarf::NO_DIE) return named("void");
+        auto known = cache_.find(die);
+        if (known != cache_.end()) return known->second;
+        if (depth > 64) return named("undefined1");
+        DataType* type = make(die, depth);
+        cache_[die] = type;
+        return type;
+    }
 
-static bool parseAbbrev(const uint8_t* data, int sz, uint64_t off, std::unordered_map<uint32_t,DWARFAbbreviation>& t) {
-    if(static_cast<int>(off)>=sz)return false; int pos=static_cast<int>(off);
-    while(pos<sz){uint32_t code=static_cast<uint32_t>(readULEB128(data,pos,sz));if(code==0)break;
-        DWARFAbbreviation ab;ab.code=code;ab.tag=static_cast<uint32_t>(readULEB128(data,pos,sz));
-        if(pos>=sz)break;ab.hasChildren=(data[pos++]!=0);
-        while(pos<sz){uint32_t a=static_cast<uint32_t>(readULEB128(data,pos,sz));uint32_t f=static_cast<uint32_t>(readULEB128(data,pos,sz));if(a==0&&f==0)break;ab.attributes.emplace_back(a,f);}
-        t[code]=std::move(ab);}return true;
-}
+private:
+    const Dwarf& dwarf_;
+    DataTypeManagerImpl* dtm_;
+    std::unordered_map<size_t, DataType*> cache_;
 
-static SectionBuf loadSec(MemoryBlock* block) { SectionBuf b;if(!block)return b;Address s=block->getStart();Address e=block->getEnd();int sz=static_cast<int>(e.getOffset()-s.getOffset()+1);if(sz<=0)return b;b.owned.resize(sz);block->getBytes(s,b.owned.data(),sz);b.data=b.owned.data();b.size=sz;return b;}
+    DataType* referred(size_t die, int depth) { return get(dwarf_.reference(die, AT_type), depth + 1); }
 
-static SectionBuf findSec(Memory* mem, const std::string& n) { MemoryBlock* b=mem->getBlock(n);if(!b){for(auto* bl:mem->getBlocks()){if(bl->getName().find(n)!=std::string::npos||bl->getName().find(n.substr(1))!=std::string::npos){b=bl;break;}}}return loadSec(b);}
+    // Hands a new type to the manager, which may already hold one of this name.
+    DataType* add(DataType* type) {
+        DataType* kept = dtm_->addDataType(type);
+        if (kept != type) delete type;
+        return kept;
+    }
 
-static std::string san(const std::string& s) { std::string o;o.reserve(s.size());for(char c:s)o+=std::isalnum((unsigned char)c)||c=='_'||c==':'||c=='.'||c=='@'?c:'_';return o;}
+    DataType* make(size_t die, int depth) {
+        const Die& d = dwarf_.dies[die];
+        std::string name = sanitize(dwarf_.string(die, AT_name));
+        int size = static_cast<int>(std::min<uint64_t>(dwarf_.number(die, AT_byte_size), INT32_MAX));
+        switch (d.tag) {
+            case TAG_base: {
+                // Names outside this set become typedefs, as in DWARFDataTypeManager.getBaseType().
+                static const std::set<std::string> C_NAMES = {
+                    "void", "bool", "float", "double", "char", "signed_char", "unsigned_char",
+                    "short", "short_int", "signed_short_int", "unsigned_short_int", "short_unsigned_int",
+                    "int", "signed_int", "unsigned_int",
+                    "long", "long_int", "signed_long_int", "unsigned_long_int", "long_unsigned_int",
+                    "long_long", "long_long_int", "signed_long_long_int", "unsigned_long_long_int",
+                    "long_long_unsigned_int"};
+                DataType* type = base(size, dwarf_.number(die, AT_encoding));
+                if (name.empty() || name == type->getName() || C_NAMES.count(name)) return type;
+                return add(new TypedefDataType(CategoryPath::ROOT(), name, type, dtm_));
+            }
+            case TAG_const: case TAG_volatile: case TAG_restrict: case TAG_atomic:
+                return referred(die, depth);
+            case TAG_pointer: case TAG_reference: case TAG_rvalue_reference:
+                return add(new PointerDataType(referred(die, depth), size ? size : dwarf_.addressSize(die), dtm_));
+            case TAG_typedef: {
+                DataType* target = referred(die, depth);
+                if (name.empty() || target->getName() == name) return target;
+                return add(new TypedefDataType(CategoryPath::ROOT(), name, target, dtm_));
+            }
+            case TAG_enumeration: {
+                auto* type = new EnumDataType(CategoryPath::ROOT(), name.empty() ? anonymous("enum", die) : name,
+                                              size ? size : 1, dtm_);
+                for (size_t child : d.children)
+                    if (dwarf_.dies[child].tag == TAG_enumerator)
+                        type->add(dwarf_.string(child, AT_name),
+                                  static_cast<long long>(dwarf_.number(child, AT_const_value)));
+                return add(type);
+            }
+            case TAG_array: {
+                DataType* element = referred(die, depth);
+                for (auto child = d.children.rbegin(); child != d.children.rend(); ++child) {
+                    if (dwarf_.dies[*child].tag != TAG_subrange) continue;
+                    uint64_t count = dwarf_.find(*child, AT_count) ? dwarf_.number(*child, AT_count)
+                                   : dwarf_.find(*child, AT_upper_bound) ? dwarf_.number(*child, AT_upper_bound) + 1 : 0;
+                    if (count == 0 || count > INT32_MAX / std::max(1, element->getLength())) return element;
+                    element = add(new ArrayDataType(element, static_cast<int>(count), element->getLength(), dtm_));
+                }
+                return element;
+            }
+            case TAG_structure: case TAG_class: return structure(die, name, size, depth);
+            case TAG_union: {
+                auto* type = new UnionDataType(CategoryPath::ROOT(), name.empty() ? anonymous("union", die) : name, dtm_);
+                DataType* kept = cache_[die] = add(type);
+                if (kept == type)
+                    for (size_t child : d.children)
+                        if (dwarf_.dies[child].tag == TAG_member)
+                            type->add(referred(child, depth), dwarf_.string(child, AT_name), "");
+                return kept;
+            }
+            case TAG_subroutine:
+                return add(new FunctionDefinitionDataType(anonymous("func", die), dtm_));
+            default: return named("undefined1");
+        }
+    }
+
+    DataType* structure(size_t die, const std::string& name, int size, int depth) {
+        bool declaration = dwarf_.own(die, AT_declaration);
+        auto* type = new StructureDataType(CategoryPath::ROOT(), name.empty() ? anonymous("struct", die) : name, 0, dtm_);
+        DataType* kept = cache_[die] = add(type);  // before the members: they may point back
+        if (kept != type) {
+            // A declaration seen first is completed by the definition.
+            type = dynamic_cast<StructureDataType*>(kept);
+            if (declaration || !type || !type->isNotYetDefined()) return kept;
+        }
+        if (declaration) return kept;
+        for (size_t child : dwarf_.dies[die].children) {
+            if (dwarf_.dies[child].tag != TAG_member || !dwarf_.find(child, AT_data_member_location) ||
+                dwarf_.find(child, AT_bit_size))
+                continue;
+            DataType* member = referred(child, depth);
+            uint64_t offset = dwarf_.number(child, AT_data_member_location);
+            if (offset + member->getLength() > static_cast<uint64_t>(size)) continue;
+            type->insertAtOffset(static_cast<int>(offset), member, member->getLength(),
+                                 dwarf_.string(child, AT_name), "");
+        }
+        type->setLength(size);
+        return kept;
+    }
+
+    std::string anonymous(const char* kind, size_t die) { return std::string("anon_") + kind + "_" + std::to_string(die); }
+
+    DataType* base(int size, uint64_t encoding) {
+        // log2 of the size selects the name; other sizes have no built-in type.
+        int width = size == 1 ? 0 : size == 2 ? 1 : size == 4 ? 2 : size == 8 ? 3 : -1;
+        if (width >= 0) {
+            static const char* const SIGNED[] = {"sbyte", "short", "int", "long"};
+            static const char* const UNSIGNED[] = {"byte", "ushort", "uint", "ulong"};
+            static const char* const FLOATING[] = {"", "", "float", "double"};
+            std::string name;
+            switch (encoding) {
+                case 0x02: name = "bool"; break;                 // DW_ATE_boolean
+                case 0x04: name = FLOATING[width]; break;        // DW_ATE_float
+                case 0x05: name = SIGNED[width]; break;          // DW_ATE_signed
+                case 0x06: name = "char"; break;                 // DW_ATE_signed_char
+                case 0x07: name = UNSIGNED[width]; break;        // DW_ATE_unsigned
+                case 0x08: name = "uchar"; break;                // DW_ATE_unsigned_char
+                case 0x10: name = size == 1 ? "char" : ""; break; // DW_ATE_UTF
+                default: break;
+            }
+            DataType* type = name.empty() ? nullptr : named(name);
+            if (type && type->getLength() == size) return type;
+            return named("undefined" + std::to_string(size));
+        }
+        return size > 0 ? add(new ArrayDataType(named("undefined1"), size, 1, dtm_)) : named("void");
+    }
+};
 
 } // anonymous namespace
 
@@ -169,246 +550,105 @@ bool DWARFAnalyzer::getDefaultEnablement(Program* program) const { return progra
 void DWARFAnalyzer::registerOptions(Options&, Program*) {}
 void DWARFAnalyzer::optionsChanged(Options&, Program*) {}
 
+// The bytes of a debug section: kept aside by the ELF loader, or a memory block
+// in formats that map them.
+static std::vector<uint8_t> debugSection(Program* program, const std::string& name) {
+    if (auto* db = dynamic_cast<ProgramDB*>(program)) {
+        const std::vector<uint8_t>& kept = db->getDebugSection("." + name);
+        if (!kept.empty()) return kept;
+    }
+    for (MemoryBlock* block : program->getMemory()->getBlocks()) {
+        if (block->getName() != "." + name && block->getName() != "__" + name) continue;
+        std::vector<uint8_t> bytes(static_cast<size_t>(block->getSize()));
+        int got = block->getBytes(block->getStart(), bytes.data(), static_cast<int>(bytes.size()));
+        bytes.resize(std::max(got, 0));
+        return bytes;
+    }
+    return {};
+}
+
 bool DWARFAnalyzer::added(Program* program, const AddressSetView& set,
                            TaskMonitor* monitor, MessageLog& log) {
     if (!program || !monitor) return false;
+    Memory* memory = program->getMemory();
+    FunctionManager* funcMgr = program->getFunctionManager();
+    SymbolTable* symTable = program->getSymbolTable();
+    auto* dtm = dynamic_cast<DataTypeManagerImpl*>(program->getDataTypeManager());
+    auto* space = const_cast<AddressSpace*>(program->getAddressFactory()->getDefaultAddressSpace());
+    if (!memory || !funcMgr || !symTable || !dtm || !space) return true;
 
     monitor->setMessage("Parsing DWARF debug info...");
-    Memory* memory = program->getMemory();
-    if (!memory) { Msg::info(getName(), "No memory"); return true; }
+    Dwarf dwarf;
+    dwarf.info = debugSection(program, "debug_info");
+    if (dwarf.info.empty()) return true;
+    dwarf.abbrev = debugSection(program, "debug_abbrev");
+    dwarf.str = debugSection(program, "debug_str");
+    dwarf.lineStr = debugSection(program, "debug_line_str");
+    dwarf.strOffsets = debugSection(program, "debug_str_offsets");
+    dwarf.addr = debugSection(program, "debug_addr");
+    dwarf.read(monitor, log);
 
-    SectionBuf debugInfo  = findSec(memory, "debug_info");
-    SectionBuf debugAbbrev = findSec(memory, "debug_abbrev");
-    SectionBuf debugStr   = findSec(memory, "debug_str");
-    if (!debugInfo.valid()) return true;
+    Types types(dwarf, dtm);
+    int functions = 0;
+    for (size_t die = 0; die < dwarf.dies.size() && !monitor->isCancelled(); ++die) {
+        // The definition carries the address itself; a declaration or an abstract instance has none.
+        if (dwarf.dies[die].tag != TAG_subprogram || !dwarf.own(die, AT_low_pc)) continue;
+        uint64_t low = 0, high = 0;
+        if (!dwarf.address(die, AT_low_pc, low) || low == 0) continue;
+        if (!dwarf.address(die, AT_high_pc, high)) high = low + dwarf.number(die, AT_high_pc);
+        Address entry(space, static_cast<int64_t>(low));
+        MemoryBlock* block = memory->getBlock(entry);
+        if (!block || !block->isExecute() || high <= low) continue;
 
-    SymbolTable* symTable = program->getSymbolTable();
-    FunctionManager* funcMgr = program->getFunctionManager();
-    DataTypeManager* dtm = program->getDataTypeManager();
-    auto* dtmImpl = dynamic_cast<DataTypeManagerImpl*>(dtm);
-    if (!symTable || !funcMgr) return true;
-
-    int totalFuncs = 0, totalLabels = 0, sigApplied = 0;
-    int pos = 0;
-    std::map<uint64_t, DataType*> typeCache; // die_offset -> DataType*
-
-    while (pos < debugInfo.size && !monitor->isCancelled()) {
-        CUHeader cu;
-        if (!readCU(debugInfo.data, debugInfo.size, pos, cu)) break;
-        if (cu.version < 2 || cu.version > 5) { pos = cu.dieEnd; continue; }
-
-        std::unordered_map<uint32_t, DWARFAbbreviation> abbrevs;
-        if (debugAbbrev.valid()) parseAbbrev(debugAbbrev.data, debugAbbrev.size, cu.abbrevOffset, abbrevs);
-
-        int diePos = cu.dieStart;
-        struct Frame { int resume; };
-        std::vector<Frame> stack;
-
-        while (diePos < cu.dieEnd && !monitor->isCancelled()) {
-            uint32_t code = static_cast<uint32_t>(readULEB128(debugInfo.data, diePos, debugInfo.size));
-            if (code == 0) {
-                bool popped = false;
-                for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
-                    if (it->resume > 0) { diePos = it->resume; it->resume = 0; popped = true; break; }
-                }
-                if (!popped && !stack.empty()) stack.pop_back();
-                continue;
-            }
-            auto it = abbrevs.find(code);
-            if (it == abbrevs.end()) break;
-            const auto& ab = it->second;
-
-            bool isSubprog = (ab.tag == DW_TAG_subprogram);
-            bool isFormalParam = (ab.tag == DW_TAG_formal_parameter);
-            bool isTypeDIE = (ab.tag == DW_TAG_base_type || ab.tag == DW_TAG_pointer_type ||
-                             ab.tag == DW_TAG_structure_type || ab.tag == DW_TAG_class_type ||
-                             ab.tag == DW_TAG_union_type || ab.tag == DW_TAG_enumeration_type ||
-                             ab.tag == DW_TAG_typedef || ab.tag == DW_TAG_const_type);
-
-            uint64_t typeRef = 0, byteSize = 0, encoding = 0;
-            std::string attrName, linkageName, ccName;
-            uint64_t lowPC = 0, highPC = 0;
-            bool hasLowPC = false, isExternal = false, isDecl = false, noReturn = false;
-            int attrStart = diePos;
-            int savedDiePos = diePos;
-
-            for (const auto& [attr, form] : ab.attributes) {
-                if (monitor->isCancelled()) break;
-                uint32_t effForm = form;
-                if (form == DW_FORM_indirect) effForm = static_cast<uint32_t>(readULEB128(debugInfo.data, diePos, debugInfo.size));
-                if (effForm == DW_FORM_implicit_const) { readULEB128(debugInfo.data, diePos, debugInfo.size); }
-
-                if (isSubprog || isFormalParam || isTypeDIE) {
-                    if (attr == DW_AT_name)
-                        readFormStr(effForm, debugInfo.data, diePos, debugInfo.size, debugStr, attrName);
-                    else if (attr == DW_AT_linkage_name || attr == DW_AT_MIPS_linkage_name)
-                        readFormStr(effForm, debugInfo.data, diePos, debugInfo.size, debugStr, linkageName);
-                    else if (attr == DW_AT_type)
-                        typeRef = readFormVal(effForm, debugInfo.data, diePos, debugInfo.size, cu.addressSize);
-                    else if (attr == DW_AT_low_pc) { lowPC = readFormVal(effForm, debugInfo.data, diePos, debugInfo.size, cu.addressSize); hasLowPC = true; }
-                    else if (attr == DW_AT_high_pc) {
-                        uint64_t v = readFormVal(effForm, debugInfo.data, diePos, debugInfo.size, cu.addressSize);
-                        if (hasLowPC) highPC = (effForm == DW_FORM_addr || effForm == DW_FORM_data4 || effForm == DW_FORM_data8) ? v : lowPC + v;
-                    }
-                    else if (attr == DW_AT_external) isExternal = (readFormVal(effForm, debugInfo.data, diePos, debugInfo.size, cu.addressSize) != 0);
-                    else if (attr == DW_AT_declaration) isDecl = (readFormVal(effForm, debugInfo.data, diePos, debugInfo.size, cu.addressSize) != 0);
-                    else if (attr == DW_AT_byte_size) byteSize = readFormVal(effForm, debugInfo.data, diePos, debugInfo.size, cu.addressSize);
-                    else if (attr == DW_AT_encoding) encoding = readFormVal(effForm, debugInfo.data, diePos, debugInfo.size, cu.addressSize);
-                    else if (attr == DW_AT_calling_convention) ccName = std::to_string(readFormVal(effForm, debugInfo.data, diePos, debugInfo.size, cu.addressSize));
-                    else if (attr == DW_AT_noreturn) noReturn = true;
-                    else skipForm(effForm, debugInfo.data, diePos, debugInfo.size, cu.addressSize);
-                } else {
-                    skipForm(effForm, debugInfo.data, diePos, debugInfo.size, cu.addressSize);
-                }
-            }
-
-            // Build type cache entries for type DIEs
-            if (isTypeDIE && dtmImpl && typeRef == 0 && byteSize > 0) {
-                uint64_t dieOffset = static_cast<uint64_t>(savedDiePos);
-                if (typeCache.find(dieOffset) == typeCache.end()) {
-                    DataType* dt = nullptr;
-                    if (ab.tag == DW_TAG_base_type) {
-                        int sz = static_cast<int>(byteSize);
-                        switch (encoding) {
-                            case 0x05: // DW_ATE_signed
-                                if (sz == 1) dt = dtm->getDataType(CategoryPath::ROOT(), "byte");
-                                else if (sz == 2) dt = dtm->getDataType(CategoryPath::ROOT(), "short");
-                                else if (sz == 4) dt = dtm->getDataType(CategoryPath::ROOT(), "int");
-                                else if (sz == 8) dt = dtm->getDataType(CategoryPath::ROOT(), "long");
-                                else dt = dtm->getDataType(CategoryPath::ROOT(), "int");
-                                break;
-                            case 0x07: // DW_ATE_unsigned
-                                if (sz == 1) dt = dtm->getDataType(CategoryPath::ROOT(), "byte");
-                                else if (sz == 2) dt = dtm->getDataType(CategoryPath::ROOT(), "word");
-                                else if (sz == 4) dt = dtm->getDataType(CategoryPath::ROOT(), "dword");
-                                else if (sz == 8) dt = dtm->getDataType(CategoryPath::ROOT(), "qword");
-                                else dt = dtm->getDataType(CategoryPath::ROOT(), "dword");
-                                break;
-                            case 0x04: // DW_ATE_float
-                                dt = (sz <= 4) ? dtm->getDataType(CategoryPath::ROOT(), "float")
-                                               : dtm->getDataType(CategoryPath::ROOT(), "double");
-                                break;
-                            case 0x02: // DW_ATE_boolean
-                                dt = dtm->getDataType(CategoryPath::ROOT(), "bool"); break;
-                            default: dt = dtm->getDataType(CategoryPath::ROOT(), "byte"); break;
-                        }
-                    } else if (ab.tag == DW_TAG_pointer_type && typeRef > 0) {
-                        auto refIt = typeCache.find(typeRef);
-                        DataType* target = (refIt != typeCache.end()) ? refIt->second : nullptr;
-                        int ptrSz = program->getLanguage() ? program->getLanguage()->getDefaultSpace()->getAddressableUnitSize() : 8;
-                        dt = new PointerDataType(target ? target : dtm->getDataType(CategoryPath::ROOT(), "void"), ptrSz, dtmImpl);
-                    } else if (ab.tag == DW_TAG_typedef && typeRef > 0 && !attrName.empty()) {
-                        auto refIt = typeCache.find(typeRef);
-                        DataType* base = (refIt != typeCache.end()) ? refIt->second : nullptr;
-                        if (base) dt = new TypedefDataType(CategoryPath::ROOT(), attrName, base, dtmImpl);
-                    }
-                    if (dt && (ab.tag != DW_TAG_pointer_type || dt != dtm->getDataType(CategoryPath::ROOT(), "void"))) {
-                        typeCache[dieOffset] = dt;
-                        if (ab.tag == DW_TAG_pointer_type || ab.tag == DW_TAG_typedef)
-                            dtmImpl->addDataType(dt);
-                    }
-                }
-            }
-
-            // Create function with signature
-            if (isSubprog && hasLowPC && lowPC != 0 && !isDecl) {
-                AddressSpace* space = program->getLanguage() ? program->getLanguage()->getDefaultSpace() : nullptr;
-                if (!space) continue;
-                Address startAddr(space, static_cast<int64_t>(lowPC));
-                if (memory->getBlock(startAddr)) {
-                    std::string funcName = !linkageName.empty() ? san(linkageName) :
-                                          !attrName.empty() ? san(attrName) :
-                                          "dwarf_func_" + std::to_string(lowPC);
-                    symTable->createLabel(startAddr, "dwarf." + funcName, SourceType::ANALYSIS);
-                    ++totalLabels;
-
-                    if (highPC > lowPC) {
-                        Address endAddr(space, startAddr.getOffset() + static_cast<int64_t>(highPC - lowPC) - 1);
-                        Function* f = funcMgr->createFunction(funcName, startAddr, AddressSet(startAddr, endAddr), SourceType::ANALYSIS);
-                        if (f) {
-                            ++totalFuncs;
-                            // Set return type
-                            if (typeRef > 0) {
-                                auto refIt = typeCache.find(typeRef);
-                                if (refIt != typeCache.end() && refIt->second) {
-                                    f->setReturnType(refIt->second, SignatureSource::DWARF);
-                                    ++sigApplied;
-                                }
-                            }
-                            // Set noreturn
-                            if (noReturn) f->setHasNoReturn(true, SignatureSource::DWARF);
-                        }
-                    }
-                }
-            }
-
-            // Child processing — if subprogram has children, recurse into formal params
-            if (isSubprog && ab.hasChildren && hasLowPC && lowPC != 0 && !isDecl) {
-                Function* f = nullptr;
-                if (program->getLanguage()) {
-                    f = funcMgr->getFunctionContaining(Address(program->getLanguage()->getDefaultSpace(), static_cast<int64_t>(lowPC)));
-                }
-                int childDiePos = diePos;
-                int paramOrdinal = 0;
-
-                while (childDiePos < cu.dieEnd && !monitor->isCancelled()) {
-                    uint32_t childCode = static_cast<uint32_t>(readULEB128(debugInfo.data, childDiePos, debugInfo.size));
-                    if (childCode == 0) break;
-                    auto childIt = abbrevs.find(childCode);
-                    if (childIt == abbrevs.end()) break;
-                    const auto& childAb = childIt->second;
-                    if (childAb.tag != DW_TAG_formal_parameter && childAb.tag != DW_TAG_variable) {
-                        for (const auto& [a, frm] : childAb.attributes)
-                            skipForm(frm == DW_FORM_indirect ? static_cast<uint32_t>(readULEB128(debugInfo.data, childDiePos, debugInfo.size)) : frm, debugInfo.data, childDiePos, debugInfo.size, cu.addressSize);
-                        if (!childAb.hasChildren) continue;
-                    }
-                    std::string paramName; uint64_t paramTypeRef = 0;
-                    for (const auto& [a, frm] : childAb.attributes) {
-                        uint32_t ef = (frm == DW_FORM_indirect) ? static_cast<uint32_t>(readULEB128(debugInfo.data, childDiePos, debugInfo.size)) : frm;
-                        if (a == DW_AT_name) readFormStr(ef, debugInfo.data, childDiePos, debugInfo.size, debugStr, paramName);
-                        else if (a == DW_AT_type) paramTypeRef = readFormVal(ef, debugInfo.data, childDiePos, debugInfo.size, cu.addressSize);
-                        else skipForm(ef, debugInfo.data, childDiePos, debugInfo.size, cu.addressSize);
-                    }
-                    if (f && paramTypeRef > 0) {
-                        auto refIt = typeCache.find(paramTypeRef);
-                        DataType* pdt = (refIt != typeCache.end()) ? refIt->second : nullptr;
-                        if (!pdt) pdt = dtm->getDataType(CategoryPath::ROOT(), "int");
-                        if (paramName.empty()) paramName = "p" + std::to_string(paramOrdinal);
-                        VariableStorage vs;
-                        auto* param = new ParameterImpl(paramName, paramOrdinal, pdt, vs, program, SourceType::ANALYSIS);
-                        f->addParameter(param, SignatureSource::DWARF);
-                        ++paramOrdinal; ++sigApplied;
-                    }
-                    if (!childAb.hasChildren) continue;
-                }
-            }
-
-            // Stack management for resume
-            bool hasSibling = false;
-            for (const auto& [a, frm] : ab.attributes) {
-                if (a == DW_AT_sibling) { hasSibling = true; break; }
-            }
-            if (ab.hasChildren && !hasSibling && isSubprog) {
-                // Just continue — children were already processed inline above
-            } else if (ab.hasChildren) {
-                int resumePos = 0;
-                int peekPos = diePos;
-                while (peekPos < cu.dieEnd) {
-                    uint32_t nc = static_cast<uint32_t>(readULEB128(debugInfo.data, peekPos, debugInfo.size));
-                    if (nc == 0) { resumePos = peekPos + 1; break; }
-                    auto sit = abbrevs.find(nc);
-                    if (sit == abbrevs.end()) break;
-                    for (const auto& [a, frm] : sit->second.attributes)
-                        skipForm(frm == DW_FORM_indirect ? static_cast<uint32_t>(readULEB128(debugInfo.data, peekPos, debugInfo.size)) : frm, debugInfo.data, peekPos, debugInfo.size, cu.addressSize);
-                }
-                if (resumePos > 0) stack.push_back({resumePos});
+        std::string name = dwarf.string(die, AT_linkage_name);
+        if (name.empty()) name = dwarf.string(die, AT_MIPS_linkage_name);
+        if (name.empty()) name = dwarf.string(die, AT_name);
+        name = name.empty() ? "dwarf_func_" + std::to_string(low) : sanitize(name);
+        symTable->createLabel(entry, "dwarf." + name, SourceType::ANALYSIS);
+        Function* function = funcMgr->getFunctionAt(entry);
+        if (!function) {
+            try {
+                function = funcMgr->createFunction(
+                    name, entry, AddressSet(entry, Address(space, static_cast<int64_t>(high - 1))), SourceType::IMPORTED);
+            } catch (const std::exception& e) {
+                log.append("DWARF", "FunctionManager refused " + name + ": " + e.what());
             }
         }
-        pos = cu.dieEnd;
+        if (!function) continue;
+
+        // The parameters of the concrete instance, or those of what it completes.
+        size_t owner = die;
+        auto parameters = [&dwarf](size_t of) {
+            std::vector<size_t> found;
+            for (size_t child : dwarf.dies[of].children)
+                if (dwarf.dies[child].tag == TAG_formal_parameter) found.push_back(child);
+            return found;
+        };
+        std::vector<size_t> list = parameters(owner);
+        for (int depth = 0; list.empty() && depth < 8; ++depth) {
+            size_t origin = Dwarf::NO_DIE;
+            for (uint32_t link : {AT_abstract_origin, AT_specification})
+                if (origin == Dwarf::NO_DIE && dwarf.own(owner, link)) origin = dwarf.reference(owner, link);
+            if (origin == Dwarf::NO_DIE) break;
+            owner = origin;
+            list = parameters(owner);
+        }
+
+        function->setReturnType(types.get(dwarf.reference(die, AT_type)), SignatureSource::DWARF);
+        for (size_t i = 0; i < list.size(); ++i) {
+            bool isThis = i == 0 && dwarf.find(list[i], AT_artificial) && dwarf.find(die, AT_object_pointer);
+            std::string parameter = isThis ? "this" : dwarf.string(list[i], AT_name);
+            if (parameter.empty()) parameter = "param_" + std::to_string(i + 1);
+            function->addParameter(new ParameterImpl(parameter, static_cast<int>(i),
+                                                     types.get(dwarf.reference(list[i], AT_type)), VariableStorage(),
+                                                     program, SourceType::IMPORTED), SignatureSource::DWARF);
+        }
+        if (dwarf.find(die, AT_noreturn)) function->setHasNoReturn(true, SignatureSource::DWARF);
+        ++functions;
     }
 
-    Msg::info(getName(), "DWARF: " + std::to_string(totalFuncs) + " funcs, " +
-              std::to_string(totalLabels) + " labels, " + std::to_string(sigApplied) + " types applied.");
+    Msg::info(getName(), "applied " + std::to_string(functions) + " function signatures from " +
+              std::to_string(dwarf.dies.size()) + " debugging entries");
     return true;
 }
 

@@ -17,6 +17,12 @@
 #include <ghidra/DataTypeComponent.h>
 #include <ghidra/Composite.h>
 #include <ghidra/FunctionSignature.h>
+#include <ghidra/FunctionDefinition.h>
+#include <ghidra/AbstractFloatDataType.h>
+#include <ghidra/AbstractIntegerDataType.h>
+#include <ghidra/Variable.h>
+#include <ghidra/Data.h>
+#include <ghidra/StringDataType.h>
 #include <ghidra/ParameterDefinition.h>
 #include <ghidra/Instruction.h>
 #include <ghidra/ReferenceManager.h>
@@ -30,6 +36,7 @@
 #include <type.hh>
 
 #include <unordered_map>
+#include <sstream>
 #include <unordered_set>
 
 namespace ghidra {
@@ -286,193 +293,19 @@ void AnalysisBridge::bridgeFlowOverrides() {
 void AnalysisBridge::bridgeTypes() {
     if (!program_ || !arch_ || !arch_->types) return;
 
-    ghidra_decompiler::TypeFactory* tf = arch_->types;
     DataTypeManager* dtm = program_->getDataTypeManager();
     if (!dtm) return;
 
-    std::vector<DataType*> allTypes = dtm->getDataTypes();
-    if (allTypes.empty()) return;
-
-    // Skip built-in types that already exist in TypeFactory as core types
-    static const std::unordered_set<std::string> builtInTypes = {
-        "void", "bool", "byte", "char", "short", "ushort",
-        "int", "uint", "long", "ulong", "longlong", "ulonglong",
-        "float", "double", "string", "wchar16", "wchar32",
-        "int8", "int16", "int32", "int64",
-        "uint8", "uint16", "uint32", "uint64"
-    };
-
-    static const std::unordered_map<std::string, ghidra_decompiler::type_metatype> pointerSizedTypedefs = {
-        {"size_t", ghidra_decompiler::TYPE_UINT}, {"ssize_t", ghidra_decompiler::TYPE_INT},
-        {"ptrdiff_t", ghidra_decompiler::TYPE_INT}, {"intptr_t", ghidra_decompiler::TYPE_INT},
-        {"uintptr_t", ghidra_decompiler::TYPE_UINT}, {"SIZE_T", ghidra_decompiler::TYPE_UINT},
-        {"DWORD_PTR", ghidra_decompiler::TYPE_UINT}, {"INT_PTR", ghidra_decompiler::TYPE_INT},
-        {"UINT_PTR", ghidra_decompiler::TYPE_UINT}, {"LONG_PTR", ghidra_decompiler::TYPE_INT},
-        {"ULONG_PTR", ghidra_decompiler::TYPE_UINT}, {"LPARAM", ghidra_decompiler::TYPE_INT},
-        {"WPARAM", ghidra_decompiler::TYPE_UINT}, {"LRESULT", ghidra_decompiler::TYPE_INT}
-    };
-
-    // Bridge cache: ghidra type name -> decompiler Datatype
-    // Used to avoid duplicates and resolve circular dependencies
-    std::unordered_map<std::string, ghidra_decompiler::Datatype*> bridgeCache;
-
-    // Convert a ghidra::DataType to a ghidra_decompiler::Datatype
-    std::function<ghidra_decompiler::Datatype*(DataType*)> convert;
-    convert = [&](DataType* dt) -> ghidra_decompiler::Datatype* {
-        if (!dt) return nullptr;
-
-        std::string name = dt->getName();
-        if (name.empty()) return nullptr;
-
-        // Check cache first
-        auto cacheIt = bridgeCache.find(name);
-        if (cacheIt != bridgeCache.end()) return cacheIt->second;
-
-        // Check if already in TypeFactory
-        ghidra_decompiler::Datatype* existing = tf->findByName(name);
-        if (existing) {
-            bridgeCache[name] = existing;
-            return existing;
-        }
-
-        // Skip built-in types — they already exist in TypeFactory with correct definitions
-        if (builtInTypes.find(name) != builtInTypes.end()) {
-            // Try to find them in TypeFactory again (should exist as core types)
-            ghidra_decompiler::Datatype* bt = tf->findByName(name);
-            if (bt) bridgeCache[name] = bt;
-            return bt;
-        }
-
-        // === Typedef ===
-        if (auto* td = dynamic_cast<TypeDef*>(dt)) {
-            DataType* baseDt = td->getBaseDataType();
-            // If base is the same as this typedef, avoid infinite recursion
-            if (!baseDt || baseDt == dt) return nullptr;
-            ghidra_decompiler::Datatype* baseDecomp = convert(baseDt);
-            // ApplyDataArchiveAnalyzer describes these by the "int"/"uint" of a 32-bit target
-            auto pointerSized = pointerSizedTypedefs.find(name);
-            if (pointerSized != pointerSizedTypedefs.end())
-                baseDecomp = tf->getBase(tf->getSizeOfPointer(), pointerSized->second);
-            if (!baseDecomp) return nullptr;
-            ghidra_decompiler::Datatype* result = tf->getTypedef(baseDecomp, name, 0, 0);
-            bridgeCache[name] = result;
-            return result;
-        }
-
-        // === Structure ===
-        if (auto* st = dynamic_cast<Structure*>(dt)) {
-            int length = st->getLength();
-            ghidra_decompiler::TypeStruct* ts = tf->getTypeStruct(name);
-            // Add to cache immediately for self-referencing fields
-            bridgeCache[name] = ts;
-
-            std::vector<ghidra_decompiler::TypeField> fields;
-            int numComp = st->getNumComponents();
-            for (int i = 0; i < numComp; ++i) {
-                DataTypeComponent* comp = st->getComponent(i);
-                if (!comp) continue;
-                if (comp->isUndefined()) continue;
-                DataType* compDt = comp->getDataType();
-                if (!compDt) continue;
-                ghidra_decompiler::Datatype* compDecomp = convert(compDt);
-                if (!compDecomp) continue;
-                fields.emplace_back(i, comp->getOffset(),
-                    comp->getFieldName(), compDecomp);
-            }
-            if (!fields.empty()) {
-                std::vector<ghidra_decompiler::TypeBitField> bitfields;
-                tf->assignRawFields(ts, fields, bitfields);
-            }
-            return ts;
-        }
-
-        // === Union ===
-        if (auto* un = dynamic_cast<Union*>(dt)) {
-            int length = un->getLength();
-            ghidra_decompiler::TypeUnion* tu = tf->getTypeUnion(name);
-            bridgeCache[name] = tu;
-
-            std::vector<ghidra_decompiler::TypeField> fields;
-            int numComp = un->getNumComponents();
-            for (int i = 0; i < numComp; ++i) {
-                DataTypeComponent* comp = un->getComponent(i);
-                if (!comp) continue;
-                if (comp->isUndefined()) continue;
-                DataType* compDt = comp->getDataType();
-                if (!compDt) continue;
-                ghidra_decompiler::Datatype* compDecomp = convert(compDt);
-                if (!compDecomp) continue;
-                // Union fields all start at offset 0
-                fields.emplace_back(i, 0, comp->getFieldName(), compDecomp);
-            }
-            if (!fields.empty()) {
-                tf->assignRawFields(tu, fields);
-            }
-            return tu;
-        }
-
-        // === Enum ===
-        if (auto* en = dynamic_cast<Enum*>(dt)) {
-            int length = en->getLength();
-            ghidra_decompiler::TypeEnum* te = tf->getTypeEnum(name);
-            bridgeCache[name] = te;
-
-            std::map<ghidra_decompiler::uintb, std::string> values;
-            std::vector<long long> vals = en->getValues();
-            std::vector<std::string> names = en->getNames();
-            size_t n = std::min(vals.size(), names.size());
-            for (size_t i = 0; i < n; ++i) {
-                values[static_cast<ghidra_decompiler::uintb>(vals[i])] = names[i];
-            }
-            if (!values.empty()) {
-                tf->setEnumValues(values, te);
-            }
-            return te;
-        }
-
-        // === Array ===
-        if (auto* arr = dynamic_cast<Array*>(dt)) {
-            DataType* elemDt = arr->getDataType();
-            if (!elemDt) return nullptr;
-            ghidra_decompiler::Datatype* elemDecomp = convert(elemDt);
-            if (!elemDecomp) return nullptr;
-            ghidra_decompiler::TypeArray* ta = tf->getTypeArray(arr->getNumElements(), elemDecomp);
-            bridgeCache[name] = ta;
-            return ta;
-        }
-
-        // === Pointer ===
-        if (auto* ptr = dynamic_cast<Pointer*>(dt)) {
-            DataType* refDt = ptr->getDataType();
-            ghidra_decompiler::Datatype* refDecomp = nullptr;
-            if (refDt && refDt != dt)
-                refDecomp = convert(refDt);
-            if (!refDecomp)
-                refDecomp = tf->getTypeVoid();
-            int ptrSize = ptr->getLength();
-            int4 ws = arch_->getDefaultDataSpace()->getWordSize();
-            ghidra_decompiler::TypePointer* tp = tf->getTypePointer(ptrSize, refDecomp, ws);
-            bridgeCache[name] = tp;
-            return tp;
-        }
-
-        // Fallback: unknown type kind
-        return nullptr;
-    };
-
-    // Process all types in a single pass; the recursive convert handles ordering
     int bridgedCount = 0;
-    for (DataType* dt : allTypes) {
-        if (!dt) continue;
-        std::string name = dt->getName();
-        if (name.empty() || builtInTypes.find(name) != builtInTypes.end()) continue;
-        // Skip root-level built-in type names that clutter the namespace
-        // Only bridge types that are not void/bool/etc primitives
-        if (dt->getLength() == 0 && name != "void") continue;
-
-        if (convert(dt)) {
-            bridgedCount++;
-        }
+    for (DataType* dt : dtm->getDataTypes()) {
+        // The standard archives alias every number type; the core's own names for
+        // these stay unless a signature uses the alias.
+        auto* alias = dynamic_cast<TypeDef*>(dt);
+        DataType* base = alias ? alias->getBaseDataType() : nullptr;
+        if (dynamic_cast<AbstractFloatDataType*>(base) ||
+            (dynamic_cast<AbstractIntegerDataType*>(base) && base->getName() != "char"))
+            continue;
+        if (dt && dt->getLength() != 0 && toDecompilerDatatype(dt)) bridgedCount++;
     }
 
     if (std::getenv("ENIGMA_DEBUG") && bridgedCount > 0) {
@@ -561,89 +394,162 @@ void AnalysisBridge::bridgeReadOnlyRanges() {
 }
 
 ghidra_decompiler::Datatype* AnalysisBridge::toDecompilerDatatype(DataType* dt) {
+    namespace dec = ghidra_decompiler;
+    static const std::unordered_map<std::string, dec::type_metatype> pointerSizedTypedefs = {
+        {"size_t", dec::TYPE_UINT}, {"ssize_t", dec::TYPE_INT},
+        {"ptrdiff_t", dec::TYPE_INT}, {"intptr_t", dec::TYPE_INT},
+        {"uintptr_t", dec::TYPE_UINT}, {"SIZE_T", dec::TYPE_UINT},
+        {"DWORD_PTR", dec::TYPE_UINT}, {"INT_PTR", dec::TYPE_INT},
+        {"UINT_PTR", dec::TYPE_UINT}, {"LONG_PTR", dec::TYPE_INT},
+        {"ULONG_PTR", dec::TYPE_UINT}, {"LPARAM", dec::TYPE_INT},
+        {"WPARAM", dec::TYPE_UINT}, {"LRESULT", dec::TYPE_INT}
+    };
     if (!dt || !arch_ || !arch_->types) return nullptr;
 
     std::string name = dt->getName();
     if (name.empty()) return nullptr;
+    dec::TypeFactory* tf = arch_->types;
 
-    // Check cache
-    auto cacheIt = typeCache_.find(name);
-    if (cacheIt != typeCache_.end()) return cacheIt->second;
+    auto known = typeCache_.find(name);
+    if (known != typeCache_.end()) return known->second;
+    dec::Datatype* result = nullptr;
+    int size = dt->getLength();
 
-    ghidra_decompiler::TypeFactory* tf = arch_->types;
+    // Structures, unions and enumerations travel as the XML Ghidra's client sends:
+    // only that form keeps member offsets, the total size and "incomplete".
+    std::ostringstream xml;
+    dec::XmlEncode encoder(xml, false);
+    auto open = [&](const char* metatype) {
+        encoder.openElement(dec::ELEM_TYPE);
+        encoder.writeString(dec::ATTRIB_NAME, name);
+        encoder.writeSignedInteger(dec::ATTRIB_SIZE, size);
+        encoder.writeString(dec::ATTRIB_METATYPE, metatype);
+    };
+    auto finish = [&]() -> dec::Datatype* {
+        encoder.closeElement(dec::ELEM_TYPE);
+        std::istringstream in(xml.str());
+        dec::XmlDecode decoder(arch_);
+        decoder.ingestStream(in);
+        return tf->decodeType(decoder);
+    };
+    auto composite = [&](Composite* comp, const char* metatype) {
+        // Fields may point back: let them find a stub under this name.
+        bool isUnion = comp->isNotYetDefined() ? false : dynamic_cast<Union*>(dt) != nullptr;
+        if (!comp->isNotYetDefined())
+            typeCache_[name] = isUnion ? static_cast<dec::Datatype*>(tf->getTypeUnion(name))
+                                       : static_cast<dec::Datatype*>(tf->getTypeStruct(name));
+        std::vector<std::pair<DataTypeComponent*, dec::Datatype*>> fields;
+        for (DataTypeComponent* member : comp->getComponents()) {
+            if (!member || member->isUndefined()) continue;
+            if (auto* type = toDecompilerDatatype(member->getDataType())) fields.emplace_back(member, type);
+        }
+        open(metatype);
+        if (comp->isNotYetDefined()) encoder.writeBool(dec::ATTRIB_INCOMPLETE, true);
+        for (const auto& field : fields) {
+            int offset = field.first->getOffset();
+            std::string fieldName = field.first->getFieldName();
+            encoder.openElement(dec::ELEM_FIELD);
+            encoder.writeString(dec::ATTRIB_NAME, fieldName.empty() ? "field_" + std::to_string(offset) : fieldName);
+            encoder.writeSignedInteger(dec::ATTRIB_OFFSET, isUnion ? 0 : offset);
+            if (isUnion) encoder.writeSignedInteger(dec::ATTRIB_ID, field.first->getOrdinal());
+            field.second->encodeRef(encoder);
+            encoder.closeElement(dec::ELEM_FIELD);
+        }
+        return finish();
+    };
 
-    // Check if already exists in TypeFactory (e.g., from bridgeTypes)
-    ghidra_decompiler::Datatype* existing = tf->findByName(name);
-    if (existing) {
-        typeCache_[name] = existing;
-        return existing;
+    try {
+        if (auto* existing = tf->findByName(name)) {
+            result = existing;
+        } else if (auto* td = dynamic_cast<TypeDef*>(dt)) {
+            DataType* base = td->getBaseDataType();
+            auto* target = base && base != dt ? toDecompilerDatatype(base) : nullptr;
+            // ApplyDataArchiveAnalyzer describes these by the "int"/"uint" of a 32-bit target
+            auto pointerSized = pointerSizedTypedefs.find(name);
+            if (pointerSized != pointerSizedTypedefs.end() && dynamic_cast<AbstractIntegerDataType*>(base))
+                target = tf->getBase(tf->getSizeOfPointer(), pointerSized->second);
+            if (target) result = tf->getTypedef(target, name, 0, 0);
+        } else if (auto* st = dynamic_cast<Structure*>(dt)) {
+            result = composite(st, "struct");
+        } else if (auto* un = dynamic_cast<Union*>(dt)) {
+            result = composite(un, "union");
+        } else if (auto* en = dynamic_cast<Enum*>(dt)) {
+            open("enum_uint");
+            std::vector<long long> values = en->getValues();
+            std::vector<std::string> names = en->getNames();
+            for (size_t i = 0; i < std::min(values.size(), names.size()); ++i) {
+                encoder.openElement(dec::ELEM_VAL);
+                encoder.writeString(dec::ATTRIB_NAME, names[i]);
+                encoder.writeSignedInteger(dec::ATTRIB_VALUE, values[i]);
+                encoder.closeElement(dec::ELEM_VAL);
+            }
+            result = finish();
+        } else if (auto* arr = dynamic_cast<Array*>(dt)) {
+            if (auto* element = toDecompilerDatatype(arr->getDataType()))
+                result = tf->getTypeArray(arr->getNumElements(), element);
+        } else if (auto* ptr = dynamic_cast<Pointer*>(dt)) {
+            DataType* target = ptr->getDataType();
+            dec::Datatype* to = target && target != dt ? toDecompilerDatatype(target) : nullptr;
+            result = tf->getTypePointer(size, to ? to : tf->getTypeVoid(), arch_->getDefaultDataSpace()->getWordSize());
+        } else if (dynamic_cast<FunctionDefinition*>(dt)) {
+            result = tf->getTypeCode();
+        } else if (name == "undefined") {
+            result = tf->getBase(1, dec::TYPE_UNKNOWN);
+        } else if (name.compare(0, 9, "undefined") == 0) {
+            result = tf->getBase(size, dec::TYPE_UNKNOWN);
+        } else if (auto* integer = dynamic_cast<AbstractIntegerDataType*>(dt)) {
+            // The core has its own names for these ("int8"); only size and sign matter.
+            result = tf->getBase(size, integer->isSigned() ? dec::TYPE_INT : dec::TYPE_UINT);
+        } else if (dynamic_cast<AbstractFloatDataType*>(dt)) {
+            result = tf->getBase(size, dec::TYPE_FLOAT);
+        }
+    } catch (const dec::LowlevelError& e) {
+        std::cerr << "AnalysisBridge::toDecompilerDatatype: the decompiler refused type " << name
+                  << ": " << e.explain << "\n";
     }
+    if (result) typeCache_[name] = result;
+    else typeCache_.erase(name);
+    return result;
+}
 
-    // === Pointer ===
-    if (auto* ptr = dynamic_cast<Pointer*>(dt)) {
-        DataType* refDt = ptr->getDataType();
-        ghidra_decompiler::Datatype* refDecomp = nullptr;
-        if (refDt && refDt != dt)
-            refDecomp = toDecompilerDatatype(refDt);
-        if (!refDecomp)
-            refDecomp = tf->getTypeVoid();
-        int ptrSize = ptr->getLength();
-        int4 ws = arch_->getDefaultDataSpace()->getWordSize();
-        ghidra_decompiler::TypePointer* tp = tf->getTypePointer(ptrSize, refDecomp, ws);
-        typeCache_[name] = tp;
-        return tp;
+void AnalysisBridge::bridgeFunctionSignatures() {
+    if (!program_ || !arch_) return;
+    FunctionManager* fm = program_->getFunctionManager();
+    ghidra_decompiler::Scope* globalScope = getGlobalScope();
+    if (!fm || !globalScope) return;
+
+    FunctionIterator fit = fm->getFunctions(true);
+    while (fit.hasNext()) {
+        Function* func = fit.next();
+        if (!func) continue;
+        // Only a declared signature replaces what the decompiler infers; library
+        // prototypes come from bridgeImportSignatures().
+        SignatureSource source = func->getSignatureSource();
+        if (source != SignatureSource::DWARF && source != SignatureSource::PDB &&
+            source != SignatureSource::USER && source != SignatureSource::IMPORT_HEURISTIC)
+            continue;
+        ghidra_decompiler::Funcdata* fd = globalScope->queryFunction(ghidra_decompiler::Address(
+            getCodeSpace(), mapAddress(static_cast<uint64_t>(func->getEntryPoint().getOffset()))));
+        if (!fd) continue;
+
+        ghidra_decompiler::PrototypePieces pieces;
+        pieces.model = arch_->defaultfp;
+        pieces.name = func->getName();
+        // A mangled name leaves the return type open: it stays to be inferred.
+        bool returnKnown = func->getReturnType() != nullptr;
+        pieces.outtype = returnKnown ? toDecompilerDatatype(func->getReturnType()) : arch_->types->getTypeVoid();
+        bool complete = pieces.outtype != nullptr;
+        for (Variable* param : func->getParameters()) {
+            pieces.intypes.push_back(toDecompilerDatatype(param->getDataType()));
+            pieces.innames.push_back(param->getName());
+            complete = complete && pieces.intypes.back();
+        }
+        pieces.firstVarArgSlot = func->getSignature() && func->getSignature()->hasVarArgs()
+            ? static_cast<int>(pieces.intypes.size()) : -1;
+        if (!complete) continue;
+        fd->getFuncProto().setPieces(pieces);
+        if (!returnKnown) fd->getFuncProto().setOutputLock(false);
     }
-
-    // === Array ===
-    if (auto* arr = dynamic_cast<Array*>(dt)) {
-        DataType* elemDt = arr->getDataType();
-        if (!elemDt) return nullptr;
-        ghidra_decompiler::Datatype* elemDecomp = toDecompilerDatatype(elemDt);
-        if (!elemDecomp) return nullptr;
-        ghidra_decompiler::TypeArray* ta = tf->getTypeArray(arr->getNumElements(), elemDecomp);
-        typeCache_[name] = ta;
-        return ta;
-    }
-
-    // === TypeDef (DWORD, HANDLE, LPVOID, etc.) ===
-    if (auto* td = dynamic_cast<TypeDef*>(dt)) {
-        DataType* baseDt = td->getBaseDataType();
-        if (!baseDt || baseDt == dt) return nullptr;
-        ghidra_decompiler::Datatype* baseDecomp = toDecompilerDatatype(baseDt);
-        if (!baseDecomp) return nullptr;
-        ghidra_decompiler::Datatype* result = tf->getTypedef(baseDecomp, name, 0, 0);
-        typeCache_[name] = result;
-        return result;
-    }
-
-    // === Structure / Union / Enum (should already be in TypeFactory from bridgeTypes) ===
-    // If not in cache and not findable by name, try to look up by common names
-    // For functions, these are rarely used directly as parameter types without typedefs.
-
-    // === Built-in type matching by name and size ===
-    int len = dt->getLength();
-    if (name == "void" || name == "Void") return tf->getTypeVoid();
-    if (name == "bool" || name == "BOOL" || name == "boolean") return tf->getBase(1, ghidra_decompiler::TYPE_BOOL);
-    if (name == "char" || name == "CHAR") return tf->getBase(1, ghidra_decompiler::TYPE_INT);
-    if (name == "byte" || name == "BYTE") return tf->getBase(1, ghidra_decompiler::TYPE_UINT);
-    if (name == "short" || name == "short int" || name == "SHORT") return tf->getBase(2, ghidra_decompiler::TYPE_INT);
-    if (name == "ushort" || name == "WORD" || name == "wchar_t" || name == "WCHAR") return tf->getBase(2, ghidra_decompiler::TYPE_UINT);
-    if (name == "int" || name == "int4" || name == "INT" || name == "INT32") return tf->getBase(4, ghidra_decompiler::TYPE_INT);
-    if (name == "uint" || name == "uint4" || name == "UINT" || name == "DWORD" || name == "ULONG" || name == "UINT32") return tf->getBase(4, ghidra_decompiler::TYPE_UINT);
-    if (name == "long" || name == "LONG") return tf->getBase(4, ghidra_decompiler::TYPE_INT);
-    if (name == "ulong" || name == "ULONG") return tf->getBase(4, ghidra_decompiler::TYPE_UINT);
-    if (name == "long long" || name == "int8" || name == "LONGLONG" || name == "INT64") return tf->getBase(8, ghidra_decompiler::TYPE_INT);
-    if (name == "uint8" || name == "ULONGLONG" || name == "DWORD64" || name == "UINT64" || name == "size_t" || name == "SIZE_T") return tf->getBase(8, ghidra_decompiler::TYPE_UINT);
-    if (name == "float" || name == "FLOAT") return tf->getBase(4, ghidra_decompiler::TYPE_FLOAT);
-    if (name == "double" || name == "DOUBLE") return tf->getBase(8, ghidra_decompiler::TYPE_FLOAT);
-
-    // === Fallback: use size-based type ===
-    if (len == 1) return tf->getBase(1, ghidra_decompiler::TYPE_UINT);
-    if (len == 2) return tf->getBase(2, ghidra_decompiler::TYPE_UINT);
-    if (len == 4) return tf->getBase(4, ghidra_decompiler::TYPE_UINT);
-    if (len == 8) return tf->getBase(8, ghidra_decompiler::TYPE_UINT);
-
-    return nullptr;
 }
 
 void AnalysisBridge::bridgeNoReturnFlags() {
@@ -968,6 +874,7 @@ void AnalysisBridge::execute() {
     bridgeFunctions();
     bridgeFlowOverrides();
     bridgeTypes();
+    bridgeFunctionSignatures();
     bridgeImportSignatures();
     bridgeNoReturnFlags();
     bridgeLabels();

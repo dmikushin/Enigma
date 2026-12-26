@@ -32,6 +32,7 @@
 #include <ghidra/Memory.h>
 #include <ghidra/DataTypeManager.h>
 #include <ghidra/FunctionTagManager.h>
+#include <map>
 #include <vector>
 #include <string>
 #include <memory>
@@ -175,6 +176,15 @@ public:
     // (semantically correct MIPS16e); DisassemblyAnalyzer drives Capstone's
     // microMIPS mode there (plausible 2-byte stepping, microMIPS-flavored
     // mnemonics - this Capstone has no MIPS16e mode).
+    /// Debug sections occupy no memory of the image (SHF_ALLOC is clear), so they are kept
+    /// here for the analyzers instead of in memory blocks. Empty when the file has none.
+    void setDebugSection(const std::string& name, std::vector<uint8_t> bytes) { debugSections_[name] = std::move(bytes); }
+    const std::vector<uint8_t>& getDebugSection(const std::string& name) const {
+        static const std::vector<uint8_t> none;
+        auto it = debugSections_.find(name);
+        return it == debugSections_.end() ? none : it->second;
+    }
+
     void addMips16Range(uint64_t start, uint64_t end) {
         if (end > start) mips16Ranges_.emplace_back(start, end);
     }
@@ -216,6 +226,7 @@ private:
     bool imageBaseOverride_ = false;
     bool languageUpgradeRequired_ = false;
     std::vector<std::pair<uint64_t, uint64_t>> mips16Ranges_;
+    std::map<std::string, std::vector<uint8_t>> debugSections_;
 
     std::unique_ptr<DataTypeManager> dataTypeManagerImpl_;
     std::unique_ptr<ReferenceManager> referenceManagerImpl_;

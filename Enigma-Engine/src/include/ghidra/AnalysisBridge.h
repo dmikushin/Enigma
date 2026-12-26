@@ -43,6 +43,12 @@ public:
         Program* program, ghidra_decompiler::Architecture* arch, Function* func,
         const std::function<uint64_t(uint64_t)>& mapAddress);
     void bridgeTypes();
+
+    /// Lock the prototypes that debug information or the user declared
+    void bridgeFunctionSignatures();
+
+    /// Register strings and named data as symbols of the decompiler's global scope
+    void bridgeData();
     void bridgeLabels();
     void bridgeReadOnlyRanges();
     void bridgeNoReturnFlags();

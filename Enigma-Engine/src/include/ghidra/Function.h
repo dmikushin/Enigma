@@ -71,11 +71,13 @@ public:
     bool setCallingConvention(PrototypeModel* model, SignatureSource source);
 
     DataType* getReturnType() const { return returnType_; }
+    SignatureSource getReturnTypeSource() const { return returnTypeSource_; }
     void setReturnType(DataType* type) { returnType_ = type; }
     bool setReturnType(DataType* type, SignatureSource source);
 
     const std::vector<Variable*>& getParameters() const { return parameters_; }
     void addParameter(Variable* param) { parameters_.push_back(param); }
+    /// Appends a parameter unless a better source already declared the parameters.
     bool addParameter(Variable* param, SignatureSource source);
 
     const std::vector<Variable*>& getLocalVariables() const { return localVariables_; }

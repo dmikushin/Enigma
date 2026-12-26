@@ -144,7 +144,9 @@ bool Function::setReturnType(DataType* type, SignatureSource source) {
 }
 
 bool Function::addParameter(Variable* param, SignatureSource source) {
-    if (!signatureSourceOutranks(source, paramSource_)) return false;
+    if (signatureSourceOutranks(paramSource_, source)) return false;
+    // The first parameter from a better source replaces the whole list.
+    if (signatureSourceOutranks(source, paramSource_)) parameters_.clear();
     parameters_.push_back(param);
     paramSource_ = source;
     return true;

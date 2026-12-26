@@ -330,6 +330,7 @@ struct DecompInterface::Impl {
                 bridge.bridgeFunctions();
                 bridge.bridgeFlowOverrides();
                 bridge.bridgeTypes();
+                bridge.bridgeFunctionSignatures();
                 bridge.bridgeImportSignatures();
                 bridge.bridgeNoReturnFlags();
                 bridge.bridgeLabels();

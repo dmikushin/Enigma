@@ -486,6 +486,13 @@ public:
         int unnamedCounter = 0;
         for (const auto& section : sections_) {
             if (section.virtualSize == 0) continue;
+            if (formatName_ == "ELF" && !section.isAllocated && section.name.rfind(".debug_", 0) == 0 &&
+                section.fileOffset <= rawData_.size() &&
+                section.fileSize <= rawData_.size() - section.fileOffset) {
+                auto first = rawData_.begin() + static_cast<std::ptrdiff_t>(section.fileOffset);
+                program->setDebugSection(section.name,
+                    std::vector<uint8_t>(first, first + static_cast<std::ptrdiff_t>(section.fileSize)));
+            }
             // Non-allocated ELF sections (.symtab, .pdr, .comment...) live at
             // file offsets that collide with the memory image; mapping them
             // creates overlapping blocks that shadow real sections in
