@@ -848,12 +848,10 @@ void AnalysisBridge::bridgeImportSignatures() {
             thunkAddrs.end())
             continue;
 
-        // Skip user-defined image functions: their signatures come from
-        // inference (Ghidra likewise does not apply library prototypes to
-        // user code without a function-ID match). Forcing library types
-        // onto them perturbs inference with casts (audit: fib INT broke
-        // aarch64_fib's consistent inferred world). Library prototypes
-        // apply to externals and at call sites only.
+        // An image function takes the library prototype only if the file itself
+        // names it: Ghidra applies its C library archive to every function
+        // symbol of that name, but a name that analysis made up proves nothing.
+        // Debug information about the function is better than the archive.
         {
             Function* pfunc = nullptr;
             if (FunctionManager* fm = program_->getFunctionManager()) {
@@ -861,7 +859,9 @@ void AnalysisBridge::bridgeImportSignatures() {
                            static_cast<int64_t>(fd->getAddress().getOffset()));
                 pfunc = fm->getFunctionAt(pa);
             }
-            if (pfunc && !pfunc->isExternal() && !pfunc->isThunk())
+            if (pfunc && !pfunc->isExternal() && !pfunc->isThunk() &&
+                (pfunc->getSource() != SourceType::IMPORTED ||
+                 pfunc->getReturnTypeSource() == SignatureSource::DWARF))
                 continue;
         }
 
