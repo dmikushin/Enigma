@@ -289,7 +289,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_test(NAME enigma_test_elf_ub COMMAND enigma_test_elf_ub)
 endif()
 
-# The Mach-O and COFF loaders on malformed files, with the same traps
+# The Mach-O, COFF and firmware loaders on malformed files, with the same traps
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_executable(enigma_test_loader_bounds tests/test_loader_bounds.cpp src/core/BinaryLoader.cpp)
     target_compile_options(enigma_test_loader_bounds PRIVATE

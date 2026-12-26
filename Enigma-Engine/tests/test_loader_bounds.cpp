@@ -1,4 +1,4 @@
-// Malformed Mach-O and COFF files: every read stays inside the file, and memory and time
+// Malformed Mach-O, COFF and firmware files: every read stays inside the file, and memory and time
 // stay in proportion to its size.
 //
 // Each check runs in its own process, so a crash fails that check alone. The loader is compiled with
@@ -358,11 +358,37 @@ static void coffChecks() {
     });
 }
 
+static std::string hexRecord(int type, uint16_t address, const std::vector<uint8_t>& data) {
+    std::vector<uint8_t> bytes{static_cast<uint8_t>(data.size()), static_cast<uint8_t>(address >> 8),
+                               static_cast<uint8_t>(address), static_cast<uint8_t>(type)};
+    bytes.insert(bytes.end(), data.begin(), data.end());
+    uint8_t sum = 0;
+    for (uint8_t b : bytes) sum = static_cast<uint8_t>(sum + b);
+    bytes.push_back(static_cast<uint8_t>(-sum));
+    std::string record = ":";
+    for (uint8_t b : bytes) record += {"0123456789ABCDEF"[b >> 4], "0123456789ABCDEF"[b & 15]};
+    return record + "\n";
+}
+
+static void firmwareChecks() {
+    check("Intel HEX: an image of 256 MiB is allocated once", [] {
+        std::string b = hexRecord(4, 0, {0x0F, 0xFF});
+        for (int i = 0; i < 16; ++i) b += hexRecord(0, static_cast<uint16_t>(0xFF00 + 16 * i), std::vector<uint8_t>(16, 0xC3));
+        const size_t before = held;
+        auto l = load(b);
+        const size_t took = mostHeld - before;
+        std::cout << "  memory " << took << " bytes" << std::endl;
+        const auto bytes = l ? l->getBytes(0x0FFFFF00, 256) : std::vector<uint8_t>();
+        return bytes == std::vector<uint8_t>(256, 0xC3) && took <= (256u << 20) + (1u << 20);
+    });
+}
+
 int main() {
     path = "enigma_test_loader_bounds." + std::to_string(getpid()) + ".tmp";
     machOChecks();
     dyldChecks();
     coffChecks();
+    firmwareChecks();
     std::remove(path.c_str());
     std::cout << failures << " failed" << std::endl;
     return failures != 0;

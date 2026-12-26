@@ -3759,7 +3759,7 @@ private:
         uint32_t baseAddr = 0;
         uint32_t minAddr = 0xFFFFFFFF;
         uint32_t maxAddr = 0;
-        std::vector<uint8_t> data;
+        std::vector<uint8_t> data; // the bytes of all runs, one after another
         std::vector<std::pair<uint32_t, uint32_t>> runs;
 
         while (std::getline(stream, line)) {
@@ -3811,8 +3811,7 @@ private:
                         // Cap image at 256MB: crafted base addresses could
                         // otherwise demand a ~4GB allocation.
                         if (targetAddr >= 0x10000000u) return false;
-                        if (targetAddr >= data.size()) data.resize(targetAddr + 1, 0);
-                        data[targetAddr] = val;
+                        data.push_back(val);
                         minAddr = std::min(minAddr, targetAddr);
                         maxAddr = std::max(maxAddr, targetAddr);
                         last = targetAddr + 1;
@@ -3842,9 +3841,22 @@ private:
         // One section per contiguous ROM run (G4 sparse memory map).
         emitFirmwareSections(sections_, runs);
 
-        rawData_ = data;
+        buildFirmwareImage(data, runs, maxAddr);
         entryPoint_ = minAddr;
         return true;
+    }
+
+    // The dense image (index == address), allocated once: growing it record by
+    // record would hold up to three times its size.
+    void buildFirmwareImage(const std::vector<uint8_t>& data,
+                            const std::vector<std::pair<uint32_t, uint32_t>>& runs, uint32_t maxAddr) {
+        rawData_.assign(size_t{maxAddr} + 1, 0);
+        auto next = data.begin();
+        for (const auto& run : runs) {
+            const auto end = next + (run.second - run.first);
+            std::copy(next, end, rawData_.begin() + run.first);
+            next = end;
+        }
     }
 
     // Motorola S-Record format parser
@@ -3858,7 +3870,7 @@ private:
         std::string line;
         uint32_t minAddr = 0xFFFFFFFF;
         uint32_t maxAddr = 0;
-        std::vector<uint8_t> data;
+        std::vector<uint8_t> data; // the bytes of all runs, one after another
         std::vector<std::pair<uint32_t, uint32_t>> runs;
 
         while (std::getline(stream, line)) {
@@ -3927,8 +3939,7 @@ private:
                     uint32_t targetAddr = address + i;
                     // Cap image at 256MB (see parseIntelHex).
                     if (targetAddr >= 0x10000000u) return false;
-                    if (targetAddr >= data.size()) data.resize(targetAddr + 1, 0);
-                    data[targetAddr] = val;
+                    data.push_back(val);
                     minAddr = std::min(minAddr, targetAddr);
                     maxAddr = std::max(maxAddr, targetAddr);
                     last = targetAddr + 1;
@@ -3944,7 +3955,7 @@ private:
         // One section per contiguous ROM run (G4 sparse memory map).
         emitFirmwareSections(sections_, runs);
 
-        rawData_ = data;
+        buildFirmwareImage(data, runs, maxAddr);
         if (entryPoint_ == 0) entryPoint_ = minAddr;
         return true;
     }
