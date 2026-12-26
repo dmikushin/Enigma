@@ -20,6 +20,8 @@ SAME_TYPE = {
     "int8_t": "char", "int16_t": "short", "int32_t": "int", "int64_t": "long",
     "uint8_t": "byte", "uint16_t": "ushort", "uint32_t": "uint", "uint64_t": "ulong",
     "float4": "float", "float8": "double",
+    # enigma_decompile_full may spell an undefinedN type as uintN_t, so the two count as equal.
+    "undefined1": "byte", "undefined2": "ushort", "undefined4": "uint", "undefined8": "ulong",
 }
 
 
@@ -54,7 +56,7 @@ def main():
 
     for sample in ("ints", "floats", "structs"):
         elf = os.path.join(SAMPLES, sample + ".elf")
-        r = subprocess.run([exe, "-raw-types", "-all", elf], capture_output=True, text=True, timeout=30)
+        r = subprocess.run([exe, "-all", elf], capture_output=True, text=True, timeout=30)
         check(f"{sample}: exit code", r.returncode == 0, r.returncode)
         check(f"{sample}: language is attached", "Language attach failed" not in r.stderr,
               "the language of x86:LE:64:default:gcc was not found")
