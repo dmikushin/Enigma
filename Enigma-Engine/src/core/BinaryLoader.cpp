@@ -2819,20 +2819,44 @@ private:
         return INVALID_FILE_OFFSET;
     }
 
-    // x86/x86-64: locate the PLT stub whose `jmp [rip+disp32]` (FF 25, x86-64)
-    // or `jmp [disp32]` (FF 25, x86) targets exactly this GOT slot.
-    uint64_t findX86PltStub(uint64_t gotSlot) const {
+    // RISC-V: the PLT stub `auipc t3, hi; l[wd] t3, lo(t3)` that loads exactly
+    // this GOT slot. lld and GNU ld write the same instructions.
+    uint64_t findRiscvPltStub(uint64_t gotSlot) const {
+        const uint32_t load = bitness_ == 64 ? 0x000E3E03 : 0x000E2E03;
+        for (const auto& s : sections_) {
+            if (!s.isExecutable) continue;
+            for (uint64_t i = 0; i + 8 <= s.fileSize; i += 2) {
+                const uint32_t auipc = elf32(s.fileOffset + i);
+                if ((auipc & 0xFFF) != 0xE17) continue;
+                const uint32_t ld = elf32(s.fileOffset + i + 4);
+                if ((ld & 0xFFFFF) != load) continue;
+                uint64_t target = s.virtualAddress + i +
+                    static_cast<uint64_t>(int64_t{static_cast<int32_t>(auipc & 0xFFFFF000)}) +
+                    static_cast<uint64_t>(int64_t{static_cast<int32_t>(ld) >> 20});
+                if (bitness_ == 32) target &= UINT32_MAX;
+                if (target == gotSlot) return s.virtualAddress + i;
+            }
+        }
+        return 0;
+    }
+
+    // x86/x86-64: locate the PLT stub whose `jmp [rip+disp32]` (FF 25, x86-64),
+    // `jmp [disp32]` (FF 25, x86) or `jmp [ebx+disp32]` (FF A3, x86 library, ebx
+    // is DT_PLTGOT) targets exactly this GOT slot.
+    uint64_t findX86PltStub(uint64_t gotSlot, uint64_t pltGot) const {
         for (const auto& s : sections_) {
             if (!s.isExecutable || s.fileSize == 0 || s.fileOffset >= rawData_.size()) continue;
             const uint8_t* p = rawData_.data() + s.fileOffset;
             uint64_t n = std::min<uint64_t>(s.fileSize, rawData_.size() - s.fileOffset);
             for (uint64_t i = 0; i + 6 <= n; ++i) {
-                if (p[i] != 0xFF || p[i + 1] != 0x25) continue;
+                const bool ebx = bitness_ == 32 && pltGot != 0 && p[i + 1] == 0xA3;
+                if (p[i] != 0xFF || (p[i + 1] != 0x25 && !ebx)) continue;
                 uint32_t u = static_cast<uint32_t>(p[i + 2]) |
                              (static_cast<uint32_t>(p[i + 3]) << 8) |
                              (static_cast<uint32_t>(p[i + 4]) << 16) |
                              (static_cast<uint32_t>(p[i + 5]) << 24);
                 if (bitness_ == 32) {
+                    if (ebx) u += static_cast<uint32_t>(pltGot);
                     if (u == gotSlot) return s.virtualAddress + i;
                 } else {
                     int64_t target = s.virtualAddress + i + 6 +
@@ -2993,7 +3017,7 @@ private:
 
         struct DynTags {
             uint64_t strtab = 0, symtab = 0, syment = 0;
-            uint64_t jmprel = 0, pltrelsz = 0, pltrel = 0;
+            uint64_t jmprel = 0, pltrelsz = 0, pltrel = 0, pltgot = 0;
             uint64_t rela = 0, relasz = 0, relaent = 0;
             uint64_t rel = 0, relsz = 0, relent = 0;
             uint64_t hash = 0, gnuhash = 0;   // DT_HASH / DT_GNU_HASH
@@ -3010,6 +3034,7 @@ private:
             switch (tag) {
                 case 1: tags.needed.push_back(val); break;   // DT_NEEDED
                 case 2: tags.pltrelsz = val; break;          // DT_PLTRELSZ
+                case 3: tags.pltgot = val; break;            // DT_PLTGOT
                 case 4: tags.hash = val; break;              // DT_HASH
                 case 5: tags.strtab = val; break;            // DT_STRTAB
                 case 6: tags.symtab = val; break;            // DT_SYMTAB
@@ -3122,7 +3147,8 @@ private:
         bool pltScanned = false;
         uint64_t pltStubBase = 0, pltStubSize = 0;
         auto findPltStub = [&](uint64_t gotSlot, uint64_t idx) -> uint64_t {
-            if (arch_ == "x86") return findX86PltStub(gotSlot);
+            if (arch_ == "x86") return findX86PltStub(gotSlot, tags.pltgot);
+            if (arch_ == "RISCV") return findRiscvPltStub(gotSlot);
             if (!pltScanned) {
                 pltScanned = true;
                 if (arch_ == "ARM") {

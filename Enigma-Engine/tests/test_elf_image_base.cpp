@@ -525,6 +525,8 @@ static void testPltHeader() {
         put(image, is64 ? 0x3C : 0x30, 0, 4);             // e_shnum, e_shstrndx
         p = populate(image, "elf_plt.tmp", ram);
         TEST(std::string("PLT0 is a function without section headers: ") + s.file, p && function(*p, s.plt0));
+        TEST(std::string("PLT stubs have their names without section headers: ") + s.file,
+             p && named(s.first, "first") && named(s.second, "second"));
     }
 
     // One JUMP_SLOT whose lazy stub is `stub`, with `plt0` at 0x388.
