@@ -295,7 +295,8 @@ int main(int argc, char** argv) {
     run("enumeration_by_value", {{codeAddress, enumeration, true}, ret}, "_Z4sendPvi4Kind", {{"7,0)"}, {}});
 
     // Raw binaries, which the tool maps as a whole: jmp to the last instruction; a stub; a call of the stub.
-    for (const size_t size : {size_t(100001)}) {
+    // The tool used to bound the flow only in files below 100000 bytes.
+    for (const size_t size : {size_t(64), size_t(100001)}) {
         std::string raw(size, '\x90');
         raw.replace(0, 6, "\xe9" + little(static_cast<int64_t>(size) - 10) + "\xc3");
         raw.replace(size - 5, 5, "\xe8" + little(5 - static_cast<int64_t>(size)));

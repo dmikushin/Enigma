@@ -78,7 +78,7 @@ run_test("ret.bin", ["-base", "1000", "-entry", "1000", bin_path("ret.bin")],
 run_test("ret.bin-rebase", ["-base", "2000", "-entry", "2000", bin_path("ret.bin")],
          expect_in_stdout=[r"entry\(", r"return;"])
 run_test("nopfall.bin", ["-base", "1000", "-entry", "1000", bin_path("nopfall.bin")],
-         expect_in_stdout=[r"halt_missing"])
+         expect_in_stdout=[r"halt_baddata"])
 run_test("jmptail.bin", ["-base", "1000", "-entry", "1000", bin_path("jmptail.bin")],
          expect_in_stdout=[r"while\( true \)"])
 run_test("zerotail.bin", ["-base", "1000", "-entry", "1000", bin_path("zerotail.bin")],

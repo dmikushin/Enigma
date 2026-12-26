@@ -1240,20 +1240,6 @@ int main(int argc, char** argv) {
         }
 
         auto t0 = std::chrono::high_resolution_clock::now();
-        // For small raw binaries, limit flow analysis to the binary's byte count
-        // to prevent walking through zero-padding ("Flow exceeded maximum allowable instructions").
-        // For small raw binaries, limit the flow analysis range to prevent
-        // walking through zero-padding past the end of the file
-        // ("Flow exceeded maximum allowable instructions").
-        if (!isPE) {
-            std::error_code ec;
-            auto fsize = std::filesystem::file_size(binary, ec);
-            if (!ec && fsize > 0 && fsize < 100000) {
-                Address fb(codeSpace, static_cast<int8>(baseAddr));
-                Address fe(codeSpace, static_cast<int8>(baseAddr + fsize));
-                fdEntry->followFlow(fb, fe);
-            }
-        }
         // Only reset() sets the restart counter of the action group; the constructor leaves it
         // uninitialised, and perform() does nothing at all if the memory happened to hold -1.
         if (analysisProgram) ghidra::declareStackLocals(*fdEntry, ghidra::traceFunction(*fdEntry, *analysisProgram));

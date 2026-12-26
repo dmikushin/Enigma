@@ -1,10 +1,9 @@
 
-/* WARNING: Function flows out of bounds */
-
-void entry(void)
+/* WARNING: Control flow encountered bad instruction data */
+void entry()
 
 {
-                    /* WARNING: Function flow out of bounds: r0x00001001 flows to r0x00001001 */
-  halt_missing();
+                    /* WARNING: Bad instruction - Truncating control flow here */
+  halt_baddata_0x1001();
 }
 
