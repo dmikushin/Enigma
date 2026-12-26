@@ -251,6 +251,10 @@ void FormatDecode::ingestStream(istream &s)
     } while(outAvail == 0);
 
   }
+  // The compressed stream ends with a checksum of the contents. Without it the file is cut off,
+  // and the decoding below trusts the symbol ids it reads.
+  if (!decompressor.isFinished())
+    throw LowlevelError("The .sla file is cut off");
   endIngest(BUFFER_SIZE - outAvail);
 }
 
