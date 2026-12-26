@@ -8,13 +8,17 @@
 // Initialization  The first Decompiler of a process loads the index of the specifications.
 //                 The directory it used serves the whole process: a later Decompiler that
 //                 names another one throws Error with ErrorCode::Specifications.
-// Reuse           A Decompiler keeps nothing between calls and serves any number of files.
-//                 An exception leaves it, and the library, usable.
+// Reuse           A Decompiler object has no state and serves any number of files. The state
+//                 (specifications, caches of the engine) belongs to the process and grows a
+//                 little with each call. An Error leaves object and process usable.
 // Threads         Any thread may use any Decompiler, also a shared one. The engine's
 //                 analyzers have unprotected static state, so decompile() holds a mutex of
-//                 the process: calls run one at a time. Parallel work needs processes.
+//                 the process: constructors and calls run one at a time. Parallel work needs
+//                 processes. In a program with threads, a child made by fork() must exec()
+//                 before it uses the library: another thread may have held the mutex.
 // Ownership       Result and Error own copies of everything they hold.
-// Messages        The engine reports its progress on std::cerr. Nothing goes to std::cout.
+// Messages        The engine reports its progress on std::cerr. The library
+//                 does not refer to std::cout or stdout, so nothing of it goes there.
 // Environment     Besides ENIGMA_SLEIGH_DIR (see Options) the engine reads
 //                   ENIGMA_FKS_DIR  directory of a function-name index. If it holds
 //                                   index/lmdb/data.mdb, functions may get other names and

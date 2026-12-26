@@ -39,3 +39,9 @@ run(${NM} -DC --defined-only ${library})
 if(NOT out MATCHES "enigma::Decompiler::decompile" OR out MATCHES " ghidra(_decompiler)?::")
     message(FATAL_ERROR "exported symbols:\n${out}")
 endif()
+
+# Nothing in the library can write to standard output: it refers to no such stream or function.
+run(${NM} -DC --undefined-only ${library})
+if(NOT out MATCHES "std::cerr" OR out MATCHES " (std::w?cout|stdout|_?_?printf(_chk)?|v?printf|puts|putchar|write)(@[^\n]*)?\n")
+    message(FATAL_ERROR "streams the library refers to:\n${out}")
+endif()
