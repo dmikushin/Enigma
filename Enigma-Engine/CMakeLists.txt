@@ -394,11 +394,18 @@ if(ENABLE_GUI AND Qt6_FOUND)
     target_compile_definitions(enigma_test_gui_smoke PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
     enigma_apply_warning_policy(enigma_test_gui_smoke)
     add_test(NAME enigma_test_gui_smoke COMMAND enigma_test_gui_smoke)
+endif()
 
-    # The markup DecompInterface produces, read by the GUI's decompiler view
+# The markup DecompInterface produces, read by the GUI's decompiler view. The test
+# needs Qt Widgets only, so it does not depend on the modules enigma_gui needs.
+if(ENABLE_GUI)
+    find_package(Qt6Widgets QUIET)
+endif()
+if(ENABLE_GUI AND Qt6Widgets_FOUND)
     add_executable(enigma_test_decompiler_view tests/test_decompiler_view.cpp
         src/gui/DecompilerView.cpp src/gui/FieldView.cpp
         src/gui/EditorTheme.cpp src/gui/SelectionManager.cpp)
+    set_target_properties(enigma_test_decompiler_view PROPERTIES AUTOMOC ON)
     target_include_directories(enigma_test_decompiler_view PRIVATE ${CMAKE_SOURCE_DIR}/src/gui)
     target_link_libraries(enigma_test_decompiler_view PRIVATE enigma_engine Qt6::Widgets)
     target_compile_definitions(enigma_test_decompiler_view PRIVATE
