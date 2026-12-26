@@ -4,6 +4,7 @@
 #include <ghidra/Address.h>
 #include <ghidra/TaskMonitor.h>
 #include <ghidra/TypeDatabase.h>
+#include <exception>
 #include <string>
 #include <memory>
 #include <vector>
@@ -57,6 +58,9 @@ public:
     /// signatures, no-return flags and references from the program. Callers that run
     /// AutoAnalysisManager themselves after opening pass analyze = false.
     bool openProgram(Program* program, bool analyze = true);
+    /// What the decompiler threw when the last openProgram() returned false; null when it
+    /// failed without an exception.
+    std::exception_ptr openFailure() const;
     void closeProgram();
     bool isOpen() const;
 

@@ -43,10 +43,12 @@
 namespace enigma {
 
 enum class ErrorCode {
-    InvalidFile,     // missing, unreadable, damaged, not ELF, or too large in memory
-    InvalidAddress,  // not in executable memory of the file
-    Specifications,  // no usable SLEIGH specifications, or another directory is in use
-    Failed           // the engine could not analyze or decompile the function
+    InvalidFile,     // missing, unreadable, not ELF, damaged headers, another processor than
+                     // the engine supports, or too large in memory
+    InvalidAddress,  // the file is fine, but this is not in its executable memory
+    Specifications,  // from the constructor: the directory has none, or another is in use;
+                     // from decompile(): those of the file's processor are absent or damaged
+    Failed           // anything else: the engine could not analyze or decompile the function
 };
 
 // The only exception the library throws on purpose; what() names the file and the reason.

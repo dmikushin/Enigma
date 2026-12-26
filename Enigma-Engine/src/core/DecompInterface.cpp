@@ -151,6 +151,7 @@ struct DecompInterface::Impl {
     std::unique_ptr<ProgramArch> arch;
     ghidra_decompiler::DocumentStorage store;
     bool archInitialized;
+    std::exception_ptr openFailure;
     std::map<uint64_t, std::string> symbolNames;
 
     Impl() : program(nullptr), loader(nullptr), archInitialized(false) {}
@@ -181,9 +182,11 @@ struct DecompInterface::Impl {
         try {
             arch->init(store);
         } catch (const ghidra_decompiler::LowlevelError& le) {
+            openFailure = std::current_exception();
             std::cerr << "DecompInterface: Architecture init failed: " << le.explain << std::endl;
             return false;
         } catch (const std::exception& e) {
+            openFailure = std::current_exception();
             std::cerr << "DecompInterface: Architecture init failed: " << e.what() << std::endl;
             return false;
         }
@@ -563,12 +566,17 @@ DecompInterface::~DecompInterface() {
 
 bool DecompInterface::openProgram(Program* program, bool analyze) {
     closeProgram();
+    impl->openFailure = nullptr;
     if (analyze && program && !program->isAnalyzed()) {
         AutoAnalysisManager manager(program);
         manager.initializeDefaultAnalyzers();
         manager.analyze(&getDummyMonitor());
     }
     return impl->setup(program);
+}
+
+std::exception_ptr DecompInterface::openFailure() const {
+    return impl->openFailure;
 }
 
 void DecompInterface::closeProgram() {

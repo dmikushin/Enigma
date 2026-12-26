@@ -44,14 +44,24 @@ std::filesystem::path specificationsInUse; // empty until the engine has read th
 
 Error invalidFile(const std::string& message) { return Error(ErrorCode::InvalidFile, message); }
 
-// The engine looks for *.ldefs in the directory itself and one level below. It would accept
-// a directory without any for the rest of the process.
+// Whether a readable .ldefs file in the directory or one level below, where the engine
+// looks, defines a language. The engine itself would accept a directory without any for
+// the rest of the process.
 bool holdsSpecifications(const std::filesystem::path& directory) {
     std::error_code ec;
     const std::filesystem::recursive_directory_iterator end;
     for (std::filesystem::recursive_directory_iterator it(directory, ec); !ec && it != end; it.increment(ec)) {
-        if (it->path().extension() == ".ldefs") return true;
         if (it.depth() == 1) it.disable_recursion_pending();
+        if (it->path().extension() != ".ldefs") continue;
+        std::ifstream file(it->path());
+        ghidra_decompiler::DocumentStorage storage;
+        try {
+            const auto* root = storage.parseDocument(file)->getRoot();
+            if (root->getName() != "language_definitions") continue;
+            for (const auto* child : root->getChildren())
+                if (child->getName() == "language") return true;
+        } catch (const ghidra_decompiler::DecoderError&) { // the engine skips such a file as well
+        }
     }
     return false;
 }
@@ -90,6 +100,8 @@ void checkElfSizes(const std::string& path) {
     };
     if (fileSize < 52 || read(0, 4) != "\177ELF") throw invalidFile(path + " is not an ELF file");
     const std::string ident = read(0, 16);
+    if (ident[4] != 1 && ident[4] != 2) throw damaged("its class is neither 32-bit nor 64-bit");
+    if (ident[5] != 1 && ident[5] != 2) throw damaged("its byte order is neither little nor big endian");
     const bool wide = ident[4] == 2, bigEndian = ident[5] == 2;
     const std::string header = read(0, wide ? 64 : 52);
     const auto number = [&](const std::string& bytes, size_t at, size_t width) {
@@ -127,6 +139,7 @@ void checkElfSizes(const std::string& path) {
         if (number(h, 0, 4) == 1) // PT_LOAD
             check("segment", i, word(h, 8, 4), word(h, 32, 16), word(h, 16, 8), word(h, 40, 20));
     }
+    bool hasMemory = memoryImage != 0;
     memoryImage = 0; // sections describe the same memory again
     const uint64_t section = wide ? 64 : 40, sections = number(header, wide ? 60 : 48, 2);
     const std::string sectionHeaders =
@@ -137,6 +150,8 @@ void checkElfSizes(const std::string& path) {
         const bool noBits = number(h, 4, 4) == 8, allocated = word(h, 8, 8) & 2;
         check("section", i, word(h, 24, 16), noBits ? 0 : size, word(h, 16, 12), allocated ? size : 0);
     }
+    hasMemory = hasMemory || memoryImage != 0;
+    if (!hasMemory) throw damaged("neither a segment nor a section describes memory");
 }
 
 std::string unescape(std::string text) {
@@ -203,6 +218,10 @@ Result decompileOne(const std::string& path, uint64_t offset) {
     auto loader = ghidra::createLoader();
     if (!loader || !loader->load(path))
         throw invalidFile("the loader cannot read " + path);
+    // The decompiler would take an unknown processor for x86-64.
+    if (ghidra::BinaryLoader::guessLanguageFromArch(loader->getArchitecture(), loader->getBitness(),
+                                                    loader->isBigEndian()) == "unknown")
+        throw invalidFile(path + " is for a processor the engine does not support");
 
     // The program refers to the space without owning it: declared first, destroyed last.
     ghidra::GenericAddressSpace ram("ram", 64, ghidra::AddressSpace::TYPE_RAM, 1);
@@ -237,8 +256,15 @@ Result decompileOne(const std::string& path, uint64_t offset) {
     analysis.waitForAnalysis(0, &monitor);
 
     ghidra::DecompInterface decompiler;
-    if (!decompiler.openProgram(&program))
+    if (!decompiler.openProgram(&program)) {
+        // Opening reads the specifications of the processor; that is what it can fail on.
+        try {
+            if (const auto failure = decompiler.openFailure()) std::rethrow_exception(failure);
+        } catch (const ghidra_decompiler::LowlevelError& e) {
+            throw Error(ErrorCode::Specifications, path + ": the SLEIGH specifications do not serve it: " + e.explain);
+        }
         throw std::runtime_error("the decompiler cannot open the program");
+    }
     monitor.setMessage("");
     const auto result = decompiler.decompileFunction(entry, &monitor);
     if (!result.decompiled)
@@ -264,7 +290,7 @@ Decompiler::Decompiler(const Options& options) {
     std::error_code ec;
     const auto directory = std::filesystem::canonical(wanted, ec);
     if (ec || !holdsSpecifications(directory))
-        throw Error(ErrorCode::Specifications, "no SLEIGH specifications (*.ldefs) in " + wanted.string());
+        throw Error(ErrorCode::Specifications, "no SLEIGH specifications (*.ldefs that define a language) in " + wanted.string());
     if (directory == specificationsInUse) return;
     if (!specificationsInUse.empty())
         throw Error(ErrorCode::Specifications, "this process already uses the SLEIGH specifications in " +
@@ -287,7 +313,8 @@ Result Decompiler::decompile(const std::string& elfPath, std::uint64_t address) 
     } catch (const ghidra_decompiler::LowlevelError& e) { // the decompiler's errors are not std::exceptions
         reason = "decompiler error: " + e.explain;
     } catch (const ghidra_decompiler::DecoderError& e) {
-        reason = "the decompiler cannot read its specification files: " + e.explain;
+        throw Error(ErrorCode::Specifications,
+                    elfPath + ": the decompiler cannot read its specification files: " + e.explain);
     } catch (...) {
         reason = "unknown exception";
     }
