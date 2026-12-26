@@ -183,6 +183,22 @@ bool PdbUniversalAnalyzer::canAnalyze(Program* program) const {
     return program->getExecutableFormat() == "Portable Executable (PE)";
 }
 
+int PdbUniversalAnalyzer::applySignature(Program* program, Function* function, DataType* result,
+                                         const std::vector<DataType*>& parameters) {
+    int applied = 0;
+    if (result) {
+        function->setReturnType(result, SignatureSource::PDB);
+        ++applied;
+    }
+    // Also when there are none: a former analysis may have left some.
+    function->clearParameters(SignatureSource::PDB);
+    for (size_t i = 0; i < parameters.size(); ++i, ++applied)
+        function->addParameter(new ParameterImpl("p" + std::to_string(i), static_cast<int>(i), parameters[i],
+                                                 VariableStorage(), program, SourceType::ANALYSIS),
+                               SignatureSource::PDB);
+    return applied;
+}
+
 bool PdbUniversalAnalyzer::added(Program* program, const AddressSetView& set,
                                   TaskMonitor* monitor, MessageLog& log) {
     if (!program || !monitor) return false;
@@ -329,30 +345,18 @@ bool PdbUniversalAnalyzer::added(Program* program, const AddressSetView& set,
 
         // Resolve procedure type to get return type + parameters
         std::unordered_map<uint32_t, DataType*> typeCache;
-        DataType* retDt = nullptr;
         auto* procType = typeReader.getType(sym.typeIndex);
         if (procType && procType->kind == pdb::PdbType::PROCEDURE) {
-            retDt = typeReader.resolveType(procType->returnTypeId, dtm, typeCache);
-            if (retDt) {
-                func->setReturnType(retDt, SignatureSource::PDB);
-                ++funcsApplied;
-            }
-
-            // Resolve parameter types from arglist
+            DataType* result = typeReader.resolveType(procType->returnTypeId, dtm, typeCache);
+            std::vector<DataType*> parameters;
             auto* argList = typeReader.getType(procType->argListId);
             if (argList && argList->kind == pdb::PdbType::ARGLIST) {
-                int paramOrdinal = 0;
-                func->clearParameters(SignatureSource::PDB);
                 for (uint32_t paramTypeId : argList->memberTypeIds) {
-                    DataType* paramDt = typeReader.resolveType(paramTypeId, dtm, typeCache);
-                    if (!paramDt) paramDt = dtm->getDataType(CategoryPath::ROOT(), "byte");
-                    std::string pname = "p" + std::to_string(paramOrdinal);
-                    VariableStorage vs;
-                    auto* param = new ParameterImpl(pname, paramOrdinal, paramDt, vs, program, SourceType::ANALYSIS);
-                    func->addParameter(param, SignatureSource::PDB);
-                    ++paramOrdinal; ++funcsApplied;
+                    DataType* type = typeReader.resolveType(paramTypeId, dtm, typeCache);
+                    parameters.push_back(type ? type : dtm->getDataType(CategoryPath::ROOT(), "byte"));
                 }
             }
+            funcsApplied += applySignature(program, func, result, parameters);
         }
     }
 
