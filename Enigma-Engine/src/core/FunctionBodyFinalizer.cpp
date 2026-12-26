@@ -23,6 +23,7 @@
 #include <vector>
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 #include <cstdint>
 
 namespace ghidra {
@@ -141,6 +142,50 @@ static int removeConditionalBranchTargetFunctions(Program* program, MessageLog& 
     return removed;
 }
 
+// The instructions the flow from the entry reaches, as Ghidra's
+// CreateFunctionCmd.getFunctionBody() collects them: jumps are followed unless
+// they enter another function, calls are not, and nothing follows a call that
+// does not return. Padding stays out, a .cold part is included. Empty when an
+// indirect jump without known targets leaves the extent open.
+static AddressSet followFlow(Program* program, Function* func) {
+    Listing* listing = program->getListing();
+    FunctionManager* funcMgr = program->getFunctionManager();
+    ReferenceManager* refMgr = program->getReferenceManager();
+    AddressSet body;
+    std::vector<Address> pending{func->getEntryPoint()};
+    std::unordered_set<uint64_t> seen;
+    while (!pending.empty()) {
+        Address at = pending.back();
+        pending.pop_back();
+        while (seen.insert(static_cast<uint64_t>(at.getOffset())).second) {
+            Instruction* instr = listing->getInstructionAt(at);
+            if (!instr) break;
+            Address next = at.add(instr->getLength());
+            body.addRange(at, next.add(-1));
+            FlowType* flow = instr->getFlowType();
+            if (!flow || instr->getFlowOverride() == FlowOverride::CALL_RETURN) break;
+            bool known = false, returns = true;
+            if (flow->isCall() || flow->isJump()) {
+                for (Reference* ref : refMgr->getFlowReferencesFrom(at)) {
+                    Address target = ref->getToAddress();
+                    Function* other = funcMgr->getFunctionAt(target);
+                    known = true;
+                    if (flow->isCall()) {
+                        if (other && other->hasNoReturn()) returns = false;
+                    } else if (!other || other == func) {
+                        pending.push_back(target);
+                    }
+                }
+            }
+            if (flow->isJump() && flow->isComputed() && !known) return AddressSet();
+            if (!flow->hasFallthrough() || !returns) break;
+            if (funcMgr->getFunctionAt(next)) break;
+            at = next;
+        }
+    }
+    return body;
+}
+
 bool FunctionBodyFinalizer::added(Program* program, const AddressSetView& set,
                                   TaskMonitor* monitor, MessageLog& log)
 {
@@ -222,18 +267,27 @@ bool FunctionBodyFinalizer::added(Program* program, const AddressSetView& set,
             stored = addrEnd;
     }
 
-    // 3. For each function whose body is smaller than the instruction range,
-    //     remove and re-create with the expanded body.
+    // 3. Give each function the body its flow reaches; where that is not known,
+    //     expand a body that is smaller than its instruction range.
+    const bool isMips = program->getLanguageID().getIdAsString().find("MIPS") != std::string::npos;
+    int followed = 0;
     int extended = 0;
     int skipped = 0;
-    int removedFail = 0;
-    int recreateFail = 0;
     int noInstr = 0;
 
     for (Function* func : allFuncs) {
         if (monitor && monitor->isCancelled()) break;
 
         uint64_t entry = static_cast<uint64_t>(func->getEntryPoint().getOffset());
+
+        if (!isMips) {  // its delay slots follow the branch, which followFlow() ends at
+            AddressSet reached = followFlow(program, func);
+            if (!reached.isEmpty()) {
+                func->setBody(reached);
+                followed++;
+                continue;
+            }
+        }
 
         const AddressSet& body = func->getBody();
         uint64_t bodyStart = body.getMinAddress().isValid()
@@ -264,46 +318,16 @@ bool FunctionBodyFinalizer::added(Program* program, const AddressSetView& set,
         Address entryAddr = af->oldGetAddressFromLong(entry);
         AddressSet newBody(entryAddr, af->oldGetAddressFromLong(realEnd));
 
-        SourceType src = func->getSource();
-        std::string name = func->getName();
-        // Preserve attributes across remove/recreate (analysis passes such
-        // as import-thunk detection key off them; losing isThunk here made
-        // PLT stubs take import prototypes meant for externals).
-        bool wasThunk = func->isThunk();
-        bool wasExternal = func->isExternal();
-
-        if (!funcMgr->removeFunction(func->getEntryPoint())) {
-            removedFail++;
-            continue;
-        }
-
-        try {
-            Function* recreated = funcMgr->createFunction(name, entryAddr, newBody, src);
-            if (recreated) {
-                recreated->setThunk(wasThunk);
-                recreated->setExternal(wasExternal);
-            }
-            extended++;
-        } catch (const std::exception& e) {
-            recreateFail++;
-            log.append(getName(), "Failed to re-create 0x" + std::to_string(entry) +
-                       ": " + e.what());
-            try {
-                funcMgr->createFunction(name, entryAddr,
-                                        AddressSet(entryAddr, entryAddr),
-                                        SourceType::ANALYSIS);
-            } catch (const std::exception& e2) {
-                log.append(getName(), "CRITICAL: lost function at 0x" +
-                           std::to_string(entry) + ": " + e2.what());
-            }
-        }
+        // In place: a function made anew would lose the signature, the no-return
+        // flag and everything else earlier analyzers stored in it.
+        func->setBody(newBody);
+        extended++;
     }
 
-    Msg::info(getName(), "Complete: extended=" + std::to_string(extended) +
+    Msg::info(getName(), "Complete: followed=" + std::to_string(followed) +
+              " extended=" + std::to_string(extended) +
               " skipped=" + std::to_string(skipped) +
-              " noInstr=" + std::to_string(noInstr) +
-              " removeFail=" + std::to_string(removedFail) +
-              " recreateFail=" + std::to_string(recreateFail));
+              " noInstr=" + std::to_string(noInstr));
     if (monitor) monitor->setMessage(getName() + ": Done (" + std::to_string(extended) + " extended)");
     return true;
 }
