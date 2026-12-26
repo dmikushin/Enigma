@@ -540,7 +540,8 @@ if(ENABLE_GUI AND Qt6_FOUND)
     if(UNIX AND NOT APPLE)  # GNU ld, gold, lld and mold know --wrap
         target_compile_definitions(enigma_test_gui_open_program PRIVATE ENIGMA_WRAP_OPEN_PROGRAM)
         target_link_options(enigma_test_gui_open_program PRIVATE
-            "LINKER:--wrap=_ZN6ghidra15DecompInterface11openProgramEPNS_7ProgramEb")
+            "LINKER:--wrap=_ZN6ghidra15DecompInterface11openProgramEPNS_7ProgramEb"
+            "LINKER:--wrap=_ZN6ghidra7storage15WorkingSnapshot4saveERKNS_9ProgramDBERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE")
     endif()
     enigma_apply_warning_policy(enigma_test_gui_open_program)
     add_test(NAME enigma_test_gui_open_program COMMAND enigma_test_gui_open_program)

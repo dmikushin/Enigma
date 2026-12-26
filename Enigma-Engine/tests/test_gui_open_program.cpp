@@ -15,6 +15,8 @@
 #include <QThread>
 #include <QTimer>
 
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <mutex>
@@ -109,13 +111,53 @@ extern "C" bool __wrap__ZN6ghidra15DecompInterface11openProgramEPNS_7ProgramEb(
     }
     return __real__ZN6ghidra15DecompInterface11openProgramEPNS_7ProgramEb(self, program, analyze);
 }
+
+// The same for WorkingSnapshot::save(): the call number `failingSave` fails.
+static int failingSave = 0;
+#define SAVE(prefix) prefix##_ZN6ghidra7storage15WorkingSnapshot4saveERKNS_9ProgramDBERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE
+extern "C" bool SAVE(__real_)(const ghidra::ProgramDB& program, const std::string& path);
+extern "C" bool SAVE(__wrap_)(const ghidra::ProgramDB& program, const std::string& path) {
+    if (failingSave > 0 && --failingSave == 0) return false;
+    return SAVE(__real_)(program, path);
+}
 #endif
 
-static int completed(MainWindow& window) {
+static int logged(MainWindow& window, const QString& message) {
     int count = 0;
     for (QPlainTextEdit* text : window.findChild<ConsoleWidget*>()->findChildren<QPlainTextEdit*>())
-        count += text->toPlainText().count("+ Analysis completed.");
+        count += text->toPlainText().count(message);
     return count;
+}
+
+static int completed(MainWindow& window) { return logged(window, "+ Analysis completed."); }
+
+static std::string content(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+// `leave` replaces the open program, but a snapshot cannot be written: the user must
+// be told, and the program, the branch and the previous snapshot must stay.
+static void checkRefused(MainWindow& window, Answers& answers, const std::string& project, const std::string& what,
+                         const QString& success, const std::function<void()>& leave,
+                         const QString& message = "save working snapshot") {
+    const std::string snapshot = ghidra::storage::Repository::getWorkingSnapshotPath(project);
+    const std::string branch = ghidra::storage::BranchManager::getCurrentBranch(project);
+    const QString title = window.windowTitle();
+    const std::string before = content(snapshot);
+    const int succeeded = logged(window, success), analyzed = completed(window);
+    answers.error.clear();
+    leave();
+    QElapsedTimer clock;
+    clock.start();
+    while (clock.elapsed() < 500 || (answers.error.isEmpty() && completed(window) == analyzed && clock.elapsed() < 60000))
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+    TEST(what + ": a message box reports it", answers.error.contains(message));
+    TEST(what + ": no success is logged", logged(window, success) == succeeded);
+    TEST(what + ": the program and the branch stay", window.windowTitle() == title && completed(window) == analyzed &&
+         ghidra::storage::BranchManager::getCurrentBranch(project) == branch);
+    TEST(what + ": a complete snapshot stays", !before.empty() && content(snapshot).size() >= before.size() / 2 &&
+         ghidra::storage::WorkingSnapshot::load(snapshot) != nullptr);
 }
 
 // Runs `open` and waits for the analysis it schedules.
@@ -180,6 +222,34 @@ int main(int argc, char** argv) {
         check(window, answers, "commit", [&] { window.onCommitHistory(); });
         answers.item = "second";
         check(window, answers, "branch", [&] { window.onSwitchBranch(); });
+        const std::string directory = project.toStdString();
+        const auto history = [&] { answers.item = "unanalyzed"; window.onCommitHistory(); };
+        const auto toMain = [&] { answers.item = "main"; window.onSwitchBranch(); };
+        // A real failure to write: the temporary file is a directory.
+        const std::string temporary = ghidra::storage::Repository::getWorkingSnapshotPath(directory) + ".tmp";
+        std::filesystem::create_directory(temporary);
+        checkRefused(window, answers, directory, "commit, unwritable", "Checked out commit", history);
+        checkRefused(window, answers, directory, "branch, unwritable", "Switched to branch", toMain);
+        std::filesystem::remove(temporary);
+        // The snapshots can be written, the current branch cannot.
+        const std::string meta = ghidra::storage::Repository::getProjectMetaPath(directory);
+        const std::string working = ghidra::storage::Repository::getWorkingSnapshotPath(directory);
+        std::filesystem::permissions(meta, std::filesystem::perms::owner_read);
+        checkRefused(window, answers, directory, "branch, metadata", "Switched to branch", toMain, "switch branch");
+        std::filesystem::permissions(meta, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+        // The commit is unanalyzed, the open program is not.
+        const auto kept = ghidra::storage::WorkingSnapshot::load(working);
+        TEST("branch, metadata: the snapshot is the open program again", kept && kept->isAnalyzed());
+#ifdef ENIGMA_WRAP_OPEN_PROGRAM
+        // The old program can be saved, the one that replaces it cannot.
+        failingSave = 2;
+        checkRefused(window, answers, directory, "commit, new program", "Checked out commit", history);
+        failingSave = 2;
+        checkRefused(window, answers, directory, "branch, new program", "Switched to branch", toMain);
+        failingSave = 0;
+#endif
+        answers.item = "main";
+        check(window, answers, "branch after failures", [&] { window.onSwitchBranch(); });
         answers.item = ".gbf";
         answers.path = QString(ENIGMA_TESTS_DIR) +
             "/headless_proj/parity20261005210746.rep/idata/00/~00000001.db/db.1.gbf";

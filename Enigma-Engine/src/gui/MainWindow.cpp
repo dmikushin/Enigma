@@ -3104,12 +3104,20 @@ void MainWindow::onCommitHistory() {
         }
 
         std::string snapPath = ghidra::storage::Repository::getWorkingSnapshotPath(repoPath_);
-        ghidra::storage::WorkingSnapshot::save(*program_, snapPath);
+        if (!ghidra::storage::WorkingSnapshot::save(*program_, snapPath)) {
+            QMessageBox::warning(this, tr("Error"), tr("Failed to save working snapshot."));
+            return;
+        }
 
         std::string commitSnapPath = ghidra::storage::Repository::getCommitSnapshotPath(repoPath_, entries[idx].id);
         auto prog = ghidra::storage::WorkingSnapshot::load(commitSnapPath);
         if (!prog) {
             QMessageBox::warning(this, tr("Error"), tr("Failed to load commit snapshot."));
+            return;
+        }
+        // Before the open program is given up: if this fails, everything stays as it is.
+        if (!ghidra::storage::WorkingSnapshot::save(*prog, snapPath)) {
+            QMessageBox::warning(this, tr("Error"), tr("Failed to save working snapshot."));
             return;
         }
 
@@ -3135,7 +3143,6 @@ void MainWindow::onCommitHistory() {
 
         disasmView_->setProgram(program_.get());
         disasmView_->setDecompInterface(decompInterface_.get());
-        ghidra::storage::WorkingSnapshot::save(*program_, snapPath);
         populateExplorer();
         ghidra::storage::IndexManager::rebuildFromProgramDB(repoPath_, *program_);
         runAnalysisAsync();
@@ -3210,10 +3217,8 @@ void MainWindow::onSwitchBranch() {
         }
 
         std::string snapPath = ghidra::storage::Repository::getWorkingSnapshotPath(repoPath_);
-        ghidra::storage::WorkingSnapshot::save(*program_, snapPath);
-
-        if (!ghidra::storage::BranchManager::switchBranch(repoPath_, branchName)) {
-            QMessageBox::warning(this, tr("Error"), tr("Failed to switch branch."));
+        if (!ghidra::storage::WorkingSnapshot::save(*program_, snapPath)) {
+            QMessageBox::warning(this, tr("Error"), tr("Failed to save working snapshot."));
             return;
         }
 
@@ -3221,6 +3226,20 @@ void MainWindow::onSwitchBranch() {
         auto prog = ghidra::storage::WorkingSnapshot::load(commitSnapPath);
         if (!prog) {
             QMessageBox::warning(this, tr("Error"), tr("Failed to load branch snapshot."));
+            return;
+        }
+        // Before the open program is given up: if this fails, everything stays as it is.
+        if (!ghidra::storage::WorkingSnapshot::save(*prog, snapPath)) {
+            QMessageBox::warning(this, tr("Error"), tr("Failed to save working snapshot."));
+            return;
+        }
+        if (!ghidra::storage::BranchManager::switchBranch(repoPath_, branchName)) {
+            // The snapshot must belong to the branch that stays.
+            if (ghidra::storage::WorkingSnapshot::save(*program_, snapPath))
+                QMessageBox::warning(this, tr("Error"), tr("Failed to switch branch."));
+            else
+                QMessageBox::warning(this, tr("Error"),
+                    tr("Failed to switch branch, and failed to save working snapshot."));
             return;
         }
 
@@ -3246,7 +3265,6 @@ void MainWindow::onSwitchBranch() {
 
         disasmView_->setProgram(program_.get());
         disasmView_->setDecompInterface(decompInterface_.get());
-        ghidra::storage::WorkingSnapshot::save(*program_, snapPath);
         populateExplorer();
         ghidra::storage::IndexManager::rebuildFromProgramDB(repoPath_, *program_);
         runAnalysisAsync();
