@@ -298,8 +298,10 @@ AddrSpace *SleighBase::decodeSlaSpace(Decoder &decoder,const Translate *trans)
   decoder.closeElement(elemId);
   if (deadcodedelay == -1)
     deadcodedelay = delay;	// If deadcodedelay attribute not present, set it to delay
-  if (index == 0)
+  if (index <= 0 || index > 0xff)
     throw LowlevelError("Expecting index attribute");
+  if (addressSize < 0 || addressSize > 8 || wordsize < 1 || wordsize > 0xff)
+    throw LowlevelError("Bad address size or word size");
   if (elemId == sla::ELEM_SPACE_UNIQUE)
     res = new UniqueSpace(this,trans,index,flags);
   else if (elemId == sla::ELEM_SPACE_OTHER)
@@ -367,11 +369,15 @@ void SleighBase::decode(Decoder &decoder)
   }
   if (version != sla::FORMAT_VERSION)
     throw LowlevelError(".sla file has wrong format");
+  if (alignment < 1 || maxdelayslotbytes > 0xff)
+    throw LowlevelError(".sla file has a bad alignment or delay slot");
   indexer.decode(decoder);
   decodeSlaSpaces(decoder,this);
   symtab.decode(decoder,this);
   decoder.closeElement(el);
-  root = (SubtableSymbol *)symtab.getGlobalScope()->findSymbol("instruction");
+  root = dynamic_cast<SubtableSymbol *>(symtab.getGlobalScope()->findSymbol("instruction"));
+  if (root == (SubtableSymbol *)0 || getUniqueSpace() == (AddrSpace *)0)
+    throw LowlevelError(".sla file has no instruction table or no unique space");
   vector<string> errorPairs;
   buildXrefs(errorPairs);
   if (!errorPairs.empty())

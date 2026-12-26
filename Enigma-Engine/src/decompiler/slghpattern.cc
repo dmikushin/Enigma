@@ -508,6 +508,8 @@ void PatternBlock::decode(Decoder &decoder)
   uint4 el = decoder.openElement(sla::ELEM_PAT_BLOCK);
   offset = decoder.readSignedInteger(sla::ATTRIB_OFF);
   nonzerosize = decoder.readSignedInteger(sla::ATTRIB_NONZERO);
+  if (offset < 0 || offset > 0xffff)
+    throw SleighError("Bad offset of pattern");
   while(decoder.peekElement() != 0) {
     uint4 subel = decoder.openElement(sla::ELEM_MASK_WORD);
     uintm mask = decoder.readUnsignedInteger(sla::ATTRIB_MASK);

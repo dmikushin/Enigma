@@ -863,8 +863,7 @@ intb PackedDecode::readSignedInteger(void)
     res = readInteger(readLengthCode(typeByte));
   }
   else if (typeCode == TYPECODE_SIGNEDINT_NEGATIVE) {
-    res = readInteger(readLengthCode(typeByte));
-    res = -res;
+    res = (intb)(0 - (uintb)readInteger(readLengthCode(typeByte)));
   }
   else {
     skipAttributeRemaining(typeByte);
@@ -963,6 +962,8 @@ string PackedDecode::readString(void)
   }
   int4 length = readLengthCode(typeByte);
   length = readInteger(length);
+  if (length < 0)
+    throw DecoderError("Bad string length");
 
   attributeRead = true;
   int4 curLen = curPos.end - curPos.current;
@@ -1006,6 +1007,8 @@ AddrSpace *PackedDecode::readSpace(void)
   AddrSpace *spc;
   if (typeCode == TYPECODE_ADDRESSSPACE) {
     res = readInteger(readLengthCode(typeByte));
+    if (res < 0 || res >= spcManager->numSpaces())
+      throw DecoderError("Unknown address space index");
     spc = spcManager->getSpace(res);
     if (spc == (AddrSpace *)0)
       throw DecoderError("Unknown address space index");
@@ -1020,6 +1023,8 @@ AddrSpace *PackedDecode::readSpace(void)
     else {
       throw DecoderError("Cannot marshal special address space");
     }
+    if (spc == (AddrSpace *)0)
+      throw DecoderError("Special address space does not exist");
   }
   else {
     skipAttributeRemaining(typeByte);

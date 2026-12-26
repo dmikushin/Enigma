@@ -85,10 +85,24 @@ public:
 
   SleighSymbol *findSymbol(const string &nm) const { return symtab.findSymbol(nm); }	///< Find a specific SLEIGH symbol by name in the current scope
   SleighSymbol *findSymbol(uintm id) const { return symtab.findSymbol(id); }	///< Find a specific SLEIGH symbol by id
+  template<class T> T *findTypedSymbol(uintm id) const;	///< Find a symbol by id, which must be of the given class
   SleighSymbol *findGlobalSymbol(const string &nm) const { return symtab.findGlobalSymbol(nm); }	///< Find a specific global SLEIGH symbol by name
   void encodeSlaSpace(Encoder &encoder,AddrSpace *spc) const;	///< Write the details of given space in .sla format
   void encode(Encoder &encoder) const;	///< Write out the SLEIGH specification as a \<sleigh> tag.
 };
+
+/// The ids come from the .sla file. An id that names a symbol of another kind is an error of the file.
+/// \param id is the given symbol id
+/// \return the symbol
+template<class T>
+T *SleighBase::findTypedSymbol(uintm id) const
+
+{
+  T *res = dynamic_cast<T *>(symtab.findSymbol(id));
+  if (res == (T *)0)
+    throw SleighError("Symbol "+symtab.findSymbol(id)->getName()+" is of the wrong kind");
+  return res;
+}
 
 } // End namespace ghidra_decompiler
 #endif

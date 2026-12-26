@@ -462,9 +462,52 @@ void PatternExpression::release(PatternExpression *p)
     delete p;
 }
 
+/// \brief Bounds the recursion through expressions, whose nesting comes from the .sla file
+class ExpressionDepth {
+  static constexpr int4 MAX_DEPTH = 64;
+  static thread_local int4 depth;
+public:
+  ExpressionDepth(void) {
+    if (depth >= MAX_DEPTH)
+      throw SleighError("Pattern expression is nested too deeply");
+    depth += 1;
+  }
+  ~ExpressionDepth(void) { depth -= 1; }
+};
+thread_local int4 ExpressionDepth::depth = 0;
+
+/// \param decoder is the stream decoder
+/// \param trans is the translator that owns the expression
+/// \return the expression, which is required to be present
+PatternExpression *PatternExpression::decodeRequired(Decoder &decoder,Translate *trans)
+
+{
+  PatternExpression *res = decodeExpression(decoder,trans);
+  if (res == (PatternExpression *)0)
+    throw SleighError("Missing pattern expression");
+  return res;
+}
+
+/// \param decoder is the stream decoder
+/// \param trans is the translator that owns the expression
+/// \return the expression, which is required to be a PatternValue
+PatternValue *PatternValue::decodeValue(Decoder &decoder,Translate *trans)
+
+{
+  PatternExpression *exp = decodeRequired(decoder,trans);
+  PatternValue *res = dynamic_cast<PatternValue *>(exp);
+  if (res == (PatternValue *)0) {
+    exp->layClaim();
+    release(exp);
+    throw SleighError("Pattern expression is not a value");
+  }
+  return res;
+}
+
 PatternExpression *PatternExpression::decodeExpression(Decoder &decoder,Translate *trans)
 
 {
+  ExpressionDepth depth;
   PatternExpression *res;
   uint4 el = decoder.peekElement();
 
@@ -611,6 +654,16 @@ void TokenField::encode(Encoder &encoder) const
   encoder.closeElement(sla::ELEM_TOKENFIELD);
 }
 
+/// \brief Check that the value of a decoded field fits in an \b intb
+static void checkFieldRange(int4 startbit,int4 endbit,int4 startbyte,int4 endbyte,int4 shift)
+
+{
+  if (startbit < 0 || endbit < startbit || endbit - startbit >= 8*sizeof(intb) ||
+      startbyte < 0 || endbyte < startbyte || endbyte - startbyte >= sizeof(intb) ||
+      endbyte > 0xffff || shift < 0 || shift > 7)
+    throw SleighError("Bad field in pattern expression");
+}
+
 void TokenField::decode(Decoder &decoder,Translate *trans)
 
 {
@@ -624,6 +677,7 @@ void TokenField::decode(Decoder &decoder,Translate *trans)
   byteend = decoder.readSignedInteger(sla::ATTRIB_ENDBYTE);
   shift = decoder.readSignedInteger(sla::ATTRIB_SHIFT);
   decoder.closeElement(el);
+  checkFieldRange(bitstart,bitend,bytestart,byteend,shift);
 }
 
 ContextField::ContextField(bool s,int4 sbit,int4 ebit)
@@ -679,6 +733,7 @@ void ContextField::decode(Decoder &decoder,Translate *trans)
   endbyte = decoder.readSignedInteger(sla::ATTRIB_ENDBYTE);
   shift = decoder.readSignedInteger(sla::ATTRIB_SHIFT);
   decoder.closeElement(el);
+  checkFieldRange(startbit,endbit,startbyte,endbyte,shift);
 }
 
 void ConstantValue::encode(Encoder &encoder) const
@@ -770,6 +825,7 @@ intb OperandValue::getValue(ParserWalker &walker) const
 
 {				// Get the value of an operand when it is used in
 				// an expression. 
+  ExpressionDepth depth;	// Expressions of operands may refer to each other
   OperandSymbol *sym = ct->getOperand(index);
   PatternExpression *patexp = sym->getDefiningExpression();
   if (patexp == (PatternExpression *)0) {
@@ -825,7 +881,7 @@ void OperandValue::decode(Decoder &decoder,Translate *trans)
   uintm tabid = decoder.readUnsignedInteger(sla::ATTRIB_TABLE);
   uintm ctid = decoder.readUnsignedInteger(sla::ATTRIB_CT);
   SleighBase *sleigh = (SleighBase *)trans;
-  SubtableSymbol *tab = dynamic_cast<SubtableSymbol *>(sleigh->findSymbol(tabid));
+  SubtableSymbol *tab = sleigh->findTypedSymbol<SubtableSymbol>(tabid);
   ct = tab->getConstructor(ctid);
   decoder.closeElement(el);
 }
@@ -857,10 +913,8 @@ void BinaryExpression::decode(Decoder &decoder,Translate *trans)
 
 {
   uint4 el = decoder.openElement();
-  left = PatternExpression::decodeExpression(decoder,trans);
-  right = PatternExpression::decodeExpression(decoder,trans);
-  left->layClaim();
-  right->layClaim();
+  (left = decodeRequired(decoder,trans))->layClaim();
+  (right = decodeRequired(decoder,trans))->layClaim();
   decoder.closeElement(el);
 }
 
@@ -887,8 +941,7 @@ void UnaryExpression::decode(Decoder &decoder,Translate *trans)
 
 {
   uint4 el = decoder.openElement();
-  unary = PatternExpression::decodeExpression(decoder,trans);
-  unary->layClaim();
+  (unary = decodeRequired(decoder,trans))->layClaim();
   decoder.closeElement(el);
 }
 
@@ -897,7 +950,7 @@ intb PlusExpression::getValue(ParserWalker &walker) const
 {
   intb leftval = getLeft()->getValue(walker);
   intb rightval = getRight()->getValue(walker);
-  return leftval + rightval;
+  return (intb)((uintb)leftval + (uintb)rightval);
 }
 
 intb PlusExpression::getSubValue(const vector<intb> &replace,int4 &listpos) const
@@ -905,7 +958,7 @@ intb PlusExpression::getSubValue(const vector<intb> &replace,int4 &listpos) cons
 {
   intb leftval = getLeft()->getSubValue(replace,listpos); // Must be left first
   intb rightval = getRight()->getSubValue(replace,listpos);
-  return leftval + rightval;
+  return (intb)((uintb)leftval + (uintb)rightval);
 }
 
 void PlusExpression::encode(Encoder &encoder) const
@@ -921,7 +974,7 @@ intb SubExpression::getValue(ParserWalker &walker) const
 {
   intb leftval = getLeft()->getValue(walker);
   intb rightval = getRight()->getValue(walker);
-  return leftval - rightval;
+  return (intb)((uintb)leftval - (uintb)rightval);
 }
 
 intb SubExpression::getSubValue(const vector<intb> &replace,int4 &listpos) const
@@ -929,7 +982,7 @@ intb SubExpression::getSubValue(const vector<intb> &replace,int4 &listpos) const
 {
   intb leftval = getLeft()->getSubValue(replace,listpos); // Must be left first
   intb rightval = getRight()->getSubValue(replace,listpos);
-  return leftval - rightval;
+  return (intb)((uintb)leftval - (uintb)rightval);
 }
 
 void SubExpression::encode(Encoder &encoder) const
@@ -945,7 +998,7 @@ intb MultExpression::getValue(ParserWalker &walker) const
 {
   intb leftval = getLeft()->getValue(walker);
   intb rightval = getRight()->getValue(walker);
-  return leftval * rightval;
+  return (intb)((uintb)leftval * (uintb)rightval);
 }
 
 intb MultExpression::getSubValue(const vector<intb> &replace,int4 &listpos) const
@@ -953,7 +1006,7 @@ intb MultExpression::getSubValue(const vector<intb> &replace,int4 &listpos) cons
 {
   intb leftval = getLeft()->getSubValue(replace,listpos); // Must be left first
   intb rightval = getRight()->getSubValue(replace,listpos);
-  return leftval * rightval;
+  return (intb)((uintb)leftval * (uintb)rightval);
 }
 
 void MultExpression::encode(Encoder &encoder) const
@@ -969,7 +1022,7 @@ intb LeftShiftExpression::getValue(ParserWalker &walker) const
 {
   intb leftval = getLeft()->getValue(walker);
   intb rightval = getRight()->getValue(walker);
-  return (intb)((uintb)leftval << rightval);
+  return ((uintb)rightval < 8*sizeof(intb)) ? (intb)((uintb)leftval << rightval) : 0;
 }
 
 intb LeftShiftExpression::getSubValue(const vector<intb> &replace,int4 &listpos) const
@@ -977,7 +1030,7 @@ intb LeftShiftExpression::getSubValue(const vector<intb> &replace,int4 &listpos)
 {
   intb leftval = getLeft()->getSubValue(replace,listpos); // Must be left first
   intb rightval = getRight()->getSubValue(replace,listpos);
-  return (intb)((uintb)leftval << rightval);
+  return ((uintb)rightval < 8*sizeof(intb)) ? (intb)((uintb)leftval << rightval) : 0;
 }
 
 void LeftShiftExpression::encode(Encoder &encoder) const
@@ -993,7 +1046,7 @@ intb RightShiftExpression::getValue(ParserWalker &walker) const
 {
   intb leftval = getLeft()->getValue(walker);
   intb rightval = getRight()->getValue(walker);
-  return leftval >> rightval;
+  return leftval >> (((uintb)rightval < 8*sizeof(intb)) ? rightval : 8*sizeof(intb)-1);
 }
 
 intb RightShiftExpression::getSubValue(const vector<intb> &replace,int4 &listpos) const
@@ -1001,7 +1054,7 @@ intb RightShiftExpression::getSubValue(const vector<intb> &replace,int4 &listpos
 {
   intb leftval = getLeft()->getSubValue(replace,listpos); // Must be left first
   intb rightval = getRight()->getSubValue(replace,listpos);
-  return leftval >> rightval;
+  return leftval >> (((uintb)rightval < 8*sizeof(intb)) ? rightval : 8*sizeof(intb)-1);
 }
 
 void RightShiftExpression::encode(Encoder &encoder) const
@@ -1089,6 +1142,10 @@ intb DivExpression::getValue(ParserWalker &walker) const
 {
   intb leftval = getLeft()->getValue(walker);
   intb rightval = getRight()->getValue(walker);
+  if (rightval == 0)
+    throw BadDataError("Division by zero in pattern expression");
+  if (rightval == -1)		// The lowest value has no counterpart
+    return (intb)(0 - (uintb)leftval);
   return leftval / rightval;
 }
 
@@ -1097,6 +1154,10 @@ intb DivExpression::getSubValue(const vector<intb> &replace,int4 &listpos) const
 {
   intb leftval = getLeft()->getSubValue(replace,listpos); // Must be left first
   intb rightval = getRight()->getSubValue(replace,listpos);
+  if (rightval == 0)
+    throw BadDataError("Division by zero in pattern expression");
+  if (rightval == -1)		// The lowest value has no counterpart
+    return (intb)(0 - (uintb)leftval);
   return leftval / rightval;
 }
 
@@ -1112,14 +1173,14 @@ intb MinusExpression::getValue(ParserWalker &walker) const
 
 {
   intb val = getUnary()->getValue(walker);
-  return -val;
+  return (intb)(0 - (uintb)val);
 }
 
 intb MinusExpression::getSubValue(const vector<intb> &replace,int4 &listpos) const
 
 {
   intb val = getUnary()->getSubValue(replace,listpos);
-  return -val;
+  return (intb)(0 - (uintb)val);
 }
 
 void MinusExpression::encode(Encoder &encoder) const

@@ -63,13 +63,12 @@ uintm ParserContext::getInstructionBytes(int4 bytestart,int4 size,uint4 off) con
 {				// Get bytes from the instruction stream into a intm
 				// (assuming big endian format)
   off += bytestart;
-  if (off >=16)
-    throw BadDataError("Instruction is using more than 16 bytes"); 
-  const uint1 *ptr = buf + off;
+  if (off >= 16)
+    throw BadDataError("Instruction is using more than 16 bytes");
   uintm res = 0;
-  for(int4 i=0;i<size;++i) {
+  for(int4 i=0;i<size;++i) {	// Bytes beyond the buffer read as zero
     res <<= 8;
-    res |= ptr[i];
+    res |= (off + i < 16) ? buf[off+i] : 0;
   }
   return res;
 }
@@ -80,13 +79,12 @@ uintm ParserContext::getInstructionBits(int4 startbit,int4 size,uint4 off) const
   off += (startbit/8);
   if (off >= 16)
     throw BadDataError("Instruction is using more than 16 bytes");
-  const uint1 *ptr = buf + off;
   startbit = startbit % 8;
   int4 bytesize = (startbit+size-1)/8 + 1;
   uintm res = 0;
-  for(int4 i=0;i<bytesize;++i) {
+  for(int4 i=0;i<bytesize;++i) {	// Bytes beyond the buffer read as zero
     res <<= 8;
-    res |= ptr[i];
+    res |= (off + i < 16) ? buf[off+i] : 0;
   }
   res <<= 8*(sizeof(uintm)-bytesize)+startbit; // Move starting bit to highest position
   res >>= 8*sizeof(uintm)-size;	// Shift to bottom of intm
@@ -97,6 +95,7 @@ uintm ParserContext::getContextBytes(int4 bytestart,int4 size) const
 
 {				// Get bytes from context into a uintm
   int4 intstart = bytestart / sizeof(uintm);
+  checkContextWord(intstart);
   uintm res = context[ intstart ];
   int4 byteOffset = bytestart % sizeof(uintm);
   int4 unusedBytes = sizeof(uintm) - size;
@@ -116,6 +115,7 @@ uintm ParserContext::getContextBits(int4 startbit,int4 size) const
 
 {
   int4 intstart = startbit / (8*sizeof(uintm));
+  checkContextWord(intstart);
   uintm res = context[ intstart ]; // Get intm containing highest bit
   int4 bitOffset = startbit % (8*sizeof(uintm));
   int4 unusedBits = 8*sizeof(uintm) - size;
@@ -134,6 +134,7 @@ uintm ParserContext::getContextBits(int4 startbit,int4 size) const
 void ParserContext::addCommit(TripleSymbol *sym,int4 num,uintm mask,bool flow,ConstructState *point)
 
 {
+  checkContextWord(num);
   contextcommit.emplace_back();
   ContextSet &set(contextcommit.back());
 
@@ -162,7 +163,7 @@ void ParserContext::applyCommits(void)
       // calculated, we just need to find the right
       // tree node of the state
       int4 i = ((OperandSymbol *)sym)->getIndex();
-      FixedHandle &h((*iter).point->resolve[i]->hand);
+      FixedHandle &h((*iter).point->getChild(i)->hand);
       commitaddr = Address(h.space,h.offset_offset);
     }
     else {
@@ -170,6 +171,8 @@ void ParserContext::applyCommits(void)
       sym->getFixedHandle(hand,walker);
       commitaddr = Address(hand.space,hand.offset_offset);
     }
+    if (commitaddr.isInvalid())
+      throw SleighError("Context commit at an operand without an address");
     if (commitaddr.isConstant()) {
       // If the symbol handed to globalset was a computed value, the getFixedHandle calculation
       // will return a value in the constant space. If this is a case, we explicitly convert the
@@ -211,7 +214,7 @@ void ParserWalker::setOutOfBandState(Constructor *ct,int4 index,ConstructState *
   if (i<0)
     tempstate->offset = pt->offset + sym->getRelativeOffset();
   else
-    tempstate->offset = pt->resolve[index]->offset;
+    tempstate->offset = pt->getChild(index)->offset;
 
   tempstate->ct = ct;
   tempstate->length = pt->length;
@@ -226,7 +229,7 @@ void ParserWalkerChange::calcCurrentLength(int4 length,int4 numopers)
 				// state assuming all its operands are constructed
   length += point->offset;	// Convert relative length to absolute length
   for(int4 i=0;i<numopers;++i) {
-    ConstructState *subpoint = point->resolve[i];
+    ConstructState *subpoint = point->getChild(i);
     int4 sublength = subpoint->length + subpoint->offset;
 				// Since subpoint->offset is an absolute offset
 				// (relative to beginning of instruction) sublength

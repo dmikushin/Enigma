@@ -35,7 +35,7 @@ private:
   uintm id;			// Unique id across all symbols
   uintm scopeid;		// Unique id of scope this symbol is in
 public:
-  SleighSymbol(void) {}		// For use with decode
+  SleighSymbol(void) { id = 0; scopeid = 0; }		// For use with decode
   SleighSymbol(const string &nm) { name = nm; id = 0; }
   virtual ~SleighSymbol(void) {}
   const string &getName(void) const { return name; }
@@ -90,7 +90,9 @@ public:
   SleighSymbol *findSymbol(const string &nm) const { return findSymbolInternal(curscope,nm); }
   SleighSymbol *findSymbol(const string &nm,int4 skip) const { return findSymbolInternal(skipScope(skip),nm); }
   SleighSymbol *findGlobalSymbol(const string &nm) const { return findSymbolInternal(table[0],nm); }
-  SleighSymbol *findSymbol(uintm id) const { return symbollist[id]; }
+  SleighSymbol *findSymbol(uintm id) const {
+    if (id >= symbollist.size() || symbollist[id] == (SleighSymbol *)0) throw SleighError("Reference to unknown symbol id");
+    return symbollist[id]; }
   void replaceSymbol(SleighSymbol *a,SleighSymbol *b);
   void encode(Encoder &encoder) const;
   void decode(Decoder &decoder,SleighBase *trans);
@@ -132,7 +134,7 @@ public:
 class UserOpSymbol : public SleighSymbol { // A user-defined pcode-op
   uint4 index;
 public:
-  UserOpSymbol(void) {}		// For use with decode
+  UserOpSymbol(void) { index = 0; }	// For use with decode
   UserOpSymbol(const string &nm) : SleighSymbol(nm) { index = 0; }
   void setIndex(uint4 ind) { index = ind; }
   uint4 getIndex(void) const { return index; }
@@ -182,7 +184,7 @@ public:
 class EpsilonSymbol : public PatternlessSymbol { // Another name for zero pattern/value
   AddrSpace *const_space;
 public:
-  EpsilonSymbol(void) {}	// For use with decode
+  EpsilonSymbol(void) { const_space = (AddrSpace *)0; }	// For use with decode
   EpsilonSymbol(const string &nm,AddrSpace *spc) : PatternlessSymbol(nm) { const_space=spc; }
   virtual void getFixedHandle(FixedHandle &hand,ParserWalker &walker) const;
   virtual void print(ostream &s,ParserWalker &walker) const;
@@ -215,7 +217,7 @@ class ValueMapSymbol : public ValueSymbol {
   bool tableisfilled;
   void checkTableFill(void);
 public:
-  ValueMapSymbol(void) {}	// For use with decode
+  ValueMapSymbol(void) { tableisfilled = false; }	// For use with decode
   ValueMapSymbol(const string &nm,PatternValue *pv,const vector<intb> &vt) : ValueSymbol(nm,pv) { valuetable=vt; checkTableFill(); }
   virtual Constructor *resolve(ParserWalker &walker);
   virtual void getFixedHandle(FixedHandle &hand,ParserWalker &walker) const;
@@ -231,7 +233,7 @@ class NameSymbol : public ValueSymbol {
   bool tableisfilled;
   void checkTableFill(void);
 public:
-  NameSymbol(void) {}		// For use with decode
+  NameSymbol(void) { tableisfilled = false; }	// For use with decode
   NameSymbol(const string &nm,PatternValue *pv,const vector<string> &nt) : ValueSymbol(nm,pv) { nametable=nt; checkTableFill(); }
   virtual Constructor *resolve(ParserWalker &walker);
   virtual void print(ostream &s,ParserWalker &walker) const;
@@ -245,7 +247,7 @@ class VarnodeSymbol : public PatternlessSymbol { // A global varnode
   VarnodeData fix;
   bool context_bits;
 public:
-  VarnodeSymbol(void) {}	// For use with decode
+  VarnodeSymbol(void) { fix.space = (AddrSpace *)0; fix.offset = 0; fix.size = 0; context_bits = false; }	// For use with decode
   VarnodeSymbol(const string &nm,AddrSpace *base,uintb offset,int4 size);
   void markAsContext(void) { context_bits = true; }
   const VarnodeData &getFixedVarnode(void) const { return fix; }
@@ -280,7 +282,7 @@ class ContextSymbol : public ValueSymbol {
   uint4 low,high;		// into a varnode
   bool flow;
 public:
-  ContextSymbol(void) {}	// For use with decode
+  ContextSymbol(void) { vn = (VarnodeSymbol *)0; low = 0; high = 0; flow = false; }	// For use with decode
   ContextSymbol(const string &nm,ContextField *pate,VarnodeSymbol *v,uint4 l,uint4 h,bool flow);
   VarnodeSymbol *getVarnode(void) const { return vn; }
   uint4 getLow(void) const { return low; }
@@ -297,7 +299,7 @@ class VarnodeListSymbol : public ValueSymbol {
   bool tableisfilled;
   void checkTableFill(void);
 public:
-  VarnodeListSymbol(void) {}	// For use with decode
+  VarnodeListSymbol(void) { tableisfilled = false; }	// For use with decode
   VarnodeListSymbol(const string &nm,PatternValue *pv,const vector<SleighSymbol *> &vt); 
   virtual Constructor *resolve(ParserWalker &walker);
   virtual void getFixedHandle(FixedHandle &hand,ParserWalker &walker) const;
@@ -326,7 +328,9 @@ private:
   void setVariableLength(void) { flags |= variable_len; }
   bool isVariableLength(void) const { return ((flags&variable_len)!=0); }
 public:
-  OperandSymbol(void) { localexp = (OperandValue *)0; defexp = (PatternExpression *)0; }	// For use with decode
+  OperandSymbol(void) {	// For use with decode
+    reloffset = 0; offsetbase = -1; minimumlength = 0; hand = 0; localexp = (OperandValue *)0;
+    triple = (TripleSymbol *)0; defexp = (PatternExpression *)0; flags = 0; }
   OperandSymbol(const string &nm,int4 index,Constructor *ct);
   uint4 getRelativeOffset(void) const { return reloffset; }
   int4 getOffsetBase(void) const { return offsetbase; }
@@ -448,8 +452,8 @@ class ContextOp : public ContextChange {
   int4 shift;			// Number of bits to shift value into place
 public:
   ContextOp(int4 startbit,int4 endbit,PatternExpression *pe);
-  ContextOp(void) {}		// For use with decode
-  virtual ~ContextOp(void) { PatternExpression::release(patexp); }
+  ContextOp(void) { patexp = (PatternExpression *)0; num = 0; mask = 0; shift = 0; }	// For use with decode
+  virtual ~ContextOp(void) { if (patexp != (PatternExpression *)0) PatternExpression::release(patexp); }
   virtual void validate(void) const;
   virtual void encode(Encoder &encoder) const;
   virtual void decode(Decoder &decoder,SleighBase *trans);
@@ -513,7 +517,9 @@ public:
   void setNamedSection(ConstructTpl *tpl,int4 id);
   SubtableSymbol *getParent(void) const { return parent; }
   int4 getNumOperands(void) const { return operands.size(); }
-  OperandSymbol *getOperand(int4 i) const { return operands[i]; }
+  OperandSymbol *getOperand(int4 i) const {
+    if (i < 0 || i >= operands.size()) throw SleighError("Reference to unknown operand of constructor");
+    return operands[i]; }
   PatternEquation *getPatternEquation(void) const { return pateq; }
   ConstructTpl *getTempl(void) const { return templ; }
   ConstructTpl *getNamedTempl(int4 secnum) const;
@@ -560,7 +566,7 @@ class DecisionNode {
   int4 getMaximumLength(bool context);
   void consistentValues(vector<uint4> &bins,DisjointPattern *pat);
 public:
-  DecisionNode(void) {}		// For use with decode
+  DecisionNode(void) { num = 0; contextdecision = false; startbit = 0; bitsize = 0; parent = (DecisionNode *)0; }	// For use with decode
   DecisionNode(DecisionNode *p);
   ~DecisionNode(void);
   Constructor *resolve(ParserWalker &walker) const;
@@ -568,7 +574,7 @@ public:
   void split(DecisionProperties &props);
   void orderPatterns(DecisionProperties &props);
   void encode(Encoder &encoder) const;
-  void decode(Decoder &decoder,DecisionNode *par,SubtableSymbol *sub);
+  void decode(Decoder &decoder,DecisionNode *par,SubtableSymbol *sub,int4 depth);
 };
 
 class SubtableSymbol : public TripleSymbol {
@@ -577,7 +583,7 @@ class SubtableSymbol : public TripleSymbol {
   vector<Constructor *> construct; // All the Constructors in this table
   DecisionNode *decisiontree;
 public:
-  SubtableSymbol(void) { pattern = (TokenPattern *)0; decisiontree = (DecisionNode *)0; } // For use with decode
+  SubtableSymbol(void) { pattern = (TokenPattern *)0; decisiontree = (DecisionNode *)0; beingbuilt = false; errors = false; } // For use with decode
   SubtableSymbol(const string &nm);
   virtual ~SubtableSymbol(void);
   bool isBeingBuilt(void) const { return beingbuilt; }
@@ -587,8 +593,12 @@ public:
   TokenPattern *buildPattern(ostream &s);
   TokenPattern *getPattern(void) const { return pattern; }
   int4 getNumConstructors(void) const { return construct.size(); }
-  Constructor *getConstructor(uintm id) const { return construct[id]; }
-  virtual Constructor *resolve(ParserWalker &walker) { return decisiontree->resolve(walker); }
+  Constructor *getConstructor(uintm id) const {
+    if (id >= construct.size()) throw SleighError("Reference to unknown constructor of table "+getName());
+    return construct[id]; }
+  virtual Constructor *resolve(ParserWalker &walker) {
+    if (decisiontree == (DecisionNode *)0) throw SleighError("Table "+getName()+" has no decision tree");
+    return decisiontree->resolve(walker); }
   virtual PatternExpression *getPatternExpression(void) const { throw SleighError("Cannot use subtable in expression"); }
   virtual void getFixedHandle(FixedHandle &hand,ParserWalker &walker) const {
     throw SleighError("Cannot use subtable in expression"); }

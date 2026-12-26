@@ -218,6 +218,23 @@ void SleighBuilder::generatePointerAdd(PcodeData *op,const VarnodeTpl *vntpl)
   op->outvar->offset = uniq_space->getTrans()->getUniqueStart(Translate::RUNTIME_BITRANGE_EA);
 }
 
+/// \brief Check that the first operand of a LOAD or STORE identifies an address space
+///
+/// The operand is a constant that holds a pointer to the space. Later stages follow the pointer.
+/// \param vn is the operand
+void SleighBuilder::checkSpaceId(const VarnodeData &vn) const
+
+{
+  if (vn.space == const_space && vn.size == sizeof(AddrSpace *)) {
+    const AddrSpaceManager *manage = const_space->getManager();
+    for(int4 i=0;i<manage->numSpaces();++i) {
+      AddrSpace *spc = manage->getSpace(i);
+      if (spc != (AddrSpace *)0 && (uintb)(uintp)spc == vn.offset) return;
+    }
+  }
+  throw SleighError("LOAD or STORE without an address space");
+}
+
 void SleighBuilder::dump(OpTpl *op)
 
 {				// Dump on op through low-level dump interface
@@ -243,6 +260,7 @@ void SleighBuilder::dump(OpTpl *op)
       loadvars[0].space = const_space;
       loadvars[0].offset = (uintb)(uintp)spc;
       loadvars[0].size = sizeof(spc);
+      checkSpaceId(loadvars[0]);
       if (vn->getOffset().getSelect() == ConstTpl::v_offset_plus)
 	generatePointerAdd(load_op, vn);
     }
@@ -253,6 +271,8 @@ void SleighBuilder::dump(OpTpl *op)
     invars->offset += getLabelBase();
     cache->addLabelRef(invars);
   }
+  if (op->getOpcode() == CPUI_LOAD || op->getOpcode() == CPUI_STORE)
+    checkSpaceId(invars[0]);
   thisop = cache->allocateInstruction();
   thisop->opc = op->getOpcode();
   thisop->invar = invars;
@@ -272,6 +292,7 @@ void SleighBuilder::dump(OpTpl *op)
       storevars[0].space = const_space;
       storevars[0].offset = (uintb)(uintp)spc; // space in which to store
       storevars[0].size = sizeof(spc);
+      checkSpaceId(storevars[0]);
       if (outvn->getOffset().getSelect() == ConstTpl::v_offset_plus)
 	generatePointerAdd(store_op,outvn);
     }
@@ -654,6 +675,8 @@ void Sleigh::resolve(ParserContext &pos) const
 	pos.setDelaySlot(templ->delaySlot());
     }
   }
+  if (pos.getLength() <= 0)
+    throw BadDataError("Instruction has no length");
   try {
     loader->requireBytes(pos.getLength(),pos.getAddr());	// No byte of the instruction may be padding
   } catch(DataUnavailError &err) {
@@ -691,6 +714,8 @@ void Sleigh::resolveHandles(ParserContext &pos) const
       }
       else {			// Must be an expression
 	PatternExpression *patexp = sym->getDefiningExpression();
+	if (patexp == (PatternExpression *)0)
+	  throw SleighError("Operand "+sym->getName()+" is not defined");
 	intb res = patexp->getValue(walker);
 	FixedHandle &hand(walker.getParentHandle());
 	hand.space = pos.getConstSpace(); // Result of expression is a constant

@@ -168,8 +168,8 @@ uintb ConstTpl::fix(const ParserWalker &walker) const
 	    val = hand.offset_offset;
 	  else
 	    val = hand.temp_offset;
-	  val >>= 8 * (value_real>>16);
-	  return val;
+	  uintb skip = value_real >> 16;
+	  return (skip < sizeof(uintb)) ? val >> 8*skip : 0;
 	}
       }
       break;
@@ -195,9 +195,12 @@ AddrSpace *ConstTpl::fixSpace(const ParserWalker &walker) const
       const FixedHandle &hand(walker.getFixedHandle(value.handle_index));
       switch(select) {
       case v_space:
-	if (hand.offset_space == (AddrSpace *)0)
-	  return hand.space;
-	return hand.temp_space;
+	{
+	  AddrSpace *res = (hand.offset_space == (AddrSpace *)0) ? hand.space : hand.temp_space;
+	  if (res != (AddrSpace *)0)
+	    return res;
+	}
+	break;
       default:
 	break;
       }
@@ -226,7 +229,9 @@ void ConstTpl::fillinSpace(FixedHandle &hand,const ParserWalker &walker) const
       switch(select) {
       case v_space:
 	hand.space = otherhand.space;
-	return;
+	if (hand.space != (AddrSpace *)0)
+	  return;
+	break;
       default:
 	break;
       }
@@ -379,6 +384,8 @@ void ConstTpl::decode(Decoder &decoder)
   else if (el == sla::ELEM_CONST_HANDLE) {
     type = handle;
     value.handle_index = decoder.readSignedInteger(sla::ATTRIB_VAL);
+    if (value.handle_index < 0 || value.handle_index > 0xff)	// Some constructors exceed MAX_OPERAND
+      throw DecoderError("Bad handle index");
     uint4 selectInt = decoder.readSignedInteger(sla::ATTRIB_S);
     if (selectInt > v_offset_plus)
       throw DecoderError("Bad handle selector encoding");
@@ -709,6 +716,71 @@ void OpTpl::encode(Encoder &encoder) const
   encoder.closeElement(sla::ELEM_OP_TPL);
 }
 
+/// \brief Check that a decoded p-code op has the operands its opcode calls for
+///
+/// Everything that consumes p-code relies on this. The number of parameters varies for some opcodes.
+/// \param opc is the opcode
+/// \param numin is the number of input operands
+/// \param hasout is \b true if there is an output operand
+/// \return \b true if the operands fit
+static bool isWellFormed(OpCode opc,int4 numin,bool hasout)
+
+{
+  switch(opc) {
+  case CPUI_STORE:
+    return (numin == 3 && !hasout);
+  case CPUI_CBRANCH:
+    return (numin == 2 && !hasout);
+  case CPUI_BRANCH:
+  case CPUI_BRANCHIND:
+  case CPUI_CALL:
+  case CPUI_CALLIND:
+  case CPUI_RETURN:
+    return (numin >= 1 && !hasout);
+  case CPUI_CALLOTHER:
+    return (numin >= 1);
+  case BUILD:
+  case DELAY_SLOT:
+  case LABELBUILD:
+    return (numin == 1 && !hasout);
+  case CROSSBUILD:
+    return (numin == 2 && !hasout);
+  case CPUI_COPY:
+  case CPUI_INT_ZEXT:
+  case CPUI_INT_SEXT:
+  case CPUI_INT_2COMP:
+  case CPUI_INT_NEGATE:
+  case CPUI_BOOL_NEGATE:
+  case CPUI_FLOAT_NAN:
+  case CPUI_FLOAT_NEG:
+  case CPUI_FLOAT_ABS:
+  case CPUI_FLOAT_SQRT:
+  case CPUI_FLOAT_INT2FLOAT:
+  case CPUI_FLOAT_FLOAT2FLOAT:
+  case CPUI_FLOAT_TRUNC:
+  case CPUI_FLOAT_CEIL:
+  case CPUI_FLOAT_FLOOR:
+  case CPUI_FLOAT_ROUND:
+  case CPUI_POPCOUNT:
+  case CPUI_LZCOUNT:
+    return (numin == 1 && hasout);
+  case CPUI_NEW:
+  case CPUI_CPOOLREF:
+    return (numin >= 1 && hasout);
+  case CPUI_SEGMENTOP:
+  case CPUI_ZPULL:
+  case CPUI_SPULL:
+    return (numin == 3 && hasout);
+  case CPUI_INSERT:
+    return (numin == 4 && hasout);
+  case MACROBUILD:		// Expanded by the compiler
+    return false;
+  default:
+    break;
+  }
+  return (numin == 2 && hasout);	// Binary operations, LOAD
+}
+
 void OpTpl::decode(Decoder &decoder)
 
 {
@@ -726,10 +798,12 @@ void OpTpl::decode(Decoder &decoder)
   }
   while(decoder.peekElement() != 0) {
     VarnodeTpl *vn = new VarnodeTpl();
-    vn->decode(decoder);
     input.push_back(vn);
+    vn->decode(decoder);
   }
   decoder.closeElement(el);
+  if (!isWellFormed(opc,input.size(),output != (VarnodeTpl *)0))
+    throw SleighError("Bad operands of p-code op");
 }
 
 ConstructTpl::~ConstructTpl(void)
@@ -920,9 +994,13 @@ int4 ConstructTpl::decode(Decoder &decoder)
   }
   while(decoder.peekElement() != 0) {
     OpTpl *op = new OpTpl();
-    op->decode(decoder);
     vec.push_back(op);
+    op->decode(decoder);
+    if (op->getOpcode() == LABELBUILD && op->getIn(0)->getOffset().getReal() >= numlabels)
+      throw SleighError("Bad label in p-code template");
   }
+  if (numlabels > 0xffff || delayslot > 0xff)
+    throw SleighError("Bad p-code template");
   decoder.closeElement(el);
   return sectionid;
 }

@@ -75,6 +75,7 @@ public:
   void layClaim(void) { refcount += 1; }
   static void release(PatternExpression *p);
   static PatternExpression *decodeExpression(Decoder &decoder,Translate *trans);
+  static PatternExpression *decodeRequired(Decoder &decoder,Translate *trans);
 };
 
 class PatternValue : public PatternExpression {
@@ -86,6 +87,7 @@ public:
   virtual intb getSubValue(const vector<intb> &replace,int4 &listpos) const { return replace[listpos++]; }
   virtual intb minValue(void) const=0;
   virtual intb maxValue(void) const=0;
+  static PatternValue *decodeValue(Decoder &decoder,Translate *trans);
 };
 
 class TokenField : public PatternValue {

@@ -634,6 +634,8 @@ inline uint1 PackedDecode::getNextByte(Position &pos)
 inline void PackedDecode::advancePosition(Position &pos,int4 skip)
 
 {
+  if (skip < 0)
+    throw DecoderError("Bad attribute length");
   while(pos.end - pos.current <= skip) {
     skip -= (pos.end - pos.current);
     ++pos.seqIter;

@@ -138,6 +138,7 @@ class SleighBuilder : public PcodeBuilder {
   PcodeCacher *cache;			///< Cache accumulating p-code data for the instruction
   void buildEmpty(Constructor *ct,int4 secnum);
   void generateLocation(const VarnodeTpl *vntpl,VarnodeData &vn);
+  void checkSpaceId(const VarnodeData &vn) const;
   AddrSpace *generatePointer(const VarnodeTpl *vntpl,VarnodeData &vn);
   void generatePointerAdd(PcodeData *op,const VarnodeTpl *vntpl);
   void setUniqueOffset(const Address &addr);	///< Set uniquifying bits for the current instruction
