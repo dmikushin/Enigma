@@ -329,6 +329,7 @@ struct DecompInterface::Impl {
 
             try {
                 bridge.bridgeFunctions();
+                bridge.bridgeImports();
                 bridge.bridgeFlowOverrides();
                 bridge.bridgeTypes();
                 bridge.bridgeFunctionSignatures();

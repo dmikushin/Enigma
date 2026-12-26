@@ -265,6 +265,13 @@ target_compile_definitions(enigma_test_decompile_analysis PRIVATE
 enigma_apply_warning_policy(enigma_test_decompile_analysis)
 add_test(NAME enigma_test_decompile_analysis COMMAND enigma_test_decompile_analysis)
 
+add_executable(enigma_test_pe_imports tests/test_pe_imports.cpp)
+target_link_libraries(enigma_test_pe_imports PRIVATE enigma_engine)
+target_compile_definitions(enigma_test_pe_imports PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}"
+    ENIGMA_PE_TEST="${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/pe_test.bin")
+enigma_apply_warning_policy(enigma_test_pe_imports)
+add_test(NAME enigma_test_pe_imports COMMAND enigma_test_pe_imports $<TARGET_FILE:enigma_decompile_full>)
+
 # enigma_decompile_full must not depend on what new memory happens to hold
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(enigma_dirty_new SHARED tests/dirty_new.cpp)

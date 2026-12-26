@@ -771,6 +771,7 @@ int main(int argc, char** argv) {
             if (typeDB) bridge.setTypeDatabase(typeDB.get());
 
             bridge.bridgeFunctions();
+            bridge.bridgeImports();  // before the prototypes and no-return flags are applied
             bridge.bridgeFlowOverrides();
             if (!noTypeBridge) bridge.bridgeTypes();
             try {

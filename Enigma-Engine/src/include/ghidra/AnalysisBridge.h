@@ -44,6 +44,10 @@ public:
         const std::function<uint64_t(uint64_t)>& mapAddress);
     void bridgeTypes();
 
+    /// Register the imports of a PE file as functions, where calls through its
+    /// import address table arrive once the table's constant entries are folded
+    void bridgeImports();
+
     /// Lock the prototypes that debug information or the user declared
     void bridgeFunctionSignatures();
 

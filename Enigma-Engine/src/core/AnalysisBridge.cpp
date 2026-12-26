@@ -186,6 +186,37 @@ void AnalysisBridge::bridgeFunctions() {
     }
 }
 
+void AnalysisBridge::bridgeImports() {
+    if (!program_ || !arch_ || program_->getExecutableFormat() != "PE") return;
+    SymbolTable* symbols = program_->getSymbolTable();
+    Memory* memory = program_->getMemory();
+    ghidra_decompiler::Scope* globalScope = getGlobalScope();
+    if (!symbols || !memory || !globalScope) return;
+
+    // In the file an entry of the table holds the address of the import's name,
+    // or, with the top bit set, an ordinal, which is not unique among libraries.
+    const int size = arch_->getDefaultCodeSpace()->getAddrSize();
+    SymbolIterator it = symbols->getAllProgramSymbols();
+    while (it.hasNext()) {
+        Symbol* symbol = it.next();
+        if (!symbol || symbol->getSymbolType() != SymbolType::LABEL || symbol->getSource() != SourceType::IMPORTED)
+            continue;
+        MemoryBlock* block = memory->getBlock(symbol->getAddress());
+        uint8_t bytes[8] = {};
+        if (!block || block->isExecute() || size > 8 ||
+            memory->getBytes(symbol->getAddress(), bytes, size) != size)
+            continue;
+        uint64_t target = 0;
+        for (int i = size; i-- > 0;) target = target << 8 | bytes[i];
+        if (target == 0 || target >> (8 * size - 1)) continue;
+        target = mapAddress(target);
+        ghidra_decompiler::Address at(getCodeSpace(), target);
+        if (globalScope->queryFunction(at)) continue;
+        globalScope->addFunction(at, symbol->getName());
+        symbolNames_[target] = symbol->getName();
+    }
+}
+
 // Forward Ghidra-compatible instruction flow overrides into the standalone
 // decompiler. Its SLEIGH translation only produces BRANCH for x86 JMP, so
 // ProgramDB's CALL_RETURN override is what turns a tail-call JMP into a call
@@ -527,6 +558,8 @@ ghidra_decompiler::Datatype* AnalysisBridge::toDecompilerDatatype(DataType* dt) 
                 result = tf->getTypeArray(arr->getNumElements(), element);
         } else if (auto* ptr = dynamic_cast<Pointer*>(dt)) {
             DataType* target = ptr->getDataType();
+            // The type manager takes 8 bytes for every program; the target knows better.
+            if (dt->hasLanguageDependantLength()) size = tf->getSizeOfPointer();
             dec::Datatype* to = target && target != dt ? toDecompilerDatatype(target) : nullptr;
             result = tf->getTypePointer(size, to ? to : tf->getTypeVoid(), arch_->getDefaultDataSpace()->getWordSize());
         } else if (dynamic_cast<FunctionDefinition*>(dt)) {
@@ -916,6 +949,7 @@ void AnalysisBridge::execute() {
     runAnalysis();
     enrichSymbolNames();
     bridgeFunctions();
+    bridgeImports();
     bridgeFlowOverrides();
     bridgeTypes();
     bridgeFunctionSignatures();
