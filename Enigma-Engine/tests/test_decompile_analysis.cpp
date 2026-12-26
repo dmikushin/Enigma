@@ -1,16 +1,19 @@
 // Decompiles tests/data/onefunc.elf through the library path
 // BinaryLoader -> ProgramDB/AutoAnalysisManager -> DecompInterface.
 #include <ghidra/BinaryLoader.h>
+#include <ghidra/DataType.h>
 #include <ghidra/DecompInterface.h>
 #include <ghidra/Function.h>
 #include <ghidra/FunctionManager.h>
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/ProgramDB.h>
 #include <ghidra/ReferenceManager.h>
+#include <ghidra/Variable.h>
 
 #include <cctype>
 #include <iostream>
 #include <string>
+#include <utility>
 
 using namespace ghidra;
 
@@ -40,6 +43,9 @@ static std::string decompile(DecompInterface& decomp, const Address& entry) {
     std::string out;
     for (char c : res.cCode)
         if (!std::isspace(static_cast<unsigned char>(c))) out += c;
+    for (const auto& entity : {std::make_pair("&gt;", ">"), std::make_pair("&quot;", "\"")})
+        for (size_t at; (at = out.find(entity.first)) != std::string::npos;)
+            out.replace(at, std::string(entity.first).size(), entity.second);
     std::cout << "  " << out << "\n";
     return out;
 }
@@ -58,11 +64,37 @@ int main() {
         TEST("openProgram succeeds", decomp.openProgram(&image.program));
         TEST("openProgram analyzed the program", image.program.isAnalyzed());
         TEST("the call in greet() is a reference to strlen()",
-             image.program.getReferenceManager()->hasReferencesTo(image.at(0x401000)));
+             image.program.getReferenceManager()->hasReferencesTo(image.at(0x401001)));
+        TEST("__stack_chk_fail() is known not to return", image.function(0x401004)->hasNoReturn());
+        TEST("strlen() returns", !image.function(0x401001)->hasNoReturn());
 
         // Nothing is mapped behind the last call: the flow ends there.
         std::string last = decompile(decomp, image.at(0x406000));
         TEST("flow into unmapped memory ends in halt_baddata", has(last, "stop(") && has(last, "halt_baddata"));
+
+        // Signatures from DWARF 5 (clang: strx, addrx, a specification for the member).
+        Function* scale = image.function(0x402000);
+        TEST("scale() has both parameters", scale->getParameters().size() == 2 &&
+             scale->getParameters()[0]->getName() == "count" && scale->getParameters()[1]->getName() == "factor");
+        TEST("scale() returns double", scale->getReturnType() && scale->getReturnType()->getName() == "double");
+        TEST("scale() decompiles with them", has(decompile(decomp, image.at(0x402000)), "returnfactor*("));
+        std::string untyped = decompile(decomp, image.at(0x404000));
+        TEST("untyped() keeps its declared (void)", has(untyped, "untyped()") && has(untyped, "return;"));
+        std::string find = decompile(decomp, image.at(0x405000));
+        TEST("Node::find() knows its types", has(find, "Node*head") && has(find, "char*text"));
+        TEST("Node::find() names members", has(find, "head->next") && has(find, "head->id") && has(find, "head->name"));
+        TEST("the body of Node::find() leaves the alignment padding out",
+             image.function(0x405000)->getBody().getNumAddresses() == 43 - 14);
+
+        // Strings, and a tail call.
+        TEST("greet() passes the string", has(decompile(decomp, image.at(0x403000)), "report(\"hellofromgreet\""));
+
+        // The code behind JMP RAX: its tail calls, and short strings that only the
+        // parameter type of the mangled callee identifies.
+        std::string pick = decompile(decomp, image.at(0x405800));
+        TEST("pick() is a switch with six cases", has(pick, "switch(") && has(pick, "case0:") && has(pick, "case5:"));
+        TEST("pick() makes its tail calls", has(pick, "(\"secondcase\",1)") && has(pick, "(\"sixthcase\",3)"));
+        TEST("pick() passes the short strings", has(pick, "(\"a\",7)") && has(pick, "(\"bc\",9)") && has(pick, "(\"def\",2)"));
     }
 
     {
