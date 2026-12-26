@@ -2,7 +2,7 @@
 // a one-byte stub per callee and a few table entries. Like Ghidra, the decompiler must stop there
 // ("Bad instruction", an unrecovered jump); it must not decode zeros in place of absent memory.
 //
-//     enigma_test_unmapped_flow ENIGMA_DECOMPILE_FULL WORK_DIRECTORY
+//     enigma_test_unmapped_flow ENIGMA_DECOMPILE_FULL WORK_DIRECTORY DATA_DIRECTORY
 //
 // Each ELF goes through both front ends: DecompInterface and the command line tool, whose load
 // images are different classes, and DecompilerAdapter where a case names it.
@@ -177,7 +177,7 @@ void run(const std::string& name, const std::vector<Section>& sections, const st
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 3) return 2;
+    if (argc < 4) return 2;
     tool = argv[1];
     work = argv[2];
     const Section ret{stubAddress, "\xc3", true};
@@ -293,6 +293,16 @@ int main(int argc, char** argv) {
     check("losesArguments", !ghidra::losesArguments(passed, passed) && !ghidra::losesArguments(passed, {{0x10, 3}, {0x20, 0}, {0x30, 1}}) &&
           ghidra::losesArguments(passed, {{0x10, 1}, {0x20, 0}}) && ghidra::losesArguments(passed, {{0x10, 2}}), "");
     run("enumeration_by_value", {{codeAddress, enumeration, true}, ret}, "_Z4sendPvi4Kind", {{"7,0)"}, {}});
+
+    // A 32-bit program: its last call does not return.
+    {
+        const std::string path = std::string(argv[3]) + "/i386.elf";
+        const Expected e{{"case 5:", "halt_baddata_0x804b074", "stop("}, {}};
+        checkText("i386, DecompInterface", throughLibrary(path, 0x804b000, false), e);
+        checkText("i386, DecompilerAdapter", throughLibrary(path, 0x804b000, true),
+                  {{"case 5:", "halt_baddata_0x804b074"}, {}});
+        checkText("i386, tool", throughTool(path, 0x804b000), e);
+    }
 
     // Raw binaries, which the tool maps as a whole: jmp to the last instruction; a stub; a call of the stub.
     // The tool used to bound the flow only in files below 100000 bytes.

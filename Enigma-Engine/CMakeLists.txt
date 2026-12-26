@@ -369,7 +369,7 @@ target_link_libraries(enigma_test_unmapped_flow PRIVATE enigma_engine)
 enigma_apply_warning_policy(enigma_test_unmapped_flow)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/unmapped_flow)
 add_test(NAME enigma_test_unmapped_flow COMMAND enigma_test_unmapped_flow
-    $<TARGET_FILE:enigma_decompile_full> ${CMAKE_CURRENT_BINARY_DIR}/unmapped_flow)
+    $<TARGET_FILE:enigma_decompile_full> ${CMAKE_CURRENT_BINARY_DIR}/unmapped_flow ${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
 
 add_executable(enigma_test_symbol_table tests/test_symbol_table.cpp)
 target_link_libraries(enigma_test_symbol_table PRIVATE enigma_engine)
