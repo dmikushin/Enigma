@@ -24,7 +24,6 @@
 #include <ghidra/ReferenceManager.h>
 #include <ghidra/TaskMonitor.h>
 
-#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -33,36 +32,6 @@
 #include <vector>
 
 using namespace ghidra;
-
-// DecompileResults::cCode is the markup of PrintC without its tags: every token
-// sits on its own line and XML entities remain. parity_decomp_diff.py reads the
-// signature line by line up to a lone "{", so lay the tokens out for it.
-static std::string layout(const std::string& code) {
-    static const std::pair<const char*, char> entities[] = {
-        {"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}};
-    std::string out;
-    bool quoted = false;
-    for (size_t i = 0; i < code.size(); ++i) {
-        char c = code[i];
-        for (const auto& e : entities) {
-            size_t len = std::char_traits<char>::length(e.first);
-            if (code.compare(i, len, e.first) == 0) {
-                c = e.second;
-                i += len - 1;
-                break;
-            }
-        }
-        if (c == '"' && (out.empty() || (out.back() != '\\' && out.back() != '\''))) quoted = !quoted;
-        if (!quoted && std::isspace(static_cast<unsigned char>(c))) {
-            if (!out.empty() && out.back() != ' ' && out.back() != '\n') out += ' ';
-            continue;
-        }
-        if (!quoted && (c == '{' || c == '}')) out += '\n';
-        out += c;
-        if (!quoted && (c == '{' || c == '}' || c == ';')) out += '\n';
-    }
-    return out;
-}
 
 int main(int argc, char* argv[]) {
     if (argc < 3) {
@@ -145,7 +114,7 @@ int main(int argc, char* argv[]) {
         }
         std::ostringstream name;
         name << std::hex << entry << ".c";
-        std::ofstream(outDir / name.str(), std::ios::binary) << layout(res.cCode);
+        std::ofstream(outDir / name.str(), std::ios::binary) << res.cCode;
     }
     return failed ? 1 : 0;
 }
