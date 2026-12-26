@@ -246,7 +246,7 @@ public:
 
     std::vector<uint8_t> getBytes(uint64_t address, size_t size) const override {
         std::vector<uint8_t> result;
-        result.reserve(size);
+        result.reserve(std::min(size, rawData_.size())); // size may come from a header
 
         uint64_t current = address;
         while (result.size() < size) {
@@ -487,10 +487,11 @@ public:
             }
         }
 
-        // Memory an ELF may take: its file once, plus 256 MiB of zeros. Sections
+        // Memory a program may take: its file once, plus 256 MiB of zeros. Sections
         // beyond that (a huge .bss, sections that overlap in a malformed file)
-        // become uninitialized blocks, which hold no bytes.
-        uint64_t elfBudget = rawData_.size() + (uint64_t{256} << 20);
+        // become uninitialized blocks, which hold no bytes; a PE section keeps its
+        // file part, and only its zero tail becomes such a block.
+        uint64_t budget = rawData_.size() + (uint64_t{256} << 20);
         int unnamedCounter = 0;
         for (const auto& section : sections_) {
             if (section.virtualSize == 0) continue;
@@ -534,11 +535,12 @@ public:
             }
 
             Address startAddr(ramSpace, static_cast<int64_t>(section.virtualAddress));
-            const bool overBudget = formatName_ == "ELF" && section.virtualSize > elfBudget;
-            if (formatName_ == "ELF" && !overBudget) elfBudget -= section.virtualSize;
-            std::vector<uint8_t> bytes;
-            if (!overBudget) bytes = getBytes(section.virtualAddress, section.virtualSize);
-            if (!overBudget && bytes.empty() && section.fileSize > 0 && section.fileOffset + section.fileSize <= rawData_.size()) {
+            uint64_t held = section.virtualSize;
+            if (held > budget) held = std::min(section.fileSize, section.virtualSize);
+            if (held > budget) held = 0;
+            budget -= held;
+            std::vector<uint8_t> bytes = getBytes(section.virtualAddress, held);
+            if (held > 0 && bytes.empty() && section.fileSize > 0 && section.fileOffset + section.fileSize <= rawData_.size()) {
                 bytes.assign(rawData_.begin() + static_cast<size_t>(section.fileOffset),
                              rawData_.begin() + static_cast<size_t>(section.fileOffset + section.fileSize));
             }
@@ -555,10 +557,16 @@ public:
                     static_cast<long long>(section.virtualSize), false);
             }
 
-            if (block) {
-                block->setRead(section.isReadable);
-                block->setWrite(section.isWritable);
-                block->setExecute(section.isExecutable);
+            auto setAccess = [&](DefaultMemoryBlock* b) {
+                b->setRead(section.isReadable);
+                b->setWrite(section.isWritable);
+                b->setExecute(section.isExecutable);
+            };
+            if (block) setAccess(block);
+            if (held > 0 && held < section.virtualSize) {
+                setAccess(mem->createUninitializedBlock(blockName + ".bss",
+                    Address(ramSpace, static_cast<int64_t>(section.virtualAddress + held)),
+                    static_cast<long long>(section.virtualSize - held), false));
             }
         }
 
@@ -899,15 +907,15 @@ private:
     bool parsePE() {
         formatName_ = "PE";
 
-        uint32_t e_lfanew = *reinterpret_cast<uint32_t*>(rawData_.data() + 0x3C);
-        if (e_lfanew + 24 > rawData_.size()) return false;
+        uint32_t e_lfanew = coff32(0x3C);
+        if (uint64_t{e_lfanew} + 24 > rawData_.size()) return false;
 
-        uint32_t peSig = *reinterpret_cast<uint32_t*>(rawData_.data() + e_lfanew);
+        uint32_t peSig = coff32(e_lfanew);
         if (peSig != 0x00004550) return false;
 
-        uint16_t machine = *reinterpret_cast<uint16_t*>(rawData_.data() + e_lfanew + 4);
-        uint16_t numSections = *reinterpret_cast<uint16_t*>(rawData_.data() + e_lfanew + 6);
-        uint16_t optHeaderSize = *reinterpret_cast<uint16_t*>(rawData_.data() + e_lfanew + 20);
+        uint16_t machine = coff16(e_lfanew + 4);
+        uint16_t numSections = coff16(e_lfanew + 6);
+        uint16_t optHeaderSize = coff16(e_lfanew + 20);
 
         switch (machine) {
             case 0x14c: arch_ = "x86"; bitness_ = 32; break;
@@ -917,21 +925,21 @@ private:
             default: arch_ = "unknown"; bitness_ = 32; break;
         }
 
-        uint32_t optHeaderOffset = e_lfanew + 24;
+        uint64_t optHeaderOffset = uint64_t{e_lfanew} + 24;
         if (optHeaderOffset + optHeaderSize > rawData_.size()) return false;
 
-        uint16_t magic = *reinterpret_cast<uint16_t*>(rawData_.data() + optHeaderOffset);
+        uint16_t magic = coff16(optHeaderOffset);
         if (magic == 0x10b) {
             if (optHeaderSize < 32) return false;
-            imageBase_ = *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 28);
-            entryPoint_ = imageBase_ + *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 16);
+            imageBase_ = coff32(optHeaderOffset + 28);
+            entryPoint_ = imageBase_ + coff32(optHeaderOffset + 16);
         } else if (magic == 0x20b) {
             if (optHeaderSize < 32) return false;
-            imageBase_ = *reinterpret_cast<uint64_t*>(rawData_.data() + optHeaderOffset + 24);
-            entryPoint_ = imageBase_ + *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 16);
+            imageBase_ = coff64(optHeaderOffset + 24);
+            entryPoint_ = imageBase_ + coff32(optHeaderOffset + 16);
         }
 
-        uint32_t sectionOffset = optHeaderOffset + optHeaderSize;
+        uint64_t sectionOffset = optHeaderOffset + optHeaderSize;
         for (uint16_t i = 0; i < numSections; ++i) {
             if (sectionOffset + 40 > rawData_.size()) break;
 
@@ -940,16 +948,17 @@ private:
             std::memcpy(nameBuf, rawData_.data() + sectionOffset, 8);
             section.name = nameBuf;
 
-            section.virtualSize = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 8);
-            section.virtualAddress = imageBase_ + *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 12);
-            section.fileSize = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 16);
-            section.fileOffset = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 20);
+            section.virtualSize = coff32(sectionOffset + 8);
+            section.virtualAddress = imageBase_ + coff32(sectionOffset + 12);
+            section.fileSize = coff32(sectionOffset + 16);
+            section.fileOffset = coff32(sectionOffset + 20);
 
-            uint32_t chars = *reinterpret_cast<uint32_t*>(rawData_.data() + sectionOffset + 36);
+            uint32_t chars = coff32(sectionOffset + 36);
             section.isReadable = (chars & 0x40000000) != 0;
             section.isWritable = (chars & 0x80000000) != 0;
             section.isExecutable = (chars & 0x20000000) != 0;
 
+            boundSection(section);
             sections_.push_back(section);
             sectionOffset += 40;
         }
@@ -1009,6 +1018,7 @@ private:
     }
 
     uint64_t coff64(size_t off) const {
+        if (off + 8 > rawData_.size()) return 0;
         uint64_t v = 0;
         for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>(rawData_[off + i]) << (8 * i);
         return v;
@@ -1239,21 +1249,24 @@ private:
     }
 
     void parsePE32Imports() {
-        uint32_t e_lfanew = *reinterpret_cast<uint32_t*>(rawData_.data() + 0x3C);
-        uint32_t optHeaderOffset = e_lfanew + 24;
+        uint32_t e_lfanew = coff32(0x3C);
+        uint64_t optHeaderOffset = uint64_t{e_lfanew} + 24;
         if (optHeaderOffset + 128 > rawData_.size()) return;
 
-        uint32_t importRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 104);
+        uint32_t importRVA = coff32(optHeaderOffset + 104);
         if (importRVA == 0) return;
 
         uint64_t importOffset = rvaToFileOffset(importRVA);
         if (!isValidFileOffset(importOffset)) return;
 
         uint64_t descOffset = importOffset;
+        // Each thunk of a sound file is read once; descriptors that share a
+        // thunk array must not multiply it.
+        uint64_t thunksLeft = rawData_.size() / 4;
         while (descOffset + 20 <= rawData_.size()) {
-            uint32_t nameRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + descOffset + 12);
-            uint32_t iltRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + descOffset);
-            uint32_t iatRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + descOffset + 16);
+            uint32_t nameRVA = coff32(descOffset + 12);
+            uint32_t iltRVA = coff32(descOffset);
+            uint32_t iatRVA = coff32(descOffset + 16);
 
             if (nameRVA == 0 && iltRVA == 0 && iatRVA == 0) break;
 
@@ -1264,8 +1277,9 @@ private:
             if (!isValidFileOffset(thunkOffset)) { descOffset += 20; continue; }
 
             uint64_t iltFileOffset = rvaToFileOffset(iltRVA != 0 ? iltRVA : iatRVA);
-            while (thunkOffset + 4 <= rawData_.size()) {
-                uint32_t thunk = *reinterpret_cast<uint32_t*>(rawData_.data() + thunkOffset);
+            while (thunkOffset + 4 <= rawData_.size() && thunksLeft > 0) {
+                --thunksLeft;
+                uint32_t thunk = coff32(thunkOffset);
                 if (thunk == 0) break;
 
                 if (!(thunk & 0x80000000)) {
@@ -1289,21 +1303,24 @@ private:
     }
 
     void parsePE64Imports() {
-        uint32_t e_lfanew = *reinterpret_cast<uint32_t*>(rawData_.data() + 0x3C);
-        uint32_t optHeaderOffset = e_lfanew + 24;
+        uint32_t e_lfanew = coff32(0x3C);
+        uint64_t optHeaderOffset = uint64_t{e_lfanew} + 24;
         if (optHeaderOffset + 144 > rawData_.size()) return;
 
-        uint32_t importRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 120);
+        uint32_t importRVA = coff32(optHeaderOffset + 120);
         if (importRVA == 0) return;
 
         uint64_t importOffset = rvaToFileOffset(importRVA);
         if (!isValidFileOffset(importOffset)) return;
 
         uint64_t descOffset = importOffset;
+        // Each thunk of a sound file is read once; descriptors that share a
+        // thunk array must not multiply it.
+        uint64_t thunksLeft = rawData_.size() / 4;
         while (descOffset + 20 <= rawData_.size()) {
-            uint32_t nameRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + descOffset + 12);
-            uint32_t iltRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + descOffset);
-            uint32_t iatRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + descOffset + 16);
+            uint32_t nameRVA = coff32(descOffset + 12);
+            uint32_t iltRVA = coff32(descOffset);
+            uint32_t iatRVA = coff32(descOffset + 16);
 
             if (nameRVA == 0 && iltRVA == 0 && iatRVA == 0) break;
 
@@ -1314,8 +1331,9 @@ private:
             if (!isValidFileOffset(thunkOffset)) { descOffset += 20; continue; }
 
             uint64_t iltFileOffset = rvaToFileOffset(iltRVA != 0 ? iltRVA : iatRVA);
-            while (thunkOffset + 8 <= rawData_.size()) {
-                uint64_t thunk = *reinterpret_cast<uint64_t*>(rawData_.data() + thunkOffset);
+            while (thunkOffset + 8 <= rawData_.size() && thunksLeft > 0) {
+                --thunksLeft;
+                uint64_t thunk = coff64(thunkOffset);
                 if (thunk == 0) break;
 
                 if (!(thunk & 0x8000000000000000ULL)) {
@@ -1339,19 +1357,19 @@ private:
     }
 
     void parseExports() {
-        uint32_t e_lfanew = *reinterpret_cast<uint32_t*>(rawData_.data() + 0x3C);
-        uint32_t optHeaderOffset = e_lfanew + 24;
+        uint32_t e_lfanew = coff32(0x3C);
+        uint64_t optHeaderOffset = uint64_t{e_lfanew} + 24;
 
         uint32_t exportDirRVA = 0;
         uint32_t exportDirSize = 0;
         if (bitness_ == 32) {
             if (optHeaderOffset + 104 > rawData_.size()) return;
-            exportDirRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 96);
-            exportDirSize = *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 100);
+            exportDirRVA = coff32(optHeaderOffset + 96);
+            exportDirSize = coff32(optHeaderOffset + 100);
         } else {
             if (optHeaderOffset + 120 > rawData_.size()) return;
-            exportDirRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 112);
-            exportDirSize = *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 116);
+            exportDirRVA = coff32(optHeaderOffset + 112);
+            exportDirSize = coff32(optHeaderOffset + 116);
         }
 
         if (exportDirRVA == 0) return;
@@ -1360,11 +1378,11 @@ private:
         uint64_t exportOffset = rvaToFileOffset(exportDirRVA);
         if (!isValidFileOffset(exportOffset) || exportOffset + 40 > rawData_.size()) return;
 
-        uint32_t dllNameRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + exportOffset + 12);
-        uint32_t numNames = *reinterpret_cast<uint32_t*>(rawData_.data() + exportOffset + 24);
-        uint32_t namesRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + exportOffset + 32);
-        uint32_t ordinalsRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + exportOffset + 36);
-        uint32_t functionsRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + exportOffset + 28);
+        uint32_t dllNameRVA = coff32(exportOffset + 12);
+        uint32_t numNames = coff32(exportOffset + 24);
+        uint32_t namesRVA = coff32(exportOffset + 32);
+        uint32_t ordinalsRVA = coff32(exportOffset + 36);
+        uint32_t functionsRVA = coff32(exportOffset + 28);
 
         uint64_t namesOffset = rvaToFileOffset(namesRVA);
         uint64_t ordinalsOffset = rvaToFileOffset(ordinalsRVA);
@@ -1379,10 +1397,10 @@ private:
             if ((uint64_t)ordinalsOffset + (uint64_t)i * 2 + 2 > rawData_.size()) break;
             if ((uint64_t)functionsOffset + (uint64_t)i * 4 + 4 > rawData_.size()) break;
 
-            uint32_t nameRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + namesOffset + (uint64_t)i * 4);
-            uint16_t ordinal = *reinterpret_cast<uint16_t*>(rawData_.data() + ordinalsOffset + (uint64_t)i * 2);
+            uint32_t nameRVA = coff32(namesOffset + (uint64_t)i * 4);
+            uint16_t ordinal = coff16(ordinalsOffset + (uint64_t)i * 2);
             if (functionsOffset + (uint64_t)ordinal * 4 + 4 > rawData_.size()) continue;
-            uint32_t funcRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + functionsOffset + (uint64_t)ordinal * 4);
+            uint32_t funcRVA = coff32(functionsOffset + (uint64_t)ordinal * 4);
 
             std::string name = readStringAtRVA(nameRVA);
             if (name.empty()) continue;
@@ -1392,7 +1410,7 @@ private:
             exp.dllName = readStringAtRVA(dllNameRVA);
             // GP-5900: a function RVA that falls inside the export directory is
             // a forwarder: the bytes there are "DLL.SymbolName", not code.
-            if (funcRVA >= exportDirRVA && funcRVA < exportDirRVA + exportDirSize) {
+            if (funcRVA >= exportDirRVA && funcRVA - exportDirRVA < exportDirSize) {
                 exp.isForwarder = true;
                 exp.forwarderString = readStringAtRVA(funcRVA);
                 exp.address = 0;
@@ -1413,18 +1431,18 @@ private:
     }
 
     void parseRelocations() {
-        uint32_t e_lfanew = *reinterpret_cast<uint32_t*>(rawData_.data() + 0x3C);
-        uint32_t optHeaderOffset = e_lfanew + 24;
+        uint32_t e_lfanew = coff32(0x3C);
+        uint64_t optHeaderOffset = uint64_t{e_lfanew} + 24;
 
         uint32_t baseRelocRVA = 0, baseRelocSize = 0;
         if (bitness_ == 32) {
             if (optHeaderOffset + 168 > rawData_.size()) return;
-            baseRelocRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 152);
-            baseRelocSize = *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 156);
+            baseRelocRVA = coff32(optHeaderOffset + 152);
+            baseRelocSize = coff32(optHeaderOffset + 156);
         } else {
             if (optHeaderOffset + 168 > rawData_.size()) return;
-            baseRelocRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 160);
-            baseRelocSize = *reinterpret_cast<uint32_t*>(rawData_.data() + optHeaderOffset + 164);
+            baseRelocRVA = coff32(optHeaderOffset + 160);
+            baseRelocSize = coff32(optHeaderOffset + 164);
         }
 
         if (baseRelocRVA == 0 || baseRelocSize == 0) return;
@@ -1434,18 +1452,18 @@ private:
         uint64_t relocEnd = std::min<uint64_t>(relocOffset + baseRelocSize, rawData_.size());
 
         while (relocOffset + 8 <= relocEnd && relocOffset + 8 <= rawData_.size()) {
-            uint32_t pageRVA = *reinterpret_cast<uint32_t*>(rawData_.data() + relocOffset);
-            uint32_t blockSize = *reinterpret_cast<uint32_t*>(rawData_.data() + relocOffset + 4);
+            uint32_t pageRVA = coff32(relocOffset);
+            uint32_t blockSize = coff32(relocOffset + 4);
 
             if (pageRVA == 0 && blockSize == 0) break;
             if (blockSize < 8) break;
 
             uint32_t numEntries = (blockSize - 8) / 2;
-            uint32_t entriesOffset = relocOffset + 8;
+            uint64_t entriesOffset = relocOffset + 8;
 
             for (uint32_t i = 0; i < numEntries; i++) {
                 if (entriesOffset + i * 2 + 2 > rawData_.size()) break;
-                uint16_t entry = *reinterpret_cast<uint16_t*>(rawData_.data() + entriesOffset + i * 2);
+                uint16_t entry = coff16(entriesOffset + i * 2);
                 uint16_t type = (entry >> 12) & 0xF;
                 uint16_t offset = entry & 0xFFF;
 
@@ -1462,18 +1480,22 @@ private:
     }
 
     // Header sizes are untrusted and later size allocations: keep the file part
-    // inside the file and the section inside the address space. Only SHT_NOBITS
-    // (.bss) may be larger than its file part: it has none, and sh_offset points
-    // at the bytes of another section.
-    void boundELFSection(SectionInfo& s) const {
-        if (s.type == 8) s.fileSize = 0;
+    // inside the file and the section inside the address space.
+    void boundSection(SectionInfo& s, uint64_t top = UINT64_MAX) const {
         s.fileSize = s.fileOffset < rawData_.size()
             ? std::min<uint64_t>(s.fileSize, rawData_.size() - s.fileOffset) : 0;
-        if (s.type != 8) s.virtualSize = s.fileSize;
-        const uint64_t top = bitness_ == 32 ? UINT32_MAX : UINT64_MAX;
         s.virtualSize = std::min(s.virtualSize, top - std::min(s.virtualAddress, top));
         // Memory blocks count bytes in a signed 64-bit integer.
         s.virtualSize = std::min<uint64_t>(s.virtualSize, INT64_MAX);
+    }
+
+    // Only SHT_NOBITS (.bss) may be larger than its file part: it has none, and
+    // sh_offset points at the bytes of another section.
+    void boundELFSection(SectionInfo& s) const {
+        if (s.type == 8) s.fileSize = 0;
+        else s.virtualSize = std::min<uint64_t>(s.fileSize,
+            s.fileOffset < rawData_.size() ? rawData_.size() - s.fileOffset : 0);
+        boundSection(s, bitness_ == 32 ? UINT32_MAX : UINT64_MAX);
     }
 
     // SHF_ALLOC, except .tbss (SHF_TLS and SHT_NOBITS): it takes no addresses,
