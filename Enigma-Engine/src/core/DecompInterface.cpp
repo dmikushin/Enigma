@@ -730,13 +730,13 @@ struct DecompInterface::Impl {
 
         std::ostringstream xmlStream, textStream;
         try {
-            arch->print->setMarkup(true);
             arch->print->setOutputStream(&xmlStream);
+            arch->print->setMarkup(true);
             arch->print->setPackedOutput(false);
             arch->print->docFunction(fd);
             // The C text is printed as text: the markup escapes '<', '>' and '&'.
-            arch->print->setMarkup(false);
             arch->print->setOutputStream(&textStream);
+            arch->print->setMarkup(false);
             arch->print->docFunction(fd);
         } catch (const std::exception& e) {
             if (monitor) monitor->setMessage("C code generation error: " + std::string(e.what()));

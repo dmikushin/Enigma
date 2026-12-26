@@ -339,24 +339,31 @@ void EmitMarkup::closeParen(const string &paren,int4 id)
   parenlevel -= 1;
 }
 
+/// The encoder refers to the stream, so there is none until a stream has been set.
+void EmitMarkup::buildEncoder(void)
+
+{
+  delete encoder;
+  encoder = (Encoder *)0;
+  if (s == (ostream *)0) return;
+  if (packed)
+    encoder = new PackedEncode(*s);
+  else
+    encoder = new XmlEncode(*s);
+}
+
 void EmitMarkup::setOutputStream(ostream *t)
 
 {
-  if (encoder != (Encoder *)0)
-    delete encoder;
   s = t;
-  encoder = (t != (ostream *)0) ? new PackedEncode(*s) : (Encoder *)0;
+  buildEncoder();
 }
 
 void EmitMarkup::setPackedOutput(bool val)
 
 {
-  if (encoder == (Encoder *)0) return;
-  delete encoder;
-  if (val)
-    encoder = new PackedEncode(*s);
-  else
-    encoder = new XmlEncode(*s);
+  packed = val;
+  buildEncoder();
 }
 
 thread_local int4 TokenSplit::countbase = 0;
@@ -1253,6 +1260,7 @@ void EmitPrettyPrint::setMarkup(bool val)
     lowlevel = new EmitMarkup;
   else
     lowlevel = new EmitNoMarkup;
+  lowlevel->setPackedOutput(packedOutput);
   lowlevel->setOutputStream(t);
 }
 

@@ -264,6 +264,7 @@ add_test(NAME enigma_test_decomp_interface COMMAND enigma_test_decomp_interface)
 
 add_executable(enigma_test_ghidra_text tests/test_ghidra_text.cpp)
 target_link_libraries(enigma_test_ghidra_text PRIVATE enigma_engine)
+target_include_directories(enigma_test_ghidra_text SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/src/decompiler)
 target_compile_definitions(enigma_test_ghidra_text PRIVATE ENIGMA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 enigma_apply_warning_policy(enigma_test_ghidra_text)
 add_test(NAME enigma_test_ghidra_text COMMAND enigma_test_ghidra_text)

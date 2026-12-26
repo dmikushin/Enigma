@@ -7,7 +7,10 @@
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/ProgramDB.h"
 
+#include <prettyprint.hh>
+
 #include <iostream>
+#include <sstream>
 #include <string>
 
 static int failures = 0;
@@ -55,5 +58,45 @@ int main() {
     check("markup is XML", isXml(results.markupXml));
     check("markup is XML when a function is decompiled again",
           isXml(decompiler.decompileFunction(entry, nullptr).markupXml));
+
+    // The chosen encoding belongs to the emitter: no later call may bring the binary one back.
+    auto emitted = [](ghidra_decompiler::EmitPrettyPrint& emit, const std::ostringstream& out) {
+        const int id = emit.beginDocument();
+        emit.print("x");
+        emit.endDocument(id);
+        emit.flush();
+        return out.str();
+    };
+    {
+        std::ostringstream first, second, third;
+        ghidra_decompiler::EmitPrettyPrint emit;
+        emit.setOutputStream(&first);
+        emit.setMarkup(true);
+        emit.setPackedOutput(false);
+        check("XML after stream, markup, encoding", emitted(emit, first).find("<syntax") != std::string::npos);
+        emit.setOutputStream(&second);
+        check("XML after another stream", emitted(emit, second).find("<syntax") != std::string::npos);
+        emit.setMarkup(false);
+        emit.setMarkup(true);
+        emit.setOutputStream(&third);
+        check("XML after markup is switched off and on", emitted(emit, third).find("<syntax") != std::string::npos);
+    }
+    {
+        std::ostringstream out;
+        ghidra_decompiler::EmitPrettyPrint emit;
+        emit.setPackedOutput(false);
+        emit.setMarkup(true);
+        emit.setOutputStream(&out);
+        check("XML when the encoding is chosen first", emitted(emit, out).find("<syntax") != std::string::npos);
+    }
+    {
+        std::ostringstream out;
+        ghidra_decompiler::EmitPrettyPrint emit;
+        emit.setMarkup(true);
+        emit.setOutputStream(&out);
+        const std::string packed = emitted(emit, out);
+        check("the default encoding is still the packed one",
+              !packed.empty() && packed.find("<syntax") == std::string::npos);
+    }
     return failures != 0;
 }

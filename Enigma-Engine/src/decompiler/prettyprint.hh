@@ -513,8 +513,10 @@ class EmitMarkup : public Emit {
 protected:
   ostream *s;				///< Stream being emitted to
   Encoder *encoder;			///< How markup is encoded to the output stream
+  bool packed;				///< \b true for the packed encoding, \b false for XML
+  void buildEncoder(void);		///< Replace the encoder according to the current stream and encoding
 public:
-  EmitMarkup(void) : Emit() { s = (ostream *)0; encoder = (Encoder *)0; }		///< Constructor
+  EmitMarkup(void) : Emit() { s = (ostream *)0; encoder = (Encoder *)0; packed = true; }		///< Constructor
 
   virtual ~EmitMarkup(void);
   virtual int4 beginDocument(void);
@@ -1070,6 +1072,7 @@ class EmitPrettyPrint : public Emit {
   vector<int4> checkid;
 #endif
   Emit *lowlevel;		///< The low-level emitter
+  bool packedOutput = true;	///< The encoding for the low-level emitter, which setMarkup() replaces
   vector<int4> indentstack;	///< Space available for currently active nesting levels
   int4 spaceremain;		///< Space remaining in current line
   int4 maxlinesize;		///< Maximum number of characters allowed in a line
@@ -1126,7 +1129,7 @@ public:
   virtual void clear(void);
   virtual void setOutputStream(ostream *t) { lowlevel->setOutputStream(t); }
   virtual ostream *getOutputStream(void) const { return lowlevel->getOutputStream(); }
-  virtual void setPackedOutput(bool val) { lowlevel->setPackedOutput(val); }
+  virtual void setPackedOutput(bool val) { packedOutput = val; lowlevel->setPackedOutput(val); }
   virtual void spaces(int4 num,int4 bump=0);
   virtual int4 startIndent(void);
   virtual void stopIndent(int4 id);
