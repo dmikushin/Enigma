@@ -284,6 +284,27 @@ static void testHeaderBlock() {
     p = populate(b, "elf_header_unmapped.tmp", ram);
     TEST("header outside every segment is not in memory",
          p && !block(*p, 0) && !block(*p, 0x2305000) && block(*p, 0x2305388));
+    // -1: the analyzer threw.
+    auto analyze = [&](ProgramDB& prog) -> int {
+        try { return analyzer.added(&prog, AddressSet(), &monitor, log); }
+        catch (const std::exception&) { return -1; }
+    };
+    TEST("ElfAnalyzer returns false without a mapped header", p && analyze(*p) == 0);
+
+    // Section header table: 4 entries of 64 bytes at 0x1400 by default.
+    b = buildELF(0x2305000, 2, 0);
+    std::memmove(b.data() + 0x300, b.data() + 0x1400, 4 * 64);
+    put(b, 0x28, 0x300, 8);              // starts in the header block, ends after it
+    p = populate(b, "elf_header_shdrs_cut.tmp", ram);
+    TEST("ElfAnalyzer skips a partly mapped section header table",
+         p && analyze(*p) == 1 && !p->getSymbolTable()->hasSymbol(Address(ram, 0x2305300)));
+
+    b = buildELF(0x2305000, 2, 0);
+    std::memmove(b.data() + 0x100, b.data() + 0x1400, 4 * 64);
+    put(b, 0x28, 0x100, 8);              // mapped, but the name table is at 0x13C0
+    p = populate(b, "elf_header_names.tmp", ram);
+    TEST("ElfAnalyzer accepts section headers without mapped names",
+         p && analyze(*p) == 1 && p->getSymbolTable()->hasSymbol(Address(ram, 0x2305100)));
 }
 
 int main() {
