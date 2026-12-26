@@ -36,18 +36,23 @@ def sample(a):
     # The shells were made from the vendor's program; bin/vcs1 may be patched.
     functions.IMAGES["vcs1"] = functions.ROOT / "bin/vcs1.vendor"
     chosen = []
+    known = {f["id"] for old in a.exclude for f in json.loads((old / "sample.json").read_text())}
     for name in functions.IMAGES:
         rows = functions.load(name)
         image = onefunc.Image(name)
         onefunc.attach(image, rows)
-        rng = random.Random(f"parity-{name}")
+        rng = random.Random(f"{a.seed}-{name}")
         grouped = a.per_image // 4
         for state, want in (("own", a.per_image - grouped), ("grouped", grouped)):
-            pool = [r for r in rows if r["state"] == state and 16 <= r["size"] <= a.max_size]
+            pool = [r for r in rows if r["state"] == state and 16 <= r["size"] <= a.max_size
+                    and f"{name}-{r['addr']}" not in known]
             rng.shuffle(pool)
             for row in pool:
                 if not want:
                     break
+                at = int(row["addr"], 16)
+                if a.switches and not onefunc.references(image, image.decode(at, row["size"]), at, at + row["size"])[2]:
+                    continue
                 work = a.work / f"{name}-{row['addr']}"
                 work.mkdir(parents=True, exist_ok=True)
                 try:
@@ -60,7 +65,7 @@ def sample(a):
                     work.rmdir()
                     continue
                 chosen.append({"id": work.name, "addr": row["addr"], "size": row["size"], "state": state,
-                               "symbol": row["symbol"]})
+                               "symbol": row["symbol"], "evidence": row["evidence"], "this": row["this"]})
                 want -= 1
     (a.work / "sample.json").write_text(json.dumps(chosen, indent=1))
     print(len(chosen), "functions")
@@ -100,9 +105,15 @@ def candidate(a):
         work = a.work / f["id"]
         out = work / f"{a.tag}.c"
         out.unlink(missing_ok=True)
-        r = subprocess.run(capped([a.tool, *a.option, "-no-crt", "-max-func", "1", "-entry", f["addr"], "-o", out,
-                                   work / "one.elf"]), capture_output=True, text=True, errors="replace")
-        (work / f"{a.tag}.log").write_text(f"exit {r.returncode}\n" + r.stdout + r.stderr)
+        if a.driver:  # enigma-decompile-one: the text on standard output
+            r = subprocess.run(capped([a.tool, work / "one.elf", f["addr"]]), capture_output=True, text=True, errors="replace")
+            if r.returncode == 0:
+                out.write_text(r.stdout)
+            (work / f"{a.tag}.log").write_text(f"exit {r.returncode}\n" + r.stderr)
+        else:
+            r = subprocess.run(capped([a.tool, *a.option, "-no-crt", "-max-func", "1", "-entry", f["addr"], "-o", out,
+                                       work / "one.elf"]), capture_output=True, text=True, errors="replace")
+            (work / f"{a.tag}.log").write_text(f"exit {r.returncode}\n" + r.stdout + r.stderr)
         return f"exit {r.returncode}" + ("" if out.exists() else ", no output")
     each(a, job)
 
@@ -375,7 +386,11 @@ def main():
     ap.add_argument("--strata", type=Path, help="directory of onefunc.py and DecompileOne.java")
     ap.add_argument("--per-image", type=int, default=67)
     ap.add_argument("--max-size", type=int, default=4096, help="largest function, in bytes of code")
-    ap.add_argument("--tool", type=Path, help="enigma_decompile_full")
+    ap.add_argument("--seed", default="parity", help="another seed draws another sample")
+    ap.add_argument("--exclude", type=Path, action="append", default=[], help="a WORK whose functions are not drawn again")
+    ap.add_argument("--switches", action="store_true", help="draw only functions with a jump table, which are rare")
+    ap.add_argument("--tool", type=Path, help="enigma_decompile_full, or enigma-decompile-one with --driver")
+    ap.add_argument("--driver", action="store_true", help="the tool is enigma-decompile-one")
     ap.add_argument("--option", action="append", default=[], help="one more argument for the tool, as --option=-x")
     ap.add_argument("--tag", default="enigma")
     ap.add_argument("--jobs", type=int, default=4)
