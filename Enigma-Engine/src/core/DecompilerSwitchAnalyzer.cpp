@@ -1,19 +1,20 @@
 #include <ghidra/DecompilerSwitchAnalyzer.h>
+#include <ghidra/DecompInterface.h>
+#include <ghidra/DisassemblyAnalyzer.h>
 #include <ghidra/ProgramDB.h>
 #include <ghidra/FunctionManager.h>
 #include <ghidra/Function.h>
-#include <ghidra/DecompilerAdapter.h>
+#include <ghidra/Instruction.h>
 #include <ghidra/Listing.h>
-#include <ghidra/Memory.h>
-#include <ghidra/MemoryBlock.h>
-#include <ghidra/SymbolTable.h>
 #include <ghidra/SourceType.h>
 #include <ghidra/ReferenceManager.h>
 #include <ghidra/RefType.h>
-#include <ghidra/BookmarkManager.h>
 #include <ghidra/AddressSet.h>
 #include <ghidra/Msg.h>
+#include <algorithm>
+#include <set>
 #include <string>
+#include <vector>
 
 namespace ghidra {
 
@@ -21,90 +22,63 @@ DecompilerSwitchAnalyzer::DecompilerSwitchAnalyzer()
     : AbstractAnalyzer("Decompiler Switch Analysis",
                        "Uses the decompiler to resolve indirect jumps and jump tables.",
                        AnalyzerType::INSTRUCTION_ANALYZER) {
-    setPriority(AnalysisPriority::FUNCTION_ANALYSIS);
+    // The code behind a jump table exists only after this pass, so it comes
+    // before the analyzers that read instructions.
+    setPriority(AnalysisPriority::DISASSEMBLY);
     setDefaultEnablement(true);
     setSupportsOneTimeAnalysis(true);
 }
 
 bool DecompilerSwitchAnalyzer::canAnalyze(Program* program) const {
-    return program != nullptr && program->getLanguage() != nullptr && program->getLanguage()->supportsPcode();
+    return program != nullptr;
 }
 
 bool DecompilerSwitchAnalyzer::added(Program* program, const AddressSetView& set, TaskMonitor* monitor, MessageLog& log) {
     if (!program) return false;
-
-    auto* funcMgr = program->getFunctionManager();
-    if (!funcMgr) return false;
-
-    // Create the C++ Decompiler Adapter
-    auto adapter = createDecompilerAdapter();
-    auto* programDB = dynamic_cast<ProgramDB*>(program);
-    if (!adapter || !programDB || !adapter->initialize(programDB)) {
-        log.append("DecompilerSwitchAnalyzer: Failed to initialize decompiler adapter.");
-        return false;
-    }
-
-    Memory* memory = program->getMemory();
-    SymbolTable* symTable = program->getSymbolTable();
+    FunctionManager* funcMgr = program->getFunctionManager();
     ReferenceManager* refMgr = program->getReferenceManager();
-    if (!memory || !symTable) return true;
+    Listing* listing = program->getListing();
+    if (!funcMgr || !refMgr || !listing) return false;
 
-    auto iter = funcMgr->getFunctions(true);
-    while (iter.hasNext()) {
-        auto* func = iter.next();
-        if (monitor && monitor->isCancelled()) break;
+    // Code behind one table can hold the next switch: repeat while new ones appear.
+    std::set<Address> seen;
+    int tables = 0;
+    for (int round = 0; round < 8; ++round) {
+        std::set<Address> entries;
+        for (Instruction* instr : listing->getInstructions(set)) {
+            FlowType* flow = instr ? instr->getFlowType() : nullptr;
+            if (!flow || !flow->isJump() || !flow->isComputed() || !seen.insert(instr->getAddress()).second)
+                continue;
+            if (Function* func = funcMgr->getFunctionContaining(instr->getAddress()))
+                entries.insert(func->getEntryPoint());
+        }
+        if (entries.empty()) break;
 
-        std::vector<PcodeOutput> pcodeRes;
-        adapter->generatePcode(func, pcodeRes);
-
-        for (const auto& op : pcodeRes) {
-            if (op.mnemonic != "BRANCHIND") continue;
-
-            // The address input to BRANCHIND is the indirect jump target
-            if (op.inputs.empty()) continue;
-            uint64_t tableAddr = std::stoull(op.inputs[0], nullptr, 16);
-
-            const AddressSpace* constSpace = program->getAddressFactory()->getDefaultAddressSpace();
-            AddressSpace* space = const_cast<AddressSpace*>(constSpace);
-            Address tableStart(space, static_cast<int64_t>(tableAddr));
-
-            if (!memory->getBlock(tableStart)) continue;
-
-            // Read potential table entries (4-byte entries is the common case)
-            uint8_t buf[256];
-            int read = memory->getBlock(tableStart)->getBytes(tableStart, buf, 256);
-            if (read <= 0) continue;
-
-            int entrySize = 4; // Default assumption for switch tables
-            int entryCount = read / entrySize;
-            int createdLabels = 0;
-
-            for (int i = 0; i < entryCount && i < 64; ++i) {
-                uint64_t entryVal = 0;
-                int byteOff = i * entrySize;
-                for (int j = 0; j < entrySize; ++j) {
-                    entryVal |= static_cast<uint64_t>(buf[byteOff + j]) << (j * 8);
-                }
-
-                Address targetAddr(space, static_cast<int64_t>(entryVal));
-                if (!memory->getBlock(targetAddr)) continue;
-                if (program->getListing()->isUndefined(targetAddr)) continue;
-
-                std::string label = func->getName() + "_switch_" + std::to_string(i);
-                symTable->createLabel(targetAddr, label, SourceType::ANALYSIS);
-                refMgr->addMemoryReference(func->getEntryPoint(), targetAddr,
-                                           &RefTypes::DATA, SourceType::ANALYSIS, -1);
-                ++createdLabels;
-            }
-
-            if (createdLabels > 0) {
-                program->getBookmarkManager()->setBookmark(
-                    func->getEntryPoint(), "ANALYSIS",
-                    "Decompiler switch table: " + std::to_string(createdLabels) + " cases");
+        DecompInterface decompiler;
+        if (!decompiler.openProgram(program, false)) {
+            log.append(getName(), "DecompInterface did not open the program");
+            return false;
+        }
+        std::vector<uint64_t> targets;
+        for (const Address& entry : entries) {
+            if (monitor && monitor->isCancelled()) return true;
+            for (const auto& table : decompiler.decompileFunction(entry, monitor).jumpTables) {
+                Address from(entry.getAddressSpace(), static_cast<int64_t>(table.first));
+                std::set<uint64_t> cases(table.second.begin(), table.second.end());
+                for (uint64_t to : cases)
+                    refMgr->addMemoryReference(from, Address(entry.getAddressSpace(), static_cast<int64_t>(to)),
+                                               &RefTypes::COMPUTED_JUMP, SourceType::ANALYSIS, -1);
+                targets.insert(targets.end(), cases.begin(), cases.end());
+                ++tables;
             }
         }
+        if (targets.empty()) break;
+        DisassemblyAnalyzer disassembly;
+        disassembly.follow(std::move(targets));
+        disassembly.added(program, set, monitor, log);
     }
 
+    Msg::info(getName(), "recovered " + std::to_string(tables) + " jump tables");
     return true;
 }
 

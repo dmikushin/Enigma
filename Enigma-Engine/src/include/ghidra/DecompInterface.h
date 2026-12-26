@@ -40,6 +40,8 @@ public:
     std::vector<uint64_t> lineAddresses;
     std::vector<std::pair<uint64_t, uint64_t>> opAddresses;
     std::vector<DecompiledCall> calls;
+    /// Recovered switches: address of the indirect jump, addresses it can reach
+    std::vector<std::pair<uint64_t, std::vector<uint64_t>>> jumpTables;
     int callCount;
 
     DecompileResults();

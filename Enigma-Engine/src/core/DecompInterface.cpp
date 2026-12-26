@@ -463,6 +463,14 @@ struct DecompInterface::Impl {
         }
         results.callCount = static_cast<int>(results.calls.size());
 
+        for (ghidra_decompiler::int4 i = 0; i < fd->numJumpTables(); ++i) {
+            const ghidra_decompiler::JumpTable* table = fd->getJumpTable(i);
+            std::vector<uint64_t> targets;
+            for (ghidra_decompiler::int4 j = 0; j < table->numEntries(); ++j)
+                targets.push_back(table->getAddressByIndex(j).getOffset());
+            results.jumpTables.emplace_back(table->getOpAddress().getOffset(), std::move(targets));
+        }
+
         const ghidra_decompiler::BlockGraph& blockGraph = fd->getBasicBlocks();
         for (ghidra_decompiler::int4 i = 0; i < blockGraph.getSize(); ++i) {
             ghidra_decompiler::FlowBlock* fb = blockGraph.getBlock(i);
