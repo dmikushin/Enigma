@@ -364,6 +364,44 @@ static void testManyBlocks() {
          created == n && mem.removeBlock(mem.getBlock(at(5))) && !mem.getBlock(at(5)) && mem.getBlock(at(6)));
 }
 
+// 4000 symbols of one 100000-byte name in a 200 KB file.
+static void testLongNames() {
+    const size_t count = 4000, length = 100000;
+    const size_t strings = 64, symbols = strings + length, headers = symbols + 24 * count;
+    std::vector<uint8_t> b(headers + 3 * 64, 0);
+    std::memcpy(b.data(), "\x7f" "ELF\x02\x01\x01", 7);
+    put(b, 0x10, 2, 2);
+    put(b, 0x12, 0x3E, 2);
+    put(b, 0x28, headers, 8);
+    put(b, 0x3A, 64, 2);
+    put(b, 0x3C, 3, 2);
+    std::fill_n(b.begin() + strings + 1, length - 2, 'A');
+    for (size_t i = 0; i < count; ++i) {
+        put(b, symbols + 24 * i, 1, 4);
+        b[symbols + 24 * i + 4] = 0x12;
+        put(b, symbols + 24 * i + 6, 1, 2);
+        put(b, symbols + 24 * i + 8, 0x1000 + i, 8);
+    }
+    auto shdr = [&](int i, uint32_t type, size_t off, size_t size, uint32_t link) {
+        const size_t o = headers + 64 * static_cast<size_t>(i);
+        put(b, o + 4, type, 4); put(b, o + 24, off, 8); put(b, o + 32, size, 8);
+        put(b, o + 40, link, 4);
+    };
+    shdr(1, 2, symbols, 24 * count, 2);
+    shdr(2, 3, strings, length, 0);
+    auto bytes = [](const BinaryLoader& l) {
+        size_t total = 0;
+        for (const auto& s : l.getSymbols()) total += s.name.size();
+        return total;
+    };
+    auto l = load(b, "elf_long_names.tmp");
+    TEST("shared long names do not multiply the file", bytes(*l) >= length - 2 && bytes(*l) <= 5 * b.size() + (1 << 20));
+
+    std::fill_n(b.begin() + strings + 1, length - 2, 0);
+    b[strings + 1] = 'f';
+    TEST("shared short names are all kept", load(b, "elf_short_names.tmp")->getSymbols().size() == count);
+}
+
 int main() {
     std::cout << "=== ELF Image Base Tests ===\n";
     const auto pieImage = buildELF(0, 3, 0x388);
@@ -382,6 +420,7 @@ int main() {
     testSymtabWrap();
     testHeaderBlock();
     testManyBlocks();
+    testLongNames();
 
     auto exec = load(buildELF(0x400000, 2, 0x400388), "elf_base_exec.tmp");
     checkImage("EXEC", *exec, 0x400000);

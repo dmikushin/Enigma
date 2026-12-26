@@ -117,6 +117,7 @@ public:
         rawData_.resize(fileSize_);
         file.read(reinterpret_cast<char*>(rawData_.data()), fileSize_);
         file.close();
+        resetNameBudget();
 
         if (rawData_.size() < 64) return false;
         if (rawData_[0] == 'M' && rawData_[1] == 'Z') {
@@ -1287,7 +1288,7 @@ private:
                     uint64_t hintNameOffset = rvaToFileOffset(hintNameRVA);
                     if (isValidFileOffset(hintNameOffset) && hintNameOffset + 2 < rawData_.size()) {
                         std::string funcName = readStringAtRVA(hintNameRVA + 2);
-                        if (!funcName.empty()) {
+                        if (!funcName.empty() && spendNameBytes(libName.size())) {
                             ImportInfo imp{};
                             imp.libraryName = libName;
                             imp.functionName = funcName;
@@ -1341,7 +1342,7 @@ private:
                     uint64_t hintNameOffset = rvaToFileOffset(hintNameRVA);
                     if (isValidFileOffset(hintNameOffset) && hintNameOffset + 2 < rawData_.size()) {
                         std::string funcName = readStringAtRVA(hintNameRVA + 2);
-                        if (!funcName.empty()) {
+                        if (!funcName.empty() && spendNameBytes(libName.size())) {
                             ImportInfo imp{};
                             imp.libraryName = libName;
                             imp.functionName = funcName;
@@ -2906,6 +2907,7 @@ private:
                                  rawData_.begin() + static_cast<size_t>(endOff));
         std::vector<uint8_t> saved = std::move(rawData_);
         rawData_ = std::move(sub);
+        resetNameBudget();
 
         sections_.clear();
         symbols_.clear();
@@ -4190,12 +4192,25 @@ private:
         uint64_t offset = rvaToFileOffset(rva);
         if (!isValidFileOffset(offset)) return "";
 
-        const char* str = reinterpret_cast<const char*>(rawData_.data() + offset);
-        size_t maxLen = rawData_.size() - offset;
-        size_t len = 0;
-        while (len < maxLen && str[len] != '\0') len++;
+        return readStringAtOffset(offset);
+    }
 
-        return std::string(str, len);
+    // Any number of symbols, relocations and imports may share one name, and
+    // each keeps a copy. Bound the copies by the file size: a table entry costs
+    // about 24 bytes, so a sound file stays far below the limit. Beyond it names
+    // read as empty, and their entries are dropped.
+    void resetNameBudget() { nameBudget_ = 4 * uint64_t{rawData_.size()} + (1 << 20); }
+
+    bool spendNameBytes(uint64_t length) const {
+        const uint64_t cost = length + 24;
+        if (cost > nameBudget_) {
+            if (nameBudget_ != 0)
+                Msg::warn("BinaryLoader", "Names exceed the limit for a file of this size; ignoring the rest");
+            nameBudget_ = 0;
+            return false;
+        }
+        nameBudget_ -= cost;
+        return true;
     }
 
     // Bounded NUL-terminated string read from a raw file offset.
@@ -4203,12 +4218,13 @@ private:
     std::string readStringAtOffset(uint64_t offset) const {
         if (offset >= rawData_.size()) return "";
         const char* str = reinterpret_cast<const char*>(rawData_.data() + offset);
-        size_t maxLen = rawData_.size() - static_cast<size_t>(offset);
+        size_t maxLen = std::min<uint64_t>(rawData_.size() - static_cast<size_t>(offset), nameBudget_);
         size_t len = 0;
         while (len < maxLen && str[len] != '\0') len++;
-        return std::string(str, len);
+        return spendNameBytes(len) ? std::string(str, len) : std::string();
     }
 
+    mutable uint64_t nameBudget_ = 0;
     std::string formatName_;
     std::string arch_;
     int bitness_ = 32;

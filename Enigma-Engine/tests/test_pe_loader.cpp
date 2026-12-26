@@ -279,6 +279,39 @@ static void testBounds() {
     const size_t imports = loader->getImports().size();
     TEST("shared thunk arrays do not multiply the imports",
          loaded && imports >= 3000 && imports <= b.size() / 4);
+
+    // One 40000-byte library name, copied into each of 3000 imports.
+    auto nameBytes = [&](const std::vector<uint8_t>& image) {
+        std::ofstream("pe_names.tmp", std::ios::binary).write(reinterpret_cast<const char*>(image.data()),
+                                                              static_cast<std::streamsize>(image.size()));
+        auto l = createLoader();
+        size_t bytes = l->load("pe_names.tmp") ? 0 : SIZE_MAX;
+        std::remove("pe_names.tmp");
+        for (const auto& i : l->getImports()) bytes += i.libraryName.size() + i.functionName.size();
+        for (const auto& e : l->getExports()) bytes += e.name.size() + e.dllName.size() + e.forwarderString.size();
+        return bytes;
+    };
+    std::memset(b.data() + 0x200, 0, 0x14000);
+    putU32(b, 0x200, 0x15000);
+    putU32(b, 0x200 + 12, 0x2000);
+    putU32(b, 0x200 + 16, 0x15000);
+    std::memset(b.data() + 0x1200, 'L', 40000);
+    const size_t nameLimit = 5 * b.size() + (1 << 20);
+    size_t names = nameBytes(b);
+    TEST("a long library name does not multiply the file", names >= 40000 && names <= nameLimit);
+
+    // 3000 exports of one 40000-byte name.
+    putU32(b, 0xD0, 0);
+    putU32(b, 0xC8, 0x1000);
+    std::memset(b.data() + 0x200, 0, 40);
+    putU32(b, 0x20C, 0x2000);            // DLL name
+    putU32(b, 0x218, 3000);              // NumberOfNames
+    putU32(b, 0x21C, 0x15000);           // functions
+    putU32(b, 0x220, 0xF000);            // names
+    putU32(b, 0x224, 0x1D800);           // ordinals, all 0
+    for (uint32_t i = 0; i < 3000; ++i) putU32(b, 0xE200 + 4 * i, 0x2000);
+    names = nameBytes(b);
+    TEST("a long export name does not multiply the file", names >= 40000 && names <= nameLimit);
 }
 
 int main() {
