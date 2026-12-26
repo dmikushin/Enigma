@@ -17,6 +17,10 @@
 ///   • Works best with typical MSVC / MinGW CRT startup patterns.
 
 #include <ghidra/MainRecognitionAnalyzer.h>
+#include <ghidra/DisassemblyAnalyzer.h>
+#include <ghidra/FunctionBodyFinalizer.h>
+#include <ghidra/Memory.h>
+#include <ghidra/MemoryBlock.h>
 #include <ghidra/Program.h>
 #include <ghidra/FunctionManager.h>
 #include <ghidra/Function.h>
@@ -41,6 +45,8 @@
 #include <map>
 #include <string>
 #include <algorithm>
+#include <cctype>
+#include <vector>
 
 namespace ghidra {
 
@@ -291,6 +297,88 @@ static bool matchesCrtPrefix(const std::string& name) {
 }
 
 // -----------------------------------------------------------------------
+// Helper: does the name belong to the C runtime's startup code? A leading
+// underscore alone proves nothing: user functions have it too.
+// -----------------------------------------------------------------------
+static bool isStartupName(const std::string& name) {
+    static const std::unordered_set<std::string> kNames = {
+        "_start", "_start_c", "__libc_start_main", "__libc_start_call_main",
+        "mainCRTStartup", "wmainCRTStartup", "WinMainCRTStartup", "wWinMainCRTStartup",
+        "__tmainCRTStartup", "__getmainargs", "__wgetmainargs", "__set_app_type",
+        "_initterm", "_initterm_e",
+    };
+    return kNames.count(name) != 0 || matchesCrtPrefix(name);
+}
+
+// -----------------------------------------------------------------------
+// Helper: main() of an x86-64 ELF program. The startup code of glibc and musl
+// ends in __libc_start_main(main, argc, argv, init, fini, rtld_fini): the entry
+// point, or a function it calls, sets all six argument registers and then calls or
+// jumps, with the address of code in the first. Returns 0 if there is no such call.
+// -----------------------------------------------------------------------
+static uint64_t findMainOfLibcStart(Program* program, uint64_t entry) {
+    if (program->getExecutableFormat() != "ELF" ||
+        program->getLanguageID().getIdAsString().rfind("x86:LE:64", 0) != 0)
+        return 0;
+    Listing* listing = program->getListing();
+    auto* space = const_cast<AddressSpace*>(program->getAddressFactory()->getDefaultAddressSpace());
+    static const std::map<std::string, int> kArguments = {
+        {"rdi", 0}, {"edi", 0}, {"rsi", 1}, {"esi", 1}, {"rdx", 2}, {"edx", 2},
+        {"rcx", 3}, {"ecx", 3}, {"r8", 4},  {"r8d", 4}, {"r9", 5},  {"r9d", 5}};
+    auto lower = [](std::string text) {
+        text.erase(0, text.find_first_not_of(' '));  // the listing keeps the space after a comma
+        for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return text;
+    };
+
+    std::vector<uint64_t> starts{entry};
+    for (size_t s = 0; s < starts.size(); ++s) {
+        unsigned set = 0;
+        uint64_t first = 0;
+        Address at(space, static_cast<int64_t>(starts[s]));
+        for (int n = 0; n < 40; ++n) {
+            Instruction* inst = listing->getInstructionAt(at);
+            if (!inst) break;
+            Address next = at.add(inst->getLength());
+            FlowType* flow = inst->getFlowType();
+            if (flow && (flow->isCall() || flow->isJump())) {
+                MemoryBlock* block = first ? program->getMemory()->getBlock(Address(space, static_cast<int64_t>(first))) : nullptr;
+                if (set == 0x3f && block && block->isExecute()) return first;
+                if (s == 0 && flow->isCall())
+                    for (Reference* ref : program->getReferenceManager()->getReferencesFrom(at))
+                        if (ref->getReferenceType() && ref->getReferenceType()->isCall())
+                            starts.push_back(static_cast<uint64_t>(ref->getToAddress().getOffset()));
+                if (flow->isJump() || !flow->hasFallthrough()) break;
+                set = 0;  // the call may change all of them
+                first = 0;
+            } else {
+                auto argument = kArguments.find(lower(inst->getOperandRefString(0)));
+                std::string mnemonic = lower(inst->getMnemonicString());
+                bool writes = mnemonic == "mov" || mnemonic == "lea" || mnemonic == "xor" || mnemonic == "pop";
+                if (writes && argument != kArguments.end()) set |= 1u << argument->second;
+                if (argument != kArguments.end() && argument->second == 0) {
+                    first = 0;
+                    std::string source = lower(inst->getOperandRefString(1));
+                    bool relative = source.find("rip") != std::string::npos;
+                    size_t digits = source.find("0x");
+                    if (digits != std::string::npos && (mnemonic == "mov" ? digits == 0 : mnemonic == "lea" &&
+                        (relative || source.find("[0x") != std::string::npos))) {
+                        first = std::stoull(source.substr(digits), nullptr, 16);
+                        if (relative) {
+                            bool negative = source.find('-') != std::string::npos;
+                            first = static_cast<uint64_t>(next.getOffset()) + (negative ? 0 - first : first);
+                        }
+                    }
+                }
+            }
+            if (flow && !flow->hasFallthrough()) break;
+            at = next;
+        }
+    }
+    return 0;
+}
+
+// -----------------------------------------------------------------------
 // Helper: is this a generic auto-generated name (sub_… or FUN_…)?
 // -----------------------------------------------------------------------
 static bool isAutoName(const std::string& n) {
@@ -311,8 +399,8 @@ bool MainRecognitionAnalyzer::canAnalyze(Program* program) const {
 }
 
 bool MainRecognitionAnalyzer::added(Program* program,
-                                    const AddressSetView& /*set*/,
-                                    TaskMonitor* /*monitor*/,
+                                    const AddressSetView& set,
+                                    TaskMonitor* monitor,
                                     MessageLog& log) {
     if (!program) return false;
 
@@ -381,65 +469,53 @@ bool MainRecognitionAnalyzer::added(Program* program,
     std::map<uint64_t, float> mainCandidates;
     std::set<uint64_t> classifiedCrt;
 
-    // Classify functions as CRT if:
-    // 1. They have an underscore name (_*, __*), OR
-    // 2. Any callee is a known CRT startup API (e.g. __getmainargs).
-    const std::set<std::string> kCrtApiNames = {
-        "__getmainargs", "__wgetmainargs", "_initterm", "_initterm_e",
-        "main", "WinMain", "wmain", "wWinMain"
-    };
+    // A function belongs to the startup code if its name says so, or if it calls a
+    // function that only startup code calls.
     for (size_t ci = 0; ci < crtGraphCallers.size(); ++ci) {
-        uint64_t addr = crtGraphCallers[ci];
-        auto nit = addrToNameSafe.find(addr);
-        if (nit != addrToNameSafe.end() && !nit->second.empty() && nit->second[0] == '_') {
-            classifiedCrt.insert(addr);
-            continue;
-        }
         for (uint64_t callee : crtGraphCallees[ci]) {
             auto cn = addrToNameSafe.find(callee);
             if (cn == addrToNameSafe.end()) continue;
-            if (kCrtApiNames.count(cn->second)) {
-                classifiedCrt.insert(addr);
+            static const std::set<std::string> kCalledByStartup = {
+                "__getmainargs", "__wgetmainargs", "_initterm", "_initterm_e",
+                "main", "WinMain", "wmain", "wWinMain"};
+            if (kCalledByStartup.count(cn->second)) {
+                classifiedCrt.insert(crtGraphCallers[ci]);
                 break;
             }
         }
     }
-    // Also classify underscore-named addrToNameSafe entries not in the graph
-    for (auto& kv : addrToNameSafe) {
-        if (!kv.second.empty() && kv.second[0] == '_')
-            classifiedCrt.insert(kv.first);
-    }
-    // Find direct callees of entry point as main candidates, if the entry point
-    // belongs to a C runtime: it or a function it calls is classified as such. In a
-    // program linked without one the entry point calls ordinary functions.
-    if (entryPoint != 0) {
-        auto eit = graphAddrToIndex.find(entryPoint);
-        bool startup = classifiedCrt.count(entryPoint) != 0;
-        if (eit != graphAddrToIndex.end()) {
-            for (uint64_t callee : crtGraphCallees[eit->second])
-                startup = startup || classifiedCrt.count(callee) != 0;
-        }
-        if (startup && eit != graphAddrToIndex.end()) {
-            for (uint64_t callee : crtGraphCallees[eit->second]) {
-                if (callee == 0 || classifiedCrt.count(callee)) continue;
-                float conf = 0.80f;
-                auto nit = addrToNameSafe.find(callee);
-                bool anon = (nit == addrToNameSafe.end() || isAutoName(nit->second));
-                if (anon) conf += 0.10f;
-                mainCandidates[callee] = conf;
-            }
-        }
-    }
+    for (auto& kv : addrToNameSafe)
+        if (isStartupName(kv.second)) classifiedCrt.insert(kv.first);
 
-    // Also check non-CRT callees of other CRT functions.
-    for (size_t ci = 0; ci < crtGraphCallers.size(); ++ci) {
-        if (!classifiedCrt.count(crtGraphCallers[ci])) continue;
-        for (uint64_t callee : crtGraphCallees[ci]) {
-            if (callee == 0 || classifiedCrt.count(callee)) continue;
-            if (mainCandidates.count(callee)) continue;
-            float conf = 0.70f;
-            mainCandidates[callee] = conf;
-        }
+    const uint64_t libcMain = findMainOfLibcStart(program, entryPoint);
+    if (libcMain != 0) {
+        mainCandidates[libcMain] = 1.0f;
+    } else if (entryPoint != 0) {
+        // Candidates are the callees of the startup functions among the entry point and
+        // the functions it calls. A program linked without a C runtime has none. The
+        // entry point itself counts as one if it calls one.
+        auto calleesOf = [&](uint64_t address) {
+            auto it = graphAddrToIndex.find(address);
+            return it == graphAddrToIndex.end() ? std::vector<uint64_t>() : crtGraphCallees[it->second];
+        };
+        const std::vector<uint64_t> fromEntry = calleesOf(entryPoint);
+        for (uint64_t callee : fromEntry)
+            if (classifiedCrt.count(callee)) classifiedCrt.insert(entryPoint);
+        auto addCallees = [&](uint64_t caller, float conf) {
+            if (!classifiedCrt.count(caller)) return;
+            for (uint64_t callee : calleesOf(caller)) {
+                if (callee == 0 || classifiedCrt.count(callee)) continue;
+                // A function with another name of its own is not main().
+                auto nit = addrToNameSafe.find(callee);
+                bool anon = nit == addrToNameSafe.end() || isAutoName(nit->second);
+                if (!anon && nit->second != "main" && nit->second != "wmain" &&
+                    nit->second != "WinMain" && nit->second != "wWinMain")
+                    continue;
+                mainCandidates.emplace(callee, conf);
+            }
+        };
+        addCallees(entryPoint, 0.90f);
+        for (uint64_t callee : fromEntry) addCallees(callee, 0.70f);
     }
 
     if (mainCandidates.empty()) {
@@ -540,6 +616,17 @@ bool MainRecognitionAnalyzer::added(Program* program,
     Function* mainFunc = funcMgr->getFunctionAt(
         Address(const_cast<AddressSpace*>(program->getAddressFactory()->getDefaultAddressSpace()),
                 static_cast<int64_t>(bestAddr)));
+
+    if (!mainFunc && libcMain != 0) {
+        // Only the startup code names this address, as data, so nothing was disassembled there.
+        Address entry(const_cast<AddressSpace*>(program->getAddressFactory()->getDefaultAddressSpace()),
+                      static_cast<int64_t>(libcMain));
+        mainFunc = funcMgr->createFunction("", entry, AddressSet(entry, entry), SourceType::ANALYSIS);
+        DisassemblyAnalyzer disassembly;
+        disassembly.follow({libcMain});
+        disassembly.added(program, set, monitor, log);
+        FunctionBodyFinalizer().added(program, set, monitor, log);
+    }
 
     NamingService naming(program);
 

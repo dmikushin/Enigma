@@ -20,7 +20,7 @@ void entry()
   local_8 = func_0x4038c7;
   puVar4 = (undefined8 *)&local_0x8;
   ppcVar5 = &local_8;
-  pcVar9 = (code *)0x4042ea;
+  pcVar9 = main;
   do {
     *(long *)((long)ppcVar5 + -8) = unaff_R13;
     *(long *)((long)ppcVar5 + -0x10) = lVar6;
