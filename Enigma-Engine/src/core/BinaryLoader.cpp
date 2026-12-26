@@ -1578,7 +1578,7 @@ private:
             uint32_t numSymbols = symSize / entSize;
             for (uint32_t j = 0; j < numSymbols; j++) {
                 uint32_t symOff = symOffset + j * entSize;
-                if (symOff + 16 > rawData_.size()) break;
+                if (symOff > rawData_.size() - 16) break; // load() needs 64 bytes
 
                 uint32_t nameIdx = elf32(symOff);
                 uint32_t value = elf32(symOff + 4);
@@ -1639,7 +1639,7 @@ private:
             uint64_t numSymbols = symSize / entSize;
             for (uint64_t j = 0; j < numSymbols; j++) {
                 uint64_t symOff = symOffset + j * entSize;
-                if (symOff + 24 > rawData_.size()) break;
+                if (symOff > rawData_.size() - 24) break; // load() needs 64 bytes
 
                 uint32_t nameIdx = elf32(symOff);
                 uint8_t info = rawData_[symOff + 4];
