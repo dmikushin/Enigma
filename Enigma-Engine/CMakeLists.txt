@@ -289,6 +289,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_test(NAME enigma_test_elf_ub COMMAND enigma_test_elf_ub)
 endif()
 
+# The Mach-O loader on malformed files, with the same traps
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_executable(enigma_test_loader_bounds tests/test_loader_bounds.cpp src/core/BinaryLoader.cpp)
+    target_compile_options(enigma_test_loader_bounds PRIVATE
+        -fsanitize=alignment,shift,signed-integer-overflow -fsanitize-undefined-trap-on-error)
+    target_link_libraries(enigma_test_loader_bounds PRIVATE enigma_engine)
+    add_test(NAME enigma_test_loader_bounds COMMAND enigma_test_loader_bounds)
+endif()
+
 add_executable(enigma_test_loader tests/test_loader.cpp)
 target_link_libraries(enigma_test_loader PRIVATE enigma_engine)
 target_compile_definitions(enigma_test_loader PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
