@@ -1,8 +1,7 @@
-void __stdcall entry()
-
+void entry()
 {
-  do {
-                    /* WARNING: Do nothing block with infinite loop */
-  } while( true );
+    do {
+                    
+    } while( true );
 }
 

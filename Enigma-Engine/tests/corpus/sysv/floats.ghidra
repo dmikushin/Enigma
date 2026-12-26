@@ -1,0 +1,3 @@
+double floats(double param_1,float param_2,double param_3,int param_4);
+float one_float(float param_1,float param_2);
+double int_between(double param_1,double param_2,long param_3);

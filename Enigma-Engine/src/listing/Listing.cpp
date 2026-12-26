@@ -16,6 +16,7 @@
 #include <ghidra/CodeUnit.h>
 #include <ghidra/AddressSetView.h>
 #include <algorithm>
+#include <memory>
 
 namespace ghidra {
 
@@ -164,6 +165,25 @@ size_t Listing::getDataCount() const { return data_.size(); }
 
 std::vector<Instruction*> Listing::getInstructions(const AddressSetView& set) const {
     std::vector<Instruction*> result;
+    // A function body is far smaller than the program: probe its addresses
+    // instead of testing every instruction, or per-function callers become
+    // quadratic in the size of the program.
+    if (static_cast<uint64_t>(set.getNumAddresses()) < instructions_.size()) {
+        std::unique_ptr<AddressRangeIterator> ranges(set.getAddressRanges());
+        while (ranges && ranges->hasNext()) {
+            const AddressRange& range = ranges->next();
+            uint64_t offset = static_cast<uint64_t>(range.getMinAddress().getOffset());
+            uint64_t last = static_cast<uint64_t>(range.getMaxAddress().getOffset());
+            for (;; ++offset) {
+                auto it = instructions_.find(offset);
+                if (it != instructions_.end() && it->second &&
+                    set.contains(it->second->getAddress()))
+                    result.push_back(it->second);
+                if (offset == last) break;
+            }
+        }
+        return result;
+    }
     for (const auto& pair : instructions_) {
         if (pair.second && set.contains(pair.second->getAddress())) {
             result.push_back(pair.second);

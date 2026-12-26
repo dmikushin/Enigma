@@ -1,15 +1,14 @@
-undefined8 __stdcall entry(undefined8 param_1, undefined8 param_2)
-
+uint64_t entry(uint64_t param_1, uint64_t param_2)
 {
-  undefined1 auVar1 [16];
-  undefined4 in_XMM1_Dc;
-  undefined4 in_XMM1_Dd;
-  undefined1 in_XMM3 [16];
-  undefined4 local_28;
-  auVar1._8_4_ = in_XMM1_Dc;
-  auVar1._0_8_ = param_2;
-  auVar1._12_4_ = in_XMM1_Dd;
-  vsubps_avx(auVar1,in_XMM3);
-  return local_28 << 0x20 | local_28;
+    uint8_t v_1 [16];
+    uint32_t arg_xmm1_dc;
+    uint32_t arg_xmm1_dd;
+    uint8_t arg_xmm3 [16];
+    uint32_t local_0x28;
+    v_1._8_4_ = arg_xmm1_dc;
+    v_1._0_8_ = param_2;
+    v_1._12_4_ = arg_xmm1_dd;
+    vsubps_avx(v_1,arg_xmm3);
+    return local_0x28 << 0x20 | local_0x28;
 }
 

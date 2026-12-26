@@ -1,6 +1,5 @@
-undefined8 __stdcall entry()
-
+uint64_t entry()
 {
-  return 0x2f;
+    return 0x2f;
 }
 

@@ -1,35 +1,33 @@
-ulong __cdecl _start()
-
+uint64_t _start()
 {
-  long *plVar1;
-  ulong uVar2;
-  long lVar3;
-  long lVar4;
-  lRam0000000000220230 = fib(10);
-  lVar4 = 0;
-  lVar3 = 0;
-  do {
-    plVar1 = (long *)(lVar4 + 0x2201f0);
-    lVar4 = lVar4 + 8;
-    lVar3 = *plVar1 + lVar3;
-  } while (lVar4 != 0x40);
-  uVar2 = lVar3 + lRam0000000000220230;
-  if (uVar2 < 0x3e9) {
-    uVar2 = 1000;
-  }
-  return uVar2;
+    int64_t *v_1;
+    uint64_t v_2;
+    int64_t v_3;
+    int64_t v_4;
+    ptr_0x220230 = fib(10);
+    v_4 = 0;
+    v_3 = 0;
+    do {
+        v_1 = (int64_t *)(v_4 + 0x2201f0);
+        v_4 += 8;
+        v_3 = *v_1 + v_3;
+    } while (v_4 != 0x40);
+    v_2 = v_3 + ptr_0x220230;
+    if (v_2 < 0x3e9) {
+        v_2 = 1000;
+    }
+    return v_2;
 }
 
-long __cdecl fib(ulong param_1)
-
+int64_t fib(uint64_t param_1)
 {
-  long lVar1;
-  long lVar2;
-  lVar2 = 0;
-  for (; 1 < param_1; param_1 = param_1 - 2) {
-    lVar1 = fib(param_1 - 1);
-    lVar2 = lVar2 + lVar1;
-  }
-  return param_1 + lVar2;
+    int64_t v_1;
+    int64_t v_2;
+    v_2 = 0;
+    for (; 1 < param_1; param_1 -= 2) {
+        v_1 = fib(param_1 - 1);
+        v_2 += v_1;
+    }
+    return param_1 + v_2;
 }
 

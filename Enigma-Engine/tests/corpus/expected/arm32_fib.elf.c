@@ -1,29 +1,26 @@
-void __stdcall _start()
-
+void _start()
 {
-  sum();
-  fib(10);
-  do {
-                    /* WARNING: Do nothing block with infinite loop */
-  } while( true );
+    sum();
+    fib(10);
+    do {
+                    
+    } while( true );
 }
 
-undefined4 __stdcall sum()
-
+uint32_t sum()
 {
-  return 0x6f;
+    return 0x6f;
 }
 
-int __stdcall fib(uint param_1)
-
+int32_t fib(uint32_t param_1)
 {
-  int iVar1;
-  int iVar2;
-  iVar2 = 0;
-  for (; 1 < param_1; param_1 = param_1 - 2) {
-    iVar1 = fib(param_1 - 1);
-    iVar2 = iVar2 + iVar1;
-  }
-  return param_1 + iVar2;
+    int32_t v_1;
+    int32_t v_2;
+    v_2 = 0;
+    for (; 1 < param_1; param_1 -= 2) {
+        v_1 = fib(param_1 - 1);
+        v_2 += v_1;
+    }
+    return param_1 + v_2;
 }
 

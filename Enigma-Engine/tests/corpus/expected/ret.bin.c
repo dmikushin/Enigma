@@ -1,6 +1,5 @@
-void __stdcall entry()
-
+void entry()
 {
-  return;
+    return;
 }
 

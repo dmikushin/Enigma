@@ -638,9 +638,15 @@ int main(int argc, char** argv) {
             // ProgramDB keeps its own ProgramAddressFactory, so the manual
             // spaces above are unaffected; only Program::language_ is used.
             try {
+                // langId is what the decompiler core takes: a language ID
+                // plus an optional fifth field, the compiler spec. The
+                // provider knows languages only, by their four-field ID.
+                std::string languageOnly = langId;
+                if (std::count(languageOnly.begin(), languageOnly.end(), ':') == 4)
+                    languageOnly.erase(languageOnly.rfind(':'));
                 auto* analysisLang = ghidra::SleighLanguageProvider::
                     getSleighLanguageProvider().getLanguage(
-                        ghidra::LanguageID(langId), nullptr);
+                        ghidra::LanguageID(languageOnly), nullptr);
                 if (analysisLang) analysisProgram->setLanguage(analysisLang);
             } catch (const std::exception& e) {
                 if (std::getenv("ENIGMA_DEBUG"))
@@ -813,13 +819,6 @@ int main(int argc, char** argv) {
                 arch->symboltab->setPropertyRange(Varnode::readonly, range);
             }
         }
-
-        // Calling convention models are created with isPrinted=false when set as default.
-        // Enable printing so convention names appear in function declarations.
-        for (auto& mp : arch->protoModels)
-            mp.second->setPrintInDecl(true);
-        if (arch->defaultfp)
-            arch->defaultfp->setPrintInDecl(true);
 
         if (PrintC* pc = dynamic_cast<PrintC*>(arch->print)) {
             // Set symbol provider to decouple identity from presentation
@@ -1644,8 +1643,8 @@ int main(int argc, char** argv) {
                 if (eit->second.find("mainCRTStartup")==0) return "MSVC";
                 if (eit->second=="_start") return "glibc";
             }
-            if (isPE) return "MSVC";
-            return "glibc";
+            if (isPeFormat) return "MSVC";
+            return "unknown";
         };
         const char* detectedRuntime = detectRuntimeEx();
         if (std::getenv("ENIGMA_DEBUG"))

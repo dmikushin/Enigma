@@ -1,14 +1,12 @@
-void __stdcall entry()
-
+void entry()
 {
-  sub_0x100b();
-  return;
+    sub_0x100b();
+    return;
 }
 
-int __stdcall sub_0x100b()
-
+int32_t sub_0x100b()
 {
-  int in_EAX;
-  return in_EAX + 1;
+    int32_t arg_eax;
+    return arg_eax + 1;
 }
 

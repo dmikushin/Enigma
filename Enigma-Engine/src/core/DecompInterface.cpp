@@ -207,12 +207,6 @@ struct DecompInterface::Impl {
         TrackedRegisterSeeder::seed(program, arch.get(),
             [](uint64_t addr) { return addr; });
 
-        // Enable calling convention display
-        for (auto& mp : arch->protoModels)
-            mp.second->setPrintInDecl(true);
-        if (arch->defaultfp)
-            arch->defaultfp->setPrintInDecl(true);
-
         // Build symbol map from Program functions and register them
         FunctionManager* fm = program->getFunctionManager();
         if (fm) {

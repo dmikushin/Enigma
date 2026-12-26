@@ -1,6 +1,5 @@
-undefined8 __stdcall entry()
-
+uint64_t entry()
 {
-  return 1;
+    return 1;
 }
 
