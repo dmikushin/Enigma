@@ -409,10 +409,17 @@ bool MainRecognitionAnalyzer::added(Program* program,
         if (!kv.second.empty() && kv.second[0] == '_')
             classifiedCrt.insert(kv.first);
     }
-    // Find direct callees of entry point as main candidates.
+    // Find direct callees of entry point as main candidates, if the entry point
+    // belongs to a C runtime: it or a function it calls is classified as such. In a
+    // program linked without one the entry point calls ordinary functions.
     if (entryPoint != 0) {
         auto eit = graphAddrToIndex.find(entryPoint);
+        bool startup = classifiedCrt.count(entryPoint) != 0;
         if (eit != graphAddrToIndex.end()) {
+            for (uint64_t callee : crtGraphCallees[eit->second])
+                startup = startup || classifiedCrt.count(callee) != 0;
+        }
+        if (startup && eit != graphAddrToIndex.end()) {
             for (uint64_t callee : crtGraphCallees[eit->second]) {
                 if (callee == 0 || classifiedCrt.count(callee)) continue;
                 float conf = 0.80f;
