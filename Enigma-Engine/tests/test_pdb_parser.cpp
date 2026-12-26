@@ -1,3 +1,10 @@
+#include <ghidra/AddressSet.h>
+#include <ghidra/Function.h>
+#include <ghidra/FunctionManager.h>
+#include <ghidra/ParameterImpl.h>
+#include <ghidra/PdbUniversalAnalyzer.h>
+#include <ghidra/ProgramAddressFactory.h>
+#include <ghidra/ProgramDB.h>
 #include <ghidra/PdbParser.h>
 #include <ghidra/DataTypeManager.h>
 #include <ghidra/DataTypeManagerImpl.h>
@@ -257,6 +264,28 @@ int main() {
         reader.setSectionBases(bases);
         TEST("sec.va", reader.sectionToVA(1, 0x1000) == 0x140001000);
         TEST("sec.va_no_map", reader.sectionToVA(2, 0x1000) == 0x1000);
+    }
+
+    // === PdbUniversalAnalyzer::applySignature: "Auto Analyze" declares again ===
+    {
+        GenericAddressSpace ram("ram", 64, AddressSpace::TYPE_RAM, 1);
+        ProgramDB program("pdb", nullptr, nullptr);
+        auto* spaces = dynamic_cast<ProgramAddressFactory*>(program.getAddressFactory());
+        spaces->addAddressSpace(&ram);
+        spaces->setDefaultSpace(&ram);
+        Address entry(&ram, 0x1000);
+        Function* function = program.getFunctionManager()->createFunction(
+            "f", entry, AddressSet(entry, entry), SourceType::IMPORTED);
+        DataType* type = program.getDataTypeManager()->getDataType(CategoryPath::ROOT(), "int");
+
+        for (int run = 0; run < 2; ++run) PdbUniversalAnalyzer::applySignature(&program, function, type, {type, type});
+        TEST("signature.twice", function->getParameters().size() == 2 && function->getReturnType() == type);
+        PdbUniversalAnalyzer::applySignature(&program, function, type, {});
+        TEST("signature.no_parameters_left", function->getParameters().empty());
+
+        function->addParameter(new ParameterImpl("mine", type, &program), SignatureSource::USER);
+        PdbUniversalAnalyzer::applySignature(&program, function, type, {type, type});
+        TEST("signature.user_wins", function->getParameters().size() == 1);
     }
 
     std::cout << "\n=== PDB Parser Test Summary ===\n";

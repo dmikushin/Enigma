@@ -473,8 +473,9 @@ private:
             case TAG_structure: case TAG_class: return structure(die, name, size, depth);
             case TAG_union: {
                 auto* type = new UnionDataType(CategoryPath::ROOT(), name.empty() ? anonymous("union", die) : name, dtm_);
-                DataType* kept = cache_[die] = add(type);
-                if (kept == type)
+                DataType* const made = type;
+                DataType* kept = cache_[die] = add(made);
+                if (kept == made)
                     for (size_t child : d.children)
                         if (dwarf_.dies[child].tag == TAG_member)
                             type->add(referred(child, depth), dwarf_.string(child, AT_name), "");
@@ -489,8 +490,10 @@ private:
     DataType* structure(size_t die, const std::string& name, int size, int depth) {
         bool declaration = dwarf_.own(die, AT_declaration);
         auto* type = new StructureDataType(CategoryPath::ROOT(), name.empty() ? anonymous("struct", die) : name, 0, dtm_);
-        DataType* kept = cache_[die] = add(type);  // before the members: they may point back
-        if (kept != type) {
+        // Even comparing `type` reads its virtual table: add() may have deleted it.
+        DataType* const made = type;
+        DataType* kept = cache_[die] = add(made);  // before the members: they may point back
+        if (kept != made) {
             // A declaration seen first is completed by the definition.
             type = dynamic_cast<StructureDataType*>(kept);
             if (declaration || !type || !type->isNotYetDefined()) return kept;
@@ -635,6 +638,7 @@ bool DWARFAnalyzer::added(Program* program, const AddressSetView& set,
         }
 
         function->setReturnType(types.get(dwarf.reference(die, AT_type)), SignatureSource::DWARF);
+        function->clearParameters(SignatureSource::DWARF);
         for (size_t i = 0; i < list.size(); ++i) {
             bool isThis = i == 0 && dwarf.find(list[i], AT_artificial) && dwarf.find(die, AT_object_pointer);
             std::string parameter = isThis ? "this" : dwarf.string(list[i], AT_name);

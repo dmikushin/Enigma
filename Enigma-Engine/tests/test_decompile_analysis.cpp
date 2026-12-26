@@ -7,10 +7,14 @@
 #include <ghidra/DecompInterface.h>
 #include <ghidra/Function.h>
 #include <ghidra/FunctionManager.h>
+#include <ghidra/Memory.h>
+#include <ghidra/MemoryBlock.h>
 #include <ghidra/ParameterImpl.h>
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/ProgramDB.h>
 #include <ghidra/ReferenceManager.h>
+#include <ghidra/storage/SnapshotReader.h>
+#include <ghidra/storage/SnapshotWriter.h>
 #include <ghidra/SignatureSource.h>
 #include <ghidra/TaskMonitor.h>
 #include <ghidra/Variable.h>
@@ -150,6 +154,45 @@ int main() {
         TEST("size_t has the size of a pointer", has(untyped, "(size_taddress)") && has(untyped, "return*(int*)address;"));
         std::string imported = decompile(decomp, image.at(0x401001));
         TEST("a PDB signature is not replaced by the library prototype", has(imported, "strlen(longtext,intlimit)"));
+    }
+
+    {
+        // Two interfaces of one language at a time: the GUI keeps one open while an analyzer uses another.
+        Image first(path), second(path);
+        const uint8_t ret = 0xc3;
+        second.program.getMemory()->getBlock(second.at(0x402000))->setWrite(true);
+        second.program.getMemory()->setBytes(second.at(0x402000), &ret, 1);
+        DecompInterface firstDecomp, secondDecomp;
+        firstDecomp.openProgram(&first.program);
+        secondDecomp.openProgram(&second.program);
+        TEST("a second interface leaves the first its own memory",
+             has(decompile(firstDecomp, first.at(0x402000)), "returnfactor*("));
+    }
+
+    {
+        // "Auto Analyze" of the GUI runs the analyzers again on the same program.
+        Image image(path);
+        for (int run = 0; run < 2; ++run) {
+            AutoAnalysisManager analysis(&image.program);
+            analysis.initializeDefaultAnalyzers();
+            analysis.analyze(&getDummyMonitor());
+        }
+        TEST("a second analysis does not repeat the parameters", image.function(0x402000)->getParameters().size() == 2);
+    }
+
+    {
+        // Saved before its analysis and reopened: the signatures of the debug information are still found.
+        Image image(path);
+        auto data = storage::SnapshotWriter::serialize(image.program);
+        auto reopened = storage::SnapshotReader::deserialize(data.data(), data.size());
+        DecompInterface decomp;
+        decomp.openProgram(reopened.get());
+        Address scale(const_cast<AddressSpace*>(reopened->getAddressFactory()->getDefaultAddressSpace()), 0x402000);
+        TEST("an unanalyzed snapshot keeps the debug information",
+             has(decompile(decomp, scale), "doublescale(intcount,doublefactor)"));
+        auto analyzed = storage::SnapshotWriter::serialize(*reopened);
+        TEST("an analyzed snapshot does without it", storage::SnapshotReader::deserialize(
+             analyzed.data(), analyzed.size())->getDebugSections().empty());
     }
 
     std::cout << passed << "/" << total << " tests passed\n";

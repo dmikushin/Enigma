@@ -78,6 +78,8 @@ public:
     void addParameter(Variable* param) { parameters_.push_back(param); }
     /// Appends a parameter unless a better source already declared the parameters.
     bool addParameter(Variable* param, SignatureSource source);
+    /// Drops the parameters unless a better source declared them, before `source` declares its own.
+    void clearParameters(SignatureSource source);
 
     const std::vector<Variable*>& getLocalVariables() const { return localVariables_; }
     void addLocalVariable(Variable* var) { localVariables_.push_back(var); }

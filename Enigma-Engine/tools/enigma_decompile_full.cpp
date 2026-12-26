@@ -60,7 +60,7 @@ static void printUsage(const char* prog) {
               << "  -max-func <N>  Limit total decompiled functions (default: 200)\n"
               << "  -all           Decompile every function discovered by analysis (not just entry-reachable)\n"
               << "  -no-crt       Do not suppress CRT/library function boundary\n"
-              << "  -no-bridge    Skip all ProgramDB→decompiler bridging\n"
+              << "  -no-bridge    Do not use analysis results; PE imports, which the file itself names, stay\n"
               << "  -no-type-bridge  Skip type bridge only\n"
               << "  -h             Print this help\n";
 }
@@ -764,6 +764,13 @@ int main(int argc, char** argv) {
         if (!typeDB && isPE)
             typeDB = ghidra::createWindowsTypeDatabase();
 
+        // What only the file states is registered with and without -no-bridge.
+        if (analysisProgram && noBridge) {
+            ghidra::AnalysisBridge bridge(analysisProgram.get(), arch.get(), symbolNames,
+                baseAddr, detectedBase, userSetBase);
+            if (typeDB) bridge.setTypeDatabase(typeDB.get());
+            bridge.bridgeImports();
+        }
         if (analysisProgram && !noBridge) {
             ghidra::AnalysisBridge bridge(analysisProgram.get(), arch.get(), symbolNames,
                 baseAddr, detectedBase, userSetBase);
@@ -771,6 +778,7 @@ int main(int argc, char** argv) {
             if (typeDB) bridge.setTypeDatabase(typeDB.get());
 
             bridge.bridgeFunctions();
+            bridge.bridgeImports();  // before the prototypes and no-return flags are applied
             bridge.bridgeFlowOverrides();
             if (!noTypeBridge) bridge.bridgeTypes();
             try {

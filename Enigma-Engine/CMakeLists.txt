@@ -265,6 +265,36 @@ target_compile_definitions(enigma_test_decompile_analysis PRIVATE
 enigma_apply_warning_policy(enigma_test_decompile_analysis)
 add_test(NAME enigma_test_decompile_analysis COMMAND enigma_test_decompile_analysis)
 
+add_executable(enigma_test_main_recognition tests/test_main_recognition.cpp)
+target_link_libraries(enigma_test_main_recognition PRIVATE enigma_engine)
+target_compile_definitions(enigma_test_main_recognition PRIVATE
+    ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}" ENIGMA_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+enigma_apply_warning_policy(enigma_test_main_recognition)
+add_test(NAME enigma_test_main_recognition COMMAND enigma_test_main_recognition)
+
+add_executable(enigma_test_pdb_disabled tests/test_pdb_disabled.cpp)
+target_link_libraries(enigma_test_pdb_disabled PRIVATE enigma_engine)
+target_compile_definitions(enigma_test_pdb_disabled PRIVATE
+    ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}" ENIGMA_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+enigma_apply_warning_policy(enigma_test_pdb_disabled)
+add_test(NAME enigma_test_pdb_disabled COMMAND enigma_test_pdb_disabled)
+
+find_package(Threads REQUIRED)
+add_executable(enigma_test_translator_lifetime tests/test_translator_lifetime.cpp)
+target_link_libraries(enigma_test_translator_lifetime PRIVATE enigma_engine Threads::Threads)
+target_include_directories(enigma_test_translator_lifetime SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/src/decompiler)
+target_compile_definitions(enigma_test_translator_lifetime PRIVATE
+    ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}" ENIGMA_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+enigma_apply_warning_policy(enigma_test_translator_lifetime)
+add_test(NAME enigma_test_translator_lifetime COMMAND enigma_test_translator_lifetime)
+
+add_executable(enigma_test_pe_imports tests/test_pe_imports.cpp)
+target_link_libraries(enigma_test_pe_imports PRIVATE enigma_engine)
+target_compile_definitions(enigma_test_pe_imports PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}"
+    ENIGMA_PE_TEST="${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/pe_test.bin")
+enigma_apply_warning_policy(enigma_test_pe_imports)
+add_test(NAME enigma_test_pe_imports COMMAND enigma_test_pe_imports $<TARGET_FILE:enigma_decompile_full>)
+
 # enigma_decompile_full must not depend on what new memory happens to hold
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(enigma_dirty_new SHARED tests/dirty_new.cpp)
@@ -394,6 +424,26 @@ if(ENABLE_GUI AND Qt6_FOUND)
     target_compile_definitions(enigma_test_gui_smoke PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
     enigma_apply_warning_policy(enigma_test_gui_smoke)
     add_test(NAME enigma_test_gui_smoke COMMAND enigma_test_gui_smoke)
+
+    # The whole main window; main.cpp only adds the entry point and crash handlers
+    set(GUI_WINDOW_SOURCES ${GUI_SOURCES})
+    list(FILTER GUI_WINDOW_SOURCES EXCLUDE REGEX "/main\\.cpp$")
+    add_executable(enigma_test_gui_open_program tests/test_gui_open_program.cpp
+        ${GUI_WINDOW_SOURCES} ${GUI_HEADERS} src/gui/resources.qrc)
+    set_target_properties(enigma_test_gui_open_program PROPERTIES AUTORCC ON)
+    target_include_directories(enigma_test_gui_open_program PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/gui ${CMAKE_SOURCE_DIR}/src/include)
+    target_link_libraries(enigma_test_gui_open_program PRIVATE
+        enigma_engine Qt6::Widgets Qt6::Concurrent Qt6::Svg ${GUI_PLATFORM_LIBS})
+    target_compile_definitions(enigma_test_gui_open_program PRIVATE
+        ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}" ENIGMA_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    if(UNIX AND NOT APPLE)  # GNU ld, gold, lld and mold know --wrap
+        target_compile_definitions(enigma_test_gui_open_program PRIVATE ENIGMA_WRAP_OPEN_PROGRAM)
+        target_link_options(enigma_test_gui_open_program PRIVATE
+            "LINKER:--wrap=_ZN6ghidra15DecompInterface11openProgramEPNS_7ProgramEb")
+    endif()
+    enigma_apply_warning_policy(enigma_test_gui_open_program)
+    add_test(NAME enigma_test_gui_open_program COMMAND enigma_test_gui_open_program)
 endif()
 
 # The markup DecompInterface produces, read by the GUI's decompiler view. The test

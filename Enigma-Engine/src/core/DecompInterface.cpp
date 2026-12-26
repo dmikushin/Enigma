@@ -141,10 +141,7 @@ struct DecompInterface::Impl {
     Impl() : program(nullptr), loader(nullptr), archInitialized(false) {}
 
     bool setup(Program* prog) {
-        if (!s_libraryInitialized) {
-            if (!DecompInterface::initializeLibrary())
-                return false;
-        }
+        if (!DecompInterface::initializeLibrary()) return false;
 
         program = prog;
         if (!program || !program->getMemory()) return false;
@@ -158,6 +155,8 @@ struct DecompInterface::Impl {
         std::string langId = lid.getIdAsString();
         if (langId.empty() || langId == "unknown")
             langId = "x86:LE:64:default";
+        else if (auto* db = dynamic_cast<ProgramDB*>(program))
+            langId = db->getArchitectureId();
 
         auto* rawLoader = new LoadImageFromProgram(program->getName(), mem, gSpace);
         loader = rawLoader;
@@ -327,6 +326,7 @@ struct DecompInterface::Impl {
 
             try {
                 bridge.bridgeFunctions();
+                bridge.bridgeImports();
                 bridge.bridgeFlowOverrides();
                 bridge.bridgeTypes();
                 bridge.bridgeFunctionSignatures();

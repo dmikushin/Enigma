@@ -3268,6 +3268,9 @@ int4 PcodeSnippet::lex(void)
  bool PcodeSnippet::parseStream(istream &s)
 
 {
+  // The generated parser keeps its state in global variables: one parse at a time
+  static std::mutex parserLock;
+  std::lock_guard<std::mutex> lock(parserLock);
   lexer.initialize(&s);
   pcode = this;			// Setup global object for yyparse
   int4 res = yyparse();

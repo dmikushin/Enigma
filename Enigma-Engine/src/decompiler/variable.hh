@@ -173,7 +173,7 @@ public:
   HighVariable(Varnode *vn);		///< Construct a HighVariable with a single member Varnode
   ~HighVariable(void);			///< Destructor
   int4 getCreateIndex(void) const { return createIndex; }	///< Get deterministic creation index
-  static int4 nextCreateIndex;		///< Global counter for createIndex
+  static thread_local int4 nextCreateIndex;	///< Per-thread counter for createIndex
   Datatype *getType(void) const { updateType(); return type; }	///< Get the data-type
   const Cover &getCover(void) const;	///< Get cover data for \b this variable
   Symbol *getSymbol(void) const { updateSymbol(); return symbol; }	///< Get the Symbol associated with \b this or null

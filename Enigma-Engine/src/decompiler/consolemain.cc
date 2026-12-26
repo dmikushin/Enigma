@@ -116,7 +116,7 @@ void IfcAddpath::execute(istream &s)
   s >> newpath;
   if (newpath.empty())
     throw IfaceParseError("Missing path name");
-  SleighArchitecture::specpaths.addDir2Path(newpath);
+  SleighArchitecture::addSpecDirectory(newpath);
 }
 
 static string savefile;

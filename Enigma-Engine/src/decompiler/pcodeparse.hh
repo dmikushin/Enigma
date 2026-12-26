@@ -16,6 +16,7 @@
 #ifndef __PCODEPARSE_HH__
 #define __PCODEPARSE_HH__
 
+#include <mutex>
 #include "pcodecompile.hh"
 #include "sleighbase.hh"
 

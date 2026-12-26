@@ -33,10 +33,12 @@ ElementId ELEM_DESCRIPTION = ElementId("description",233);
 ElementId ELEM_LANGUAGE = ElementId("language",234);
 ElementId ELEM_LANGUAGE_DEFINITIONS = ElementId("language_definitions",235);
 
-map<int4,Sleigh> SleighArchitecture::translators;
+std::multimap<int4,std::unique_ptr<Sleigh> > SleighArchitecture::idleTranslators;
+std::mutex SleighArchitecture::translatorLock;
 vector<LanguageDescription> SleighArchitecture::description;
 
 FileManage SleighArchitecture::specpaths; // Global specfile manager
+std::mutex SleighArchitecture::specLock;
 
 /// Parse file attributes from a \<compiler> element
 /// \param decoder is the stream decoder
@@ -152,7 +154,20 @@ void SleighArchitecture::loadLanguageDescription(const string &specfile,ostream 
 SleighArchitecture::~SleighArchitecture(void)
 
 {
+  // A translator refers to the loader and context of one Architecture, so it is
+  // handed on only when that Architecture ends.
+  releaseTranslator(std::unique_ptr<Sleigh>(static_cast<Sleigh *>(const_cast<Translate *>(translate))));
+  releaseTranslator(std::move(reusedTranslator));
   translate = (const Translate *)0;
+}
+
+/// \param trans is the translator to keep, which is dropped if it holds no specification
+void SleighArchitecture::releaseTranslator(std::unique_ptr<Sleigh> trans)
+
+{
+  if (!trans || !trans->isInitialized()) return;
+  std::lock_guard<std::mutex> lock(translatorLock);
+  idleTranslators.emplace(languageindex,std::move(trans));
 }
 
 string SleighArchitecture::getDescription(void) const
@@ -161,29 +176,30 @@ string SleighArchitecture::getDescription(void) const
   return description[languageindex].getDescription();
 }
 
-/// If the current \b languageindex matches the \b last_languageindex,
-/// try to reuse the previous Sleigh object, so we don't reload
-/// the .sla file.
+/// If an Architecture of the same language has ended, take over its Sleigh object,
+/// so we don't reload the .sla file.
 /// \return \b true if it can be reused
 bool SleighArchitecture::isTranslateReused(void)
 
 {
-  return (translators.find(languageindex) != translators.end());
+  if (!reusedTranslator) {
+    std::lock_guard<std::mutex> lock(translatorLock);
+    std::multimap<int4,std::unique_ptr<Sleigh> >::iterator iter = idleTranslators.find(languageindex);
+    if (iter != idleTranslators.end()) {
+      reusedTranslator = std::move(iter->second);
+      idleTranslators.erase(iter);
+    }
+  }
+  return (reusedTranslator != nullptr);
 }
 
 Translate *SleighArchitecture::buildTranslator(DocumentStorage &store)
 
 {				// Build a sleigh translator
-  map<int4,Sleigh>::iterator iter;
-
-  iter = translators.find(languageindex);
-  if (iter != translators.end()) {
-    iter->second.reset(loader, context);
-    return &iter->second;
-  }
-  pair<map<int4,Sleigh>::iterator,bool> res;
-  res = translators.emplace(piecewise_construct,forward_as_tuple(languageindex),forward_as_tuple(loader,context));
-  return &(*res.first).second;
+  if (!reusedTranslator)
+    return new Sleigh(loader,context);
+  reusedTranslator->reset(loader, context);
+  return reusedTranslator.release();
 }
 
 PcodeInjectLibrary *SleighArchitecture::buildPcodeInjectLibrary(void)
@@ -336,6 +352,7 @@ void SleighArchitecture::resolveArchitecture(void)
   archid = normalizeArchitecture(archid);
   string baseid = archid.substr(0,archid.rfind(':'));
   int4 i;
+  std::lock_guard<std::mutex> lock(specLock);
   languageindex = -1;
   for(i=0;i<description.size();++i) {
     if (description[i].getId() == baseid) {
@@ -362,13 +379,15 @@ void SleighArchitecture::buildSpecFile(DocumentStorage &store)
   string compilerfile;
   string slafile;
   
-  specpaths.findFile(processorfile,language.getProcessorSpec());
-  specpaths.findFile(compilerfile,compilertag.getSpec());
-  if (!language_reuse) {
-    specpaths.findFile(slafile,language.getSlaFile());
-    if (slafile.empty())
-      throw SleighError("Could not find .sla file for " + archid);
+  {
+    std::lock_guard<std::mutex> lock(specLock);
+    specpaths.findFile(processorfile,language.getProcessorSpec());
+    specpaths.findFile(compilerfile,compilertag.getSpec());
+    if (!language_reuse)
+      specpaths.findFile(slafile,language.getSlaFile());
   }
+  if (!language_reuse && slafile.empty())
+    throw SleighError("Could not find .sla file for " + archid);
   
   try {
     Document *doc = store.openDocument(processorfile);
@@ -450,6 +469,7 @@ SleighArchitecture::SleighArchitecture(const string &fname,const string &targ,os
 void SleighArchitecture::collectSpecFiles(ostream &errs)
 
 {
+  std::lock_guard<std::mutex> lock(specLock);
   if (!description.empty()) return; // Have we already collected before
 
   vector<string> testspecs;
@@ -606,7 +626,15 @@ void SleighArchitecture::scanForSleighDirectories(const string &rootpath)
     languagesubdirs.push_back( rootpath );
 
   for(uint4 i=0;i<languagesubdirs.size();++i)
-    specpaths.addDir2Path(languagesubdirs[i]);
+    addSpecDirectory(languagesubdirs[i]);
+}
+
+/// \param path is the directory to add
+void SleighArchitecture::addSpecDirectory(const string &path)
+
+{
+  std::lock_guard<std::mutex> lock(specLock);
+  specpaths.addDir2Path(path);
 }
 
 /// Parse all .ldef files and a return the list of all LanguageDescription objects
