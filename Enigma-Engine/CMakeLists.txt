@@ -265,6 +265,13 @@ target_compile_definitions(enigma_test_decompile_analysis PRIVATE
 enigma_apply_warning_policy(enigma_test_decompile_analysis)
 add_test(NAME enigma_test_decompile_analysis COMMAND enigma_test_decompile_analysis)
 
+# enigma_decompile_full must not depend on what new memory happens to hold
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(enigma_dirty_new SHARED tests/dirty_new.cpp)
+    add_test(NAME enigma_test_dirty_heap COMMAND enigma_decompile_full ${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/sysv/ints.elf)
+    set_tests_properties(enigma_test_dirty_heap PROPERTIES ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:enigma_dirty_new>")
+endif()
+
 add_executable(enigma_test_loader tests/test_loader.cpp)
 target_link_libraries(enigma_test_loader PRIVATE enigma_engine)
 target_compile_definitions(enigma_test_loader PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")

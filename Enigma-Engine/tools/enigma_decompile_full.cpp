@@ -1251,6 +1251,9 @@ int main(int argc, char** argv) {
                 fdEntry->followFlow(fb, fe);
             }
         }
+        // Only reset() sets the restart counter of the action group; the constructor leaves it
+        // uninitialised, and perform() does nothing at all if the memory happened to hold -1.
+        arch->allacts.getCurrent()->reset(*fdEntry);
         arch->allacts.getCurrent()->perform(*fdEntry);
         if (typeDB) applyTypeDatabaseToCallSpecs(fdEntry, typeDB.get(), arch->types, arch.get());
         auto t1 = std::chrono::high_resolution_clock::now();
