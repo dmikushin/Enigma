@@ -13,6 +13,8 @@
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/ProgramDB.h>
 #include <ghidra/ReferenceManager.h>
+#include <ghidra/storage/SnapshotReader.h>
+#include <ghidra/storage/SnapshotWriter.h>
 #include <ghidra/SignatureSource.h>
 #include <ghidra/TaskMonitor.h>
 #include <ghidra/Variable.h>
@@ -176,6 +178,21 @@ int main() {
             analysis.analyze(&getDummyMonitor());
         }
         TEST("a second analysis does not repeat the parameters", image.function(0x402000)->getParameters().size() == 2);
+    }
+
+    {
+        // Saved before its analysis and reopened: the signatures of the debug information are still found.
+        Image image(path);
+        auto data = storage::SnapshotWriter::serialize(image.program);
+        auto reopened = storage::SnapshotReader::deserialize(data.data(), data.size());
+        DecompInterface decomp;
+        decomp.openProgram(reopened.get());
+        Address scale(const_cast<AddressSpace*>(reopened->getAddressFactory()->getDefaultAddressSpace()), 0x402000);
+        TEST("an unanalyzed snapshot keeps the debug information",
+             has(decompile(decomp, scale), "doublescale(intcount,doublefactor)"));
+        auto analyzed = storage::SnapshotWriter::serialize(*reopened);
+        TEST("an analyzed snapshot does without it", storage::SnapshotReader::deserialize(
+             analyzed.data(), analyzed.size())->getDebugSections().empty());
     }
 
     std::cout << passed << "/" << total << " tests passed\n";

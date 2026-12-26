@@ -790,6 +790,10 @@ std::vector<uint8_t> SnapshotWriter::serialize(const ProgramDB& program) {
 
     // Data organization settings (pointer size, machine alignment, MS
     // bitfield convention, size-alignment table).
+    std::vector<flatbuffers::Offset<fb::DebugSectionRecord>> debugSections;
+    if (!program.isAnalyzed())
+        for (const auto& section : program.getDebugSections())
+            debugSections.push_back(fb::CreateDebugSectionRecordDirect(builder, section.first.c_str(), &section.second));
     flatbuffers::Offset<fb::DataOrgRecord> dataOrg = 0;
     if (dtm) {
         if (auto* impl = dynamic_cast<DataOrganizationImpl*>(dtm->getDataOrganization())) {
@@ -837,7 +841,8 @@ std::vector<uint8_t> SnapshotWriter::serialize(const ProgramDB& program) {
         entryPoints.empty() ? nullptr : &entryPoints,
         sourceFileNames.empty() ? nullptr : &sourceFileNames,
         dataOrg,
-        program.isAnalyzed());
+        program.isAnalyzed(),
+        debugSections.empty() ? nullptr : &debugSections);
 
     builder.Finish(snapshot);
 

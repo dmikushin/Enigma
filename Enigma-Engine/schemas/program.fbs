@@ -264,6 +264,11 @@ table DataOrgRecord {
     size_alignments: [SizeAlignmentEntry];
 }
 
+table DebugSectionRecord {
+    name: string;
+    data: [ubyte];
+}
+
 table ProgramSnapshot {
     schema_version: int = 1;
     binary_name: string;
@@ -310,6 +315,9 @@ table ProgramSnapshot {
     // False for a program saved before its analysis ended. Older files, which
     // lack the field, count as analyzed.
     analyzed: bool = true;
+    // Sections outside of memory that the analyzers read (.debug_*). Only an
+    // unanalyzed program needs them.
+    debug_sections: [DebugSectionRecord];
 }
 
 root_type ProgramSnapshot;

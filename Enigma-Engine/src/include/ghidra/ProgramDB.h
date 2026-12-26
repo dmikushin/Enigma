@@ -187,6 +187,7 @@ public:
     /// Debug sections occupy no memory of the image (SHF_ALLOC is clear), so they are kept
     /// here for the analyzers instead of in memory blocks. Empty when the file has none.
     void setDebugSection(const std::string& name, std::vector<uint8_t> bytes) { debugSections_[name] = std::move(bytes); }
+    const std::map<std::string, std::vector<uint8_t>>& getDebugSections() const { return debugSections_; }
     const std::vector<uint8_t>& getDebugSection(const std::string& name) const {
         static const std::vector<uint8_t> none;
         auto it = debugSections_.find(name);

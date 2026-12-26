@@ -1214,6 +1214,11 @@ if (!dt) continue;
     // An analyzed snapshot carries the results and the user's edits: DecompInterface
     // must not analyze it again.
     program->setAnalyzed(snapshot->analyzed());
+    if (auto* sections = snapshot->debug_sections())
+        for (const auto* section : *sections)
+            if (section->name() && section->data())
+                program->setDebugSection(section->name()->str(),
+                                         std::vector<uint8_t>(section->data()->begin(), section->data()->end()));
     return program;
 }
 
