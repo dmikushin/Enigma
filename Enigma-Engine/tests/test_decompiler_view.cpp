@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
         if (!same) std::cout << "--- view\n" << shown << "--- C text\n" << result.cCode << "---\n";
         all += shown;
     }
-    check("functions were decompiled", functions > 0);
+    check("all 12 functions of onefunc.elf were decompiled", functions == 12);
     check("escaped characters are decoded", all.find(" < ") != std::string::npos &&
           all.find('"') != std::string::npos && all.find("&lt;") == std::string::npos);
     check("lines carry the addresses of their instructions", addresses > 1);
