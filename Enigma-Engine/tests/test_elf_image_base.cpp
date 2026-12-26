@@ -469,6 +469,44 @@ static void testBadSymbols() {
          name(0x390) == "next" && name(0x391) == "huge");
 }
 
+// The first PLT entry has no symbol and no relocation; the lazy stubs jump to it.
+static void testPltHeader() {
+    const std::string src = ENIGMA_SOURCE_DIR;
+    for (const char* file : {"/tests/corpus/x64_dyn.elf", "/test_binaries/x64_dyn_stripped.elf"}) {
+        for (uint64_t base : {0, 0x100000}) {
+            auto l = createLoader();
+            ProgramDB prog("elfplt", nullptr, nullptr);
+            auto* ram = new GenericAddressSpace("ram", 64, AddressSpace::TYPE_RAM, 1);
+            auto* factory = dynamic_cast<ProgramAddressFactory*>(prog.getAddressFactory());
+            factory->addAddressSpace(ram);
+            factory->setDefaultSpace(ram);
+            const bool ok = l->load(src + file) && l->rebase(base) && l->populateProgram(&prog);
+            TEST(std::string("PLT0 is a function: ") + file + (base ? " rebased" : ""),
+                 ok && prog.getFunctionManager()->getFunctionAt(Address(ram, base + 0x1550)));
+        }
+    }
+
+    // One JUMP_SLOT whose lazy stub is `stub`, with `plt0` at 0x388.
+    auto header = [](std::vector<uint8_t> stub, std::vector<uint8_t> plt0) {
+        auto b = buildELF(0, 3, 0);
+        std::copy(plt0.begin(), plt0.end(), b.begin() + 0x388);
+        std::copy(stub.begin(), stub.end(), b.begin() + 0x3A0);
+        put(b, 0x1400 + 64 + 32, 0x40, 8);         // .text covers both
+        put(b, 0x1100 + 24 + 8, 0x3B8, 8);         // func is elsewhere
+        put(b, 0x1220 + 8, (uint64_t{2} << 32) | 7, 8);  // the slot belongs to ext
+        put(b, 0x1320, 0x3A0, 8);
+        AddressSpace* ram = nullptr;
+        auto p = populate(b, "elf_plt.tmp", ram);
+        return p && p->getFunctionManager()->getFunctionAt(Address(ram, 0x388));
+    };
+    const std::vector<uint8_t> plt0 = {0xFF, 0x35, 0, 0, 0, 0, 0xFF, 0x25, 0, 0, 0, 0};
+    TEST("PLT0 behind a plain stub", header({0x68, 0, 0, 0, 0, 0xE9, 0xDE, 0xFF, 0xFF, 0xFF}, plt0));
+    TEST("PLT0 behind an IBT stub",
+         header({0xF3, 0x0F, 0x1E, 0xFA, 0x68, 0, 0, 0, 0, 0xE9, 0xDA, 0xFF, 0xFF, 0xFF}, plt0));
+    TEST("a jump to other code is not PLT0",
+         !header({0x68, 0, 0, 0, 0, 0xE9, 0xDE, 0xFF, 0xFF, 0xFF}, {0x90, 0xC3}));
+}
+
 int main() {
     std::cout << "=== ELF Image Base Tests ===\n";
     const auto pieImage = buildELF(0, 3, 0x388);
@@ -489,6 +527,7 @@ int main() {
     testManyBlocks();
     testLongNames();
     testBadSymbols();
+    testPltHeader();
 
     auto exec = load(buildELF(0x400000, 2, 0x400388), "elf_base_exec.tmp");
     checkImage("EXEC", *exec, 0x400000);

@@ -20,6 +20,7 @@
 #include "ghidra/ExternalManager.h"
 #include "ghidra/Namespace.h"
 #include "ghidra/Msg.h"
+#include "ghidra/AutoNaming.h"
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/LanguageID.h"
 #include "ghidra/CompilerSpecID.h"
@@ -810,6 +811,12 @@ public:
             }
         }
 
+        if (elfPltHeader_ != 0) {
+            Address header(ramSpace, static_cast<int64_t>(elfPltHeader_));
+            funcMgr->createFunction(AutoNaming::name("func", header), nullptr, header,
+                                    AddressSet(header, header), SourceType::ANALYSIS);
+        }
+
         if (entryPoint_ > 0) {
             Address entryAddr(ramSpace, static_cast<int64_t>(entryPoint_));
             // The program keeps base 0 for an ELF: analyzers add the program's
@@ -855,6 +862,7 @@ private:
         elfImageEnd_ = 0;
         elfLoadBias_ = 0;
         elfPointers_.clear();
+        elfPltHeader_ = 0;
         fileSize_ = 0;
         rawData_.clear();
         sections_.clear();
@@ -1158,6 +1166,7 @@ private:
     // lays them over it. Slots of undefined symbols keep the file contents.
     void applyELFRelocations() {
         elfPointers_.clear();
+        elfPltHeader_ = 0;
         ElfPointerRelocs kinds{};
         if (!elfPointerRelocs(kinds)) return;
 
@@ -1206,6 +1215,10 @@ private:
                     continue;
                 }
                 const bool slot = type == kinds.globDat || type == kinds.jumpSlot;
+                if (type == kinds.jumpSlot && elfPltHeader_ == 0) {
+                    if (const uint64_t header = findX86PltHeader(where))
+                        elfPltHeader_ = header + elfLoadBias_;
+                }
                 if ((!slot && type != kinds.absolute) || symtab == INVALID_FILE_OFFSET) continue;
                 const uint64_t entry = symtab + sym * (is64 ? 24 : 16);
                 if (entry + (is64 ? 24 : 16) > rawData_.size()) continue;
@@ -1246,6 +1259,37 @@ private:
         }
         std::stable_sort(elfPointers_.begin(), elfPointers_.end(),
                          [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
+
+    // x86: the link-time address of PLT0, the first PLT entry, which calls the
+    // dynamic linker; 0 if it is not found. No symbol or relocation names it.
+    // Before its first call a JUMP_SLOT holds the address of the lazy stub
+    // `push index; jmp PLT0`, after an endbr if the program is built for IBT.
+    uint64_t findX86PltHeader(uint64_t slot) const {
+        const uint16_t machine = elf16(18);
+        if (machine != 0x3E && machine != 0x03) return 0;
+        auto at = [&](uint64_t linkVa) { return phdrVaToFileOffset(linkVa + elfLoadBias_); };
+        auto byte = [&](uint64_t off) -> int { return off < rawData_.size() ? rawData_[off] : -1; };
+
+        const uint64_t slotOffset = at(slot);
+        if (slotOffset == INVALID_FILE_OFFSET) return 0;
+        const uint64_t stub = bitness_ == 64 ? elf64(slotOffset) : elf32(slotOffset);
+        const uint64_t start = at(stub);
+        if (start == INVALID_FILE_OFFSET) return 0;
+        uint64_t off = start;
+        if (byte(off) == 0xF3 && byte(off + 1) == 0x0F && byte(off + 2) == 0x1E) off += 4;
+        if (byte(off) != 0x68) return 0;                  // push imm32
+        off += 5;
+        if (byte(off) == 0xF2) ++off;                     // bnd
+        if (byte(off) != 0xE9) return 0;                  // jmp rel32
+        uint64_t target = stub + (off + 5 - start) +
+            static_cast<uint64_t>(static_cast<int64_t>(elfs32(off + 1)));
+        if (bitness_ == 32) target &= UINT32_MAX;
+        // PLT0 pushes the link map from the GOT: absolute, rip- or ebx-relative.
+        const uint64_t header = at(target);
+        if (header == INVALID_FILE_OFFSET || byte(header) != 0xFF ||
+            (byte(header + 1) != 0x35 && byte(header + 1) != 0xB3)) return 0;
+        return target;
     }
 
     // Overwrite the parts of `bytes` (read at `address`) that relocations set.
@@ -4280,6 +4324,7 @@ private:
     uint64_t elfLoadBias_ = 0;  // current address minus link-time address
     // (address, value) of every pointer the relocations write, by address.
     std::vector<std::pair<uint64_t, uint64_t>> elfPointers_;
+    uint64_t elfPltHeader_ = 0; // address of PLT0, 0 if unknown
     std::vector<SymbolInfo> symbols_;
     std::vector<ImportInfo> imports_;
     std::vector<ExportInfo> exports_;
