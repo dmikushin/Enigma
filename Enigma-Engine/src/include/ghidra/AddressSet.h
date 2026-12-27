@@ -79,6 +79,10 @@ public:
     AddressSet(Program* program, const Address& start, const Address& end);
     AddressSet(const AddressSetView& set);
     AddressSet(const Address& addr);
+    // lastNode points into the tree of its own set and is never copied.
+    AddressSet(const AddressSet& other);
+    AddressSet(AddressSet&& other) noexcept;
+    AddressSet& operator=(AddressSet other) noexcept;
 
     void add(const Address& address);
     void add(const AddressRange& range);

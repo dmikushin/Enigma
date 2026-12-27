@@ -3,6 +3,7 @@
 #include <vector>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include "RedBlackEntry.h"
 
 namespace ghidra {
@@ -130,7 +131,7 @@ private:
                 p->parent = nullptr;
             }
         }
-        p->color = std::nullopt;
+        delete p;
     }
 
     void fixAfterDeletion(RedBlackEntry<K, V>* x) {
@@ -245,17 +246,44 @@ private:
         else if (root == y) root = x;
     }
 
+    // Both recurse as deep as the tree is high.
+    static RedBlackEntry<K, V>* copyOf(const RedBlackEntry<K, V>* entry, RedBlackEntry<K, V>* parent) {
+        if (!entry) return nullptr;
+        auto* copy = new RedBlackEntry<K, V>(entry->key, entry->value, parent);
+        copy->color = entry->color;
+        copy->left = copyOf(entry->left, copy);
+        copy->right = copyOf(entry->right, copy);
+        return copy;
+    }
+
+    static void deleteAll(RedBlackEntry<K, V>* entry) {
+        if (!entry) return;
+        deleteAll(entry->left);
+        deleteAll(entry->right);
+        delete entry;
+    }
+
 public:
+    // The tree owns its entries: removing one, or destroying the tree, deletes it.
     RedBlackTree() = default;
-    ~RedBlackTree() {
-        // In a real implementation, we'd recursive delete all nodes.
-        // For the sake of this migration, we're following the Java logic closely.
-        // For now, we're just leaking the nodes if they are not managed by unique_ptr.
-        // According to the rules, if the tree owns its nodes, it should use unique_ptr.
-        // However, a Red-Black tree's cyclic linkages (parent, left, right) make unique_ptr 
-        // difficult. 
-        // In the actual Ghidra source, these are just managed by GC.
-        // To avoid immediate failures, we use raw pointers for internal tree structure.
+    RedBlackTree(const RedBlackTree& other)
+        : root(copyOf(other.root, nullptr)), size_(other.size_), modCount(other.modCount) {
+        for (minEntry = root; minEntry && minEntry->left;) minEntry = minEntry->left;
+        for (maxEntry = root; maxEntry && maxEntry->right;) maxEntry = maxEntry->right;
+    }
+    RedBlackTree(RedBlackTree&& other) noexcept { swap(other); }
+    RedBlackTree& operator=(RedBlackTree other) noexcept {
+        swap(other);
+        return *this;
+    }
+    ~RedBlackTree() { deleteAll(root); }
+
+    void swap(RedBlackTree& other) noexcept {
+        std::swap(root, other.root);
+        std::swap(size_, other.size_);
+        std::swap(modCount, other.modCount);
+        std::swap(maxEntry, other.maxEntry);
+        std::swap(minEntry, other.minEntry);
     }
 
     int size() const { return size_; }
@@ -375,6 +403,7 @@ public:
     }
 
     void removeAll() {
+        deleteAll(root);
         size_ = 0;
         modCount++;
         root = nullptr;

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace ghidra {
 
@@ -27,6 +28,21 @@ AddressSet::AddressSet(const AddressSetView& set) {
 
 AddressSet::AddressSet(const Address& addr) : AddressSet(addr, addr) {}
 
+AddressSet::AddressSet(const AddressSet& other)
+    : AddressSetView(other), rbTree(other.rbTree), addressCount(other.addressCount) {}
+
+AddressSet::AddressSet(AddressSet&& other) noexcept
+    : rbTree(std::move(other.rbTree)), addressCount(std::exchange(other.addressCount, 0)) {
+    other.lastNode = nullptr;
+}
+
+AddressSet& AddressSet::operator=(AddressSet other) noexcept {
+    rbTree.swap(other.rbTree);
+    addressCount = other.addressCount;
+    lastNode = nullptr;
+    return *this;
+}
+
 void AddressSet::add(const Address& address) {
     addRange(address, address);
 }
@@ -42,7 +58,7 @@ void AddressSet::add(const Address& start, const Address& end) {
     }
     AddressRange::checkValidRange(start, end);
 
-    if (lastNode != nullptr && !lastNode->isDisposed()) {
+    if (lastNode != nullptr) {
         Address value = lastNode->getValue();
         if (containsInternal(lastNode, start) || value.isSuccessor(start)) {
             if (end.compareTo(value) > 0) {
@@ -441,6 +457,7 @@ void AddressSet::updateRangeEndAddress(RedBlackEntry<Address, Address>* entry, c
 RedBlackEntry<Address, Address>* AddressSet::deleteRangeNode(RedBlackEntry<Address, Address>* entry) {
     RedBlackEntry<Address, Address>* successor = entry->getSuccessor();
     addressCount -= (entry->getValue().subtract(entry->getKey()) + 1);
+    if (entry == lastNode) lastNode = nullptr;
     rbTree.removeNode(entry);
     return successor;
 }

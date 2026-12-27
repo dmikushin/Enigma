@@ -104,6 +104,11 @@ void Instruction::addOperandScalar(int opIndex, Scalar* s) {
     scalars_.push_back(s);
 }
 
+void Instruction::addOperandScalar(int opIndex, std::unique_ptr<Scalar> s) {
+    addOperandScalar(opIndex, s.get());
+    ownedScalars_.push_back(std::move(s));
+}
+
 std::vector<Register*> Instruction::getOperandRegisters(int opIndex) const {
     if (opIndex < 0 || opIndex >= static_cast<int>(operandInfos_.size()))
         return {};

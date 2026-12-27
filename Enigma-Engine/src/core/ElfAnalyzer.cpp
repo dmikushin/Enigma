@@ -1,4 +1,5 @@
 ﻿#include <ghidra/ElfAnalyzer.h>
+#include <ghidra/DataTypeManagerImpl.h>
 #include <ghidra/Program.h>
 #include <ghidra/Memory.h>
 #include <ghidra/Address.h>
@@ -124,8 +125,19 @@ bool ElfAnalyzer::added(Program* program, const AddressSetView& set, TaskMonitor
     SymbolTable* symTable = program->getSymbolTable();
     if (!dtm || !listing || !symTable) return false;
 
+    // A structure does not own the types of its components: the program's manager keeps them.
+    auto* types = dynamic_cast<DataTypeManagerImpl*>(dtm);
+    if (!types) return false;
+    const auto own = [&](DataType* type) { return types->adoptOrphanDataType(type); };
+    // The manager takes a structure, unless it already has one of that name.
+    const auto resolve = [&](StructureDataType* type) {
+        DataType* held = dtm->resolve(type, nullptr);
+        if (held != type) delete type;
+        return held;
+    };
+
     StructureDataType* elfHeader = new StructureDataType("ELF_Header", 0, dtm);
-    elfHeader->add(new ArrayDataType(&ByteDataType::dataType(), 16, 1, dtm), 16, "e_ident", "");
+    elfHeader->add(own(new ArrayDataType(&ByteDataType::dataType(), 16, 1, dtm)), 16, "e_ident", "");
     elfHeader->add(&WordDataType::dataType(), 2, "e_type", "");
     elfHeader->add(&WordDataType::dataType(), 2, "e_machine", "");
     elfHeader->add(&DWordDataType::dataType(), 4, "e_version", "");
@@ -146,7 +158,7 @@ bool ElfAnalyzer::added(Program* program, const AddressSetView& set, TaskMonitor
     elfHeader->add(&WordDataType::dataType(), 2, "e_shnum", "");
     elfHeader->add(&WordDataType::dataType(), 2, "e_shstrndx", "");
 
-    DataType* resolvedHeader = dtm->resolve(elfHeader, nullptr);
+    DataType* resolvedHeader = resolve(elfHeader);
     if (!resolvedHeader) return false;
 
     Data* headerData = listing->createData(addr, resolvedHeader);
@@ -206,7 +218,7 @@ bool ElfAnalyzer::added(Program* program, const AddressSetView& set, TaskMonitor
             phdrType->add(&DWordDataType::dataType(), 4, "p_flags", "");
             phdrType->add(&DWordDataType::dataType(), 4, "p_align", "");
         }
-        DataType* resolvedPhdr = dtm->resolve(phdrType, nullptr);
+        DataType* resolvedPhdr = resolve(phdrType);
         if (resolvedPhdr) {
             for (uint16_t i = 0; i < e_phnum; i++) {
                 uint64_t phOff = e_phoff + i * e_phentsize;
@@ -275,7 +287,7 @@ std::vector<ElfSectionInfo> secs;
             shdrType->add(&DWordDataType::dataType(), 4, "sh_addralign", "");
             shdrType->add(&DWordDataType::dataType(), 4, "sh_entsize", "");
         }
-        DataType* resolvedShdr = dtm->resolve(shdrType, nullptr);
+        DataType* resolvedShdr = resolve(shdrType);
         if (resolvedShdr) {
             for (uint16_t i = 0; i < e_shnum; i++) {
                 uint64_t shOff = e_shoff + i * e_shentsize;
@@ -389,22 +401,22 @@ if (shData) shData->setComment(comment);
             noteType->add(&DWordDataType::dataType(), 4, "namesz", "");
             noteType->add(&DWordDataType::dataType(), 4, "descsz", "");
             noteType->add(&DWordDataType::dataType(), 4, "type", "");
-            noteType->add(new ArrayDataType(&CharDataType::dataType(),
-                                            static_cast<int>(nameAligned), 1, dtm),
+            noteType->add(own(new ArrayDataType(&CharDataType::dataType(),
+                                            static_cast<int>(nameAligned), 1, dtm)),
                           static_cast<int>(nameAligned), "name", "");
 
             int noteHdr = 12 + static_cast<int>(nameAligned);
             bool hasRange = (descLen == static_cast<uint32_t>(2 * ptrSize));
             if (hasRange) {
-                noteType->add(new PointerDataType(nullptr, ptrSize, dtm), ptrSize, "start", "");
-                noteType->add(new PointerDataType(nullptr, ptrSize, dtm), ptrSize, "end", "");
+                noteType->add(own(new PointerDataType(nullptr, ptrSize, dtm)), ptrSize, "start", "");
+                noteType->add(own(new PointerDataType(nullptr, ptrSize, dtm)), ptrSize, "end", "");
             } else if (descLen != 0) {
-                noteType->add(new ArrayDataType(&ByteDataType::dataType(),
-                                                static_cast<int>(descLen), 1, dtm),
+                noteType->add(own(new ArrayDataType(&ByteDataType::dataType(),
+                                                static_cast<int>(descLen), 1, dtm)),
                               static_cast<int>(descLen), "unknown", "");
             }
 
-            DataType* resolvedNote = dtm->resolve(noteType, nullptr);
+            DataType* resolvedNote = resolve(noteType);
             if (!resolvedNote) {
                 noteOff += 12 + nameAligned + descLen;
                 continue;

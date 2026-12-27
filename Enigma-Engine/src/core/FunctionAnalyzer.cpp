@@ -124,7 +124,7 @@ bool FunctionAnalyzer::added(Program* program, const AddressSetView& set,
 
     // Remove any addresses that are already functions (unless placeholder)
     AddressSet toRemove;
-    AddressRangeIterator* rangeIter = funcStarts.getAddressRanges(true);
+    std::unique_ptr<AddressRangeIterator> rangeIter(funcStarts.getAddressRanges(true));
     while (rangeIter && rangeIter->hasNext()) {
         const AddressRange& range = rangeIter->next();
         Address addr = range.getMinAddress();
@@ -133,13 +133,12 @@ bool FunctionAnalyzer::added(Program* program, const AddressSetView& set,
         if (isPlaceHolderFunctionThatShouldBeFixed(program, listing, func)) continue;
         toRemove.add(addr);
     }
-    delete rangeIter;
     funcStarts.remove(toRemove);
 
     // If only creating thunks, filter to only thunk starts
     if (createOnlyThunks_ && !funcStarts.isEmpty()) {
         AddressSet thunkStarts;
-        AddressRangeIterator* thunkRangeIter = funcStarts.getAddressRanges(true);
+        std::unique_ptr<AddressRangeIterator> thunkRangeIter(funcStarts.getAddressRanges(true));
         while (thunkRangeIter && thunkRangeIter->hasNext()) {
             const AddressRange& range = thunkRangeIter->next();
             Address addr = range.getMinAddress();
@@ -147,19 +146,17 @@ bool FunctionAnalyzer::added(Program* program, const AddressSetView& set,
                 thunkStarts.add(addr);
             }
         }
-        delete thunkRangeIter;
         funcStarts = thunkStarts;
     }
 
     // Create functions
     if (!funcStarts.isEmpty()) {
-        AddressRangeIterator* createIter = funcStarts.getAddressRanges(true);
+        std::unique_ptr<AddressRangeIterator> createIter(funcStarts.getAddressRanges(true));
         while (createIter && createIter->hasNext()) {
             const AddressRange& range = createIter->next();
             Address addr = range.getMinAddress();
             funcMgr->createFunction("", addr, AddressSet(addr, addr), SourceType::ANALYSIS);
         }
-        delete createIter;
     }
 
     return true;

@@ -57,7 +57,7 @@ bool AddressTableAnalyzer::added(Program* program, const AddressSetView& addrSet
     uint8_t ptrSize = static_cast<uint8_t>(program->getDefaultPointerSize());
     long progress = 0;
 
-    auto* rangeIter = addrSet.getAddressRanges(true);
+    std::unique_ptr<AddressRangeIterator> rangeIter(addrSet.getAddressRanges(true));
     while (rangeIter->hasNext()) {
         if (monitor && monitor->isCancelled()) break;
         const AddressRange& range = rangeIter->next();

@@ -1481,11 +1481,11 @@ void GzfProgramImporter::importInstructions(ProgramDB* program) {
         for (size_t oi = 0; oi < di.operandScalars.size(); ++oi) {
             for (auto& scalar : di.operandScalars[oi]) {
                 if (scalar) {
-                    inst->addOperandScalar(static_cast<int>(oi), scalar.release());
+                    inst->addOperandScalar(static_cast<int>(oi), std::move(scalar));
                 }
             }
         }
-        listing->addInstruction(inst);
+        listing->addInstruction(std::unique_ptr<Instruction>(inst));
         stats_.instructions++;
     });
 }

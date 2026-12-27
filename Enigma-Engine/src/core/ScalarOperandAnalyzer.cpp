@@ -546,8 +546,8 @@ void ScalarOperandAnalyzer::decodeJumpTableTargets(Program* program,
                 inst->setOperand(static_cast<int>(oi), di.operands[oi]);
             for (size_t oi = 0; oi < di.operandScalars.size(); ++oi)
                 for (auto& sc : di.operandScalars[oi])
-                    if (sc) inst->addOperandScalar(static_cast<int>(oi), sc.release());
-            listing->addInstruction(inst);
+                    if (sc) inst->addOperandScalar(static_cast<int>(oi), std::move(sc));
+            listing->addInstruction(std::unique_ptr<Instruction>(inst));
             FlowType* ft = di.flowType;
             // Only follow conditional targets: unconditional jumps commonly
             // leave the function (tail calls / epilogue sharing) and pulling

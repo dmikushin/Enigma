@@ -84,7 +84,8 @@ public:
 
     // Per-operand object access (for analyzer use)
     std::vector<Scalar*> getOperandScalars(int opIndex) const;
-    void addOperandScalar(int opIndex, Scalar* s);
+    void addOperandScalar(int opIndex, Scalar* s);          // the caller keeps it
+    void addOperandScalar(int opIndex, std::unique_ptr<Scalar> s); // the instruction owns it
     std::vector<Register*> getOperandRegisters(int opIndex) const;
     void addOperandRegister(int opIndex, Register* r);
 
@@ -110,6 +111,7 @@ private:
     std::vector<Register*> inputs_;
     std::vector<Register*> results_;
     std::vector<Scalar*> scalars_;
+    std::vector<std::shared_ptr<Scalar>> ownedScalars_; // shared: Scalar is incomplete here
     std::vector<Varnode*> flows_;
     std::vector<PcodeOp*> pcode_;
     std::vector<OperandInfo> operandInfos_;

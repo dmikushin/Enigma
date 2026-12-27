@@ -49,7 +49,7 @@ bool FunctionStartDataPostAnalyzer::added(Program* program, const AddressSetView
     int scanned = 0;
     static constexpr int MAX_FOUND = 500;
     static constexpr int MAX_SCAN = 50000;
-    AddressRangeIterator* iter = set.getAddressRanges(true);
+    std::unique_ptr<AddressRangeIterator> iter(set.getAddressRanges(true));
     while (iter->hasNext() && !monitor->isCancelled() && found < MAX_FOUND && scanned < MAX_SCAN) {
         const AddressRange& range = iter->next();
         Address addr = range.getMinAddress();

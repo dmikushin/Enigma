@@ -41,7 +41,7 @@ AddressSet MipsPreAnalyzer::removeUninitializedBlock(Program* program, const Add
 
     AddressSet result;
     // Start with the full set
-    AddressRangeIterator* iter = set.getAddressRanges(true);
+    std::unique_ptr<AddressRangeIterator> iter(set.getAddressRanges(true));
     while (iter->hasNext()) {
         result.add(iter->next());
     }
@@ -144,7 +144,7 @@ bool MipsPreAnalyzer::added(Program* program, const AddressSetView& set,
         monitor->initialize(locationCount);
     }
 
-    AddressRangeIterator* addresses = workingSet.getAddressRanges(true);
+    std::unique_ptr<AddressRangeIterator> addresses(workingSet.getAddressRanges(true));
     AddressSet pairSet;
     int count = 0;
 

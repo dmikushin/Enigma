@@ -150,24 +150,24 @@ void ApplyDataArchiveAnalyzer::optionsChanged(Options& options, Program* program
     archiveChooser_ = options.getString(OPTION_NAME_ARCHIVE_CHOOSER);
 }
 
+// The one pointer type without a target that the manager holds.
+static DataType* genericPointer(DataTypeManager* dtm) {
+    auto ptr = std::make_unique<PointerDataType>(dtm);
+    DataType* held = dtm->addDataType(ptr.get(), nullptr);
+    if (held == ptr.get()) ptr.release(); // the manager took it
+    return held;
+}
+
 static DataType* resolveBaseType(DataTypeManager* dtm, const std::string& baseName, int ptrSize) {
     // Map shorthand names to actual types
     if (baseName == "void*") {
-        PointerDataType* ptr = new PointerDataType(dtm);
-        dtm->addDataType(ptr, nullptr);
-        return ptr;
+        return genericPointer(dtm);
     }
     if (baseName == "char*") {
-        DataType* charType = dtm->getDataType(CategoryPath::ROOT(), "char");
-        if (!charType) charType = dtm->getDataType(CategoryPath::ROOT(), "byte");
-        PointerDataType* ptr = new PointerDataType(dtm);
-        dtm->addDataType(ptr, nullptr);
-        return ptr;
+        return genericPointer(dtm);
     }
     if (baseName == "wchar16*") {
-        PointerDataType* ptr = new PointerDataType(dtm);
-        dtm->addDataType(ptr, nullptr);
-        return ptr;
+        return genericPointer(dtm);
     }
 
     // Standard base types
@@ -243,7 +243,7 @@ bool ApplyDataArchiveAnalyzer::added(Program* program, const AddressSetView& set
         // No Language object is attached during analysis (only the language
         // ID string is known). Derive the pointer size from the ID's
         // third ':'-separated component ("family:endian:size:variant").
-        const std::string& lid = program->getLanguageID().getIdAsString();
+        const std::string lid = program->getLanguageID().getIdAsString();
         size_t first = lid.find(':');
         size_t second = (first == std::string::npos) ? std::string::npos
                                                      : lid.find(':', first + 1);
