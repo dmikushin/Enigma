@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
     const auto calls = [](const std::string& c, size_t arguments) { // how many calls have so many
         size_t count = 0;
         const size_t body = c.find('{');
-        for (size_t at = body; (at = c.find("4Sink3putEPKci", at)) != std::string::npos; ++at) {
+        for (size_t at = body; (at = c.find("Sink::put", at)) != std::string::npos; ++at) {
             const size_t open = c.find('(', at), close = c.find(");", open);
             count += size_t(std::count(c.begin() + open, c.begin() + close, ',')) + 1 == arguments;
         }

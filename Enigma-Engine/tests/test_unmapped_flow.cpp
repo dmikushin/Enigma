@@ -1,4 +1,4 @@
-// Flow and jump tables that leave the bytes of the file, as in an ELF that holds one function,
+// What a one-function ELF makes the decompiler do: flow and jump tables that leave the bytes of the file, as in an ELF that holds one function,
 // a one-byte stub per callee and a few table entries. Like Ghidra, the decompiler must stop there
 // ("Bad instruction", an unrecovered jump); it must not decode zeros in place of absent memory.
 //
@@ -25,6 +25,7 @@
 
 namespace {
 
+bool functionHasSize = true;
 constexpr uint64_t codeAddress = 0x401000, stubAddress = 0x402000, tableAddress = 0x403000;
 int failures = 0;
 std::string tool, work;
@@ -65,7 +66,7 @@ std::string elf(const std::vector<Section>& sections, const std::string& stubNam
     }
     const uint64_t symbols = file.size();
     file.resize(file.size() + 24);
-    append({{1, 4}, {0x12, 1}, {0, 1}, {1, 2}, {codeAddress, 8}, {sections[0].bytes.size(), 8}});
+    append({{1, 4}, {0x12, 1}, {0, 1}, {1, 2}, {codeAddress, 8}, {functionHasSize ? sections[0].bytes.size() : 0, 8}});
     append({{10, 4}, {0x12, 1}, {0, 1}, {2, 2}, {stubAddress, 8}, {1, 8}});
     const uint64_t strings = file.size();
     file += std::string("\0function\0", 10) + stubName + '\0';
@@ -147,7 +148,7 @@ int main(int argc, char** argv) {
         {{"myAssert(", "Bad instruction - Truncating control flow here", "halt_baddata"}, {}});
     // Only two of the five bytes of the call exist: flow ends at the call, not behind it.
     run("cut_off_instruction", {{codeAddress, std::string("\x90\xe8\x00", 3), true}, ret}, "myAssert",
-        {{"halt_baddata_0x401001"}, {}});
+        {{"Bad instruction - Truncating control flow here", "halt_baddata()"}, {"myAssert("}});
 
     // movzx eax,dil; cmp al,0xff; je +0x22; lea rdx,[table]; movsxd rax,[rdx+rax*4]; add rax,rdx; jmp rax;
     // at 0x18, 0x1e, 0x24: mov eax,N; ret; at 0x2a: xor eax,eax; ret
@@ -162,5 +163,22 @@ int main(int argc, char** argv) {
     // The code admits 255 entries, the file holds three.
     run("cut_off_jump_table", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 12), false}}, "unused",
         {{"Could not emulate address calculation", "Treating indirect jump as call"}, {"halt_baddata"}});
+
+    // A case jumps to another function, and the symbol of this one has no size.
+    std::string tail = jump;
+    tail.replace(0x24, 6, "\xe9" + little(static_cast<int64_t>(stubAddress - codeAddress - 0x29)) + "\x90");
+    functionHasSize = false;
+    run("tail_call_in_switch", {{codeAddress, tail, true}, ret, {tableAddress, table, false}}, "callee",
+        {{"switch", "callee("}, {}});
+    functionHasSize = true;
+
+    // mov eax,[v]; test eax,eax; jne +5; call callee; mov dword [v],1; ret -- v is zero, in a
+    // section that is not marked writable
+    const auto toVariable = [](uint64_t end) { return little(static_cast<int64_t>(tableAddress - codeAddress - end)); };
+    const std::string writes = "\x8b\x05" + toVariable(6) + "\x85\xc0\x75\x05\xe8" +
+        little(static_cast<int64_t>(stubAddress - codeAddress - 0xf)) + "\xc7\x05" + toVariable(0x19) +
+        little(1) + "\xc3";
+    run("written_variable", {{codeAddress, writes, true}, ret, {tableAddress, std::string(4, '\0'), false}}, "callee",
+        {{"if (", "callee("}, {"unreachable block"}});
     return failures != 0;
 }

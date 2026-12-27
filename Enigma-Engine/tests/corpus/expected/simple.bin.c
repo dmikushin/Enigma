@@ -1,4 +1,5 @@
-undefined8 entry()
+
+undefined8 entry(void)
 
 {
   return 0x2a;

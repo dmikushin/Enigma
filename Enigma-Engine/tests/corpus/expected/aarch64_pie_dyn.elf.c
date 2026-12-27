@@ -1,9 +1,11 @@
-void entry()
+
+void entry(void)
 
 {
   func_0xc8c();
   return;
 }
+
 
 void func_0xc8c(undefined8 param_1)
 
@@ -15,6 +17,7 @@ void func_0xc8c(undefined8 param_1)
   undefined8 local_28;
   undefined8 local_20;
   undefined8 local_18;
+  
   local_28 = 0;
   local_30 = 0;
   local_18 = 0;
@@ -36,7 +39,8 @@ void func_0xc8c(undefined8 param_1)
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void __libc_init()
+
+void __libc_init(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x000014dc. Too many branches */
@@ -44,6 +48,7 @@ void __libc_init()
   (*___libc_init)();
   return;
 }
+
 
 void func_0xce4(code *UNRECOVERED_JUMPTABLE)
 
@@ -57,6 +62,7 @@ void func_0xce4(code *UNRECOVERED_JUMPTABLE)
   return;
 }
 
+
 void func_0xcf8(undefined8 param_1)
 
 {
@@ -64,19 +70,22 @@ void func_0xcf8(undefined8 param_1)
   return;
 }
 
-void func_0xd14()
+
+void func_0xd14(void)
 
 {
   __register_atfork();
   return;
 }
 
-void func_0xd24()
+
+void func_0xd24(void)
 
 {
   long lVar1;
   long lVar2;
   long lVar3;
+  
   lVar2 = lRam0000000000005758;
   if (lRam0000000000005760 - lRam0000000000005758 != 0) {
     lVar3 = lRam0000000000005760 - lRam0000000000005758 >> 3;
@@ -89,7 +98,8 @@ void func_0xd24()
   return;
 }
 
-void _INIT_0()
+
+void _INIT_0(void)
 
 {
   long lVar1;
@@ -100,6 +110,7 @@ void _INIT_0()
   undefined6 local_40;
   undefined8 local_3a;
   long local_28;
+  
   lVar1 = tpidr_el0;
   local_28 = *(long *)(lVar1 + 0x28);
   lVar2 = ptrace(0,0,1,0);
@@ -123,12 +134,14 @@ void _INIT_0()
   __stack_chk_fail();
 }
 
-void func_0xe24()
+
+void func_0xe24(void)
 
 {
   long lVar1;
   undefined1 local_48 [32];
   long local_28;
+  
   lVar1 = tpidr_el0;
   local_28 = *(long *)(lVar1 + 0x28);
   write(1,0x8b8,0xf);
@@ -141,7 +154,8 @@ void func_0xe24()
   __stack_chk_fail();
 }
 
-void func_0xea8()
+
+void func_0xea8(void)
 
 {
   long lVar1;
@@ -152,6 +166,7 @@ void func_0xea8()
   size_t local_48;
   uint local_3c;
   long local_38;
+  
   lVar1 = tpidr_el0;
   local_38 = *(long *)(lVar1 + 0x28);
   write(1,0x8f3,5);
@@ -168,7 +183,7 @@ void func_0xea8()
       *(size_t *)((long)(int)local_3c * 8 + 0x9870) = sVar2;
       write(1,0x8c8,6);
       uVar5 = __read_chk(0,*(undefined8 *)((long)(int)local_3c * 8 + 0x9830),local_48,
-                          0xffffffffffffffff);
+                         0xffffffffffffffff);
     }
   }
   if (*(long *)(lVar1 + 0x28) == local_38) {
@@ -178,12 +193,14 @@ void func_0xea8()
   __stack_chk_fail(uVar5);
 }
 
-void func_0xfa4()
+
+void func_0xfa4(void)
 
 {
   long lVar1;
   uint local_2c;
   long local_28;
+  
   lVar1 = tpidr_el0;
   local_28 = *(long *)(lVar1 + 0x28);
   write(1,0x8f3,5);
@@ -198,7 +215,8 @@ void func_0xfa4()
   __stack_chk_fail();
 }
 
-void func_0x1024()
+
+void func_0x1024(void)
 
 {
   long lVar1;
@@ -207,6 +225,7 @@ void func_0x1024()
   long lVar4;
   uint local_2c;
   long local_28;
+  
   lVar1 = tpidr_el0;
   local_28 = *(long *)(lVar1 + 0x28);
   write(1,0x8f3,5);
@@ -222,7 +241,8 @@ void func_0x1024()
   __stack_chk_fail(uVar3);
 }
 
-void func_0x10bc()
+
+void func_0x10bc(void)
 
 {
   long lVar1;
@@ -230,6 +250,7 @@ void func_0x10bc()
   ulong uVar3;
   uint local_2c;
   long local_28;
+  
   lVar1 = tpidr_el0;
   local_28 = *(long *)(lVar1 + 0x28);
   write(1,0x8f3,5);
@@ -238,7 +259,7 @@ void func_0x10bc()
   if ((local_2c < 8) && (*(long *)((ulong)local_2c * 8 + 0x9830) != 0)) {
     write(1,0x8c8,6);
     uVar3 = __read_chk(0,*(undefined8 *)((long)(int)local_2c * 8 + 0x9830),
-                        *(undefined8 *)((long)(int)local_2c * 8 + 0x9870),0xffffffffffffffff);
+                       *(undefined8 *)((long)(int)local_2c * 8 + 0x9870),0xffffffffffffffff);
   }
   if (*(long *)(lVar1 + 0x28) == local_28) {
     return;
@@ -249,7 +270,8 @@ void func_0x10bc()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-undefined8 func_0x1184()
+
+undefined8 func_0x1184(void)
 
 {
   long lVar1;
@@ -275,6 +297,7 @@ undefined8 func_0x1184()
   undefined8 local_90;
   undefined8 local_88;
   long local_78;
+  
   lVar1 = tpidr_el0;
   local_78 = *(long *)(lVar1 + 0x28);
   setvbuf((void *)*_stdin,(char *)0x0,2,0);
@@ -324,10 +347,10 @@ undefined8 func_0x1184()
     else if (local_114 == 4) {
       write(1,0x8f3,5);
       scanf("%d",&local_100);
-      if (((uint)local_100 < 8) && 
-             (lVar3 = *(long *)((local_100 & 0xffffffff) * 8 + 0x9830), lVar3 != 0)) {
+      if (((uint)local_100 < 8) &&
+         (lVar3 = *(long *)((local_100 & 0xffffffff) * 8 + 0x9830), lVar3 != 0)) {
         __write_chk(1,lVar3,*(undefined8 *)((local_100 & 0xffffffff) * 8 + 0x9870),
-                     0xffffffffffffffff);
+                    0xffffffffffffffff);
       }
     }
     else if (local_114 == 5) {
@@ -336,7 +359,7 @@ undefined8 func_0x1184()
       if (((uint)local_100 < 8) && (*(long *)((local_100 & 0xffffffff) * 8 + 0x9830) != 0)) {
         write(1,0x8c8,6);
         __read_chk(0,*(undefined8 *)((long)(int)(uint)local_100 * 8 + 0x9830),
-                    *(undefined8 *)((long)(int)(uint)local_100 * 8 + 0x9870),0xffffffffffffffff);
+                   *(undefined8 *)((long)(int)(uint)local_100 * 8 + 0x9870),0xffffffffffffffff);
       }
     }
     else if (local_114 == 6) {
@@ -353,7 +376,8 @@ undefined8 func_0x1184()
   __stack_chk_fail();
 }
 
-void func_0x14b0()
+
+void func_0x14b0(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x000014c0. Too many branches */
@@ -364,7 +388,8 @@ void func_0x14b0()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void __cxa_atexit()
+
+void __cxa_atexit(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x000014ec. Too many branches */
@@ -375,7 +400,8 @@ void __cxa_atexit()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void __register_atfork()
+
+void __register_atfork(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x000014fc. Too many branches */
@@ -386,7 +412,8 @@ void __register_atfork()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void ptrace()
+
+void ptrace(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x0000150c. Too many branches */
@@ -397,7 +424,8 @@ void ptrace()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void syscall()
+
+void syscall(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x0000151c. Too many branches */
@@ -408,7 +436,8 @@ void syscall()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void getenv()
+
+void getenv(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x0000152c. Too many branches */
@@ -419,7 +448,8 @@ void getenv()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void __stack_chk_fail()
+
+void __stack_chk_fail(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x0000153c. Too many branches */
@@ -430,7 +460,8 @@ void __stack_chk_fail()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void write()
+
+void write(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x0000154c. Too many branches */
@@ -441,7 +472,8 @@ void write()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void __read_chk()
+
+void __read_chk(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x0000155c. Too many branches */
@@ -452,10 +484,12 @@ void __read_chk()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
 int scanf(char *param_1,...)
 
 {
   int iVar1;
+  
                     /* WARNING: Could not recover jumptable at 0x0000156c. Too many branches */
                     /* WARNING: Treating indirect jump as call */
   iVar1 = (*_scanf)((int)param_1);
@@ -464,10 +498,12 @@ int scanf(char *param_1,...)
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
 void * malloc(size_t param_1)
 
 {
   void *pvVar1;
+  
                     /* WARNING: Could not recover jumptable at 0x0000157c. Too many branches */
                     /* WARNING: Treating indirect jump as call */
   pvVar1 = (void *)(*_malloc)();
@@ -476,6 +512,7 @@ void * malloc(size_t param_1)
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
 void free(void *param_1)
 
 {
@@ -487,7 +524,8 @@ void free(void *param_1)
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void __write_chk()
+
+void __write_chk(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x0000159c. Too many branches */
@@ -498,10 +536,12 @@ void __write_chk()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-int setvbuf(void *param_1, char *param_2, int param_3, size_t param_4)
+
+int setvbuf(void *param_1,char *param_2,int param_3,size_t param_4)
 
 {
   int iVar1;
+  
                     /* WARNING: Could not recover jumptable at 0x000015ac. Too many branches */
                     /* WARNING: Treating indirect jump as call */
   iVar1 = (*_setvbuf)((int)param_1,param_2,param_3);
@@ -510,7 +550,8 @@ int setvbuf(void *param_1, char *param_2, int param_3, size_t param_4)
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void prctl()
+
+void prctl(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x000015bc. Too many branches */

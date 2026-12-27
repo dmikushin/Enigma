@@ -1,24 +1,27 @@
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void _start()
+
+void _start(void)
 
 {
   int iVar1;
-  iVar1 = 00000000.plt_pic32.fib(10);
-  00000000.plt_pic32.prctl();
-  00000000.plt_pic32.syscall(iVar1);
-  00000000.plt_pic32.ptrace(iVar1);
-  00000000.plt_pic32.scanf();
-  00000000.plt_pic32.malloc(iVar1);
-  00000000.plt_pic32.free(iVar1);
-  00000000.plt_pic32.setvbuf();
-  00000000.plt_pic32.write();
-  00000000.plt_pic32.getenv();
-  00000000.plt_pic32.prctl(*_g_data + iVar1);
+  
+  iVar1 = _0000000_plt_pic32_fib(10);
+  _0000000_plt_pic32_prctl();
+  _0000000_plt_pic32_syscall(iVar1);
+  _0000000_plt_pic32_ptrace(iVar1);
+  _0000000_plt_pic32_scanf();
+  _0000000_plt_pic32_malloc(iVar1);
+  _0000000_plt_pic32_free(iVar1);
+  _0000000_plt_pic32_setvbuf();
+  _0000000_plt_pic32_write();
+  _0000000_plt_pic32_getenv();
+  _0000000_plt_pic32_prctl(*_g_data + iVar1);
   return;
 }
 
-void 00000000.plt_pic32.fib()
+
+void _0000000_plt_pic32_fib(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x00010410. Too many branches */
@@ -27,7 +30,8 @@ void 00000000.plt_pic32.fib()
   return;
 }
 
-void 00000000.plt_pic32.prctl()
+
+void _0000000_plt_pic32_prctl(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x00010420. Too many branches */
@@ -36,7 +40,8 @@ void 00000000.plt_pic32.prctl()
   return;
 }
 
-void 00000000.plt_pic32.syscall()
+
+void _0000000_plt_pic32_syscall(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x00010430. Too many branches */
@@ -45,7 +50,8 @@ void 00000000.plt_pic32.syscall()
   return;
 }
 
-void 00000000.plt_pic32.ptrace()
+
+void _0000000_plt_pic32_ptrace(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x00010440. Too many branches */
@@ -54,7 +60,8 @@ void 00000000.plt_pic32.ptrace()
   return;
 }
 
-void 00000000.plt_pic32.scanf()
+
+void _0000000_plt_pic32_scanf(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x00010450. Too many branches */
@@ -63,7 +70,8 @@ void 00000000.plt_pic32.scanf()
   return;
 }
 
-void 00000000.plt_pic32.malloc()
+
+void _0000000_plt_pic32_malloc(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x00010460. Too many branches */
@@ -72,7 +80,8 @@ void 00000000.plt_pic32.malloc()
   return;
 }
 
-void 00000000.plt_pic32.free()
+
+void _0000000_plt_pic32_free(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x00010470. Too many branches */
@@ -81,7 +90,8 @@ void 00000000.plt_pic32.free()
   return;
 }
 
-void 00000000.plt_pic32.setvbuf()
+
+void _0000000_plt_pic32_setvbuf(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x00010480. Too many branches */
@@ -90,7 +100,8 @@ void 00000000.plt_pic32.setvbuf()
   return;
 }
 
-void 00000000.plt_pic32.write()
+
+void _0000000_plt_pic32_write(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x00010490. Too many branches */
@@ -99,7 +110,8 @@ void 00000000.plt_pic32.write()
   return;
 }
 
-void 00000000.plt_pic32.getenv()
+
+void _0000000_plt_pic32_getenv(void)
 
 {
                     /* WARNING: Could not recover jumptable at 0x000104a0. Too many branches */
@@ -108,12 +120,14 @@ void 00000000.plt_pic32.getenv()
   return;
 }
 
+
 int fib(int param_1)
 
 {
   int iVar1;
   int iVar2;
   int iVar3;
+  
   iVar1 = param_1;
   if (0 < param_1) {
     iVar1 = 1;
@@ -121,7 +135,7 @@ int fib(int param_1)
   iVar1 = ((param_1 - iVar1) + 1U >> 1) + 1;
   iVar3 = 0;
   while (iVar1 = iVar1 + -1, iVar1 != 0) {
-    iVar2 = 00000000.plt_pic32.fib(param_1 + -1);
+    iVar2 = _0000000_plt_pic32_fib(param_1 + -1);
     param_1 = param_1 + -2;
     iVar3 = iVar3 + iVar2;
   }

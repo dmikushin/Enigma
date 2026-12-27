@@ -89,7 +89,7 @@ int main() {
         TEST("scale() returns double", scale->getReturnType() && scale->getReturnType()->getName() == "double");
         TEST("scale() decompiles with them", has(decompile(decomp, image.at(0x402000)), "returnfactor*("));
         std::string untyped = decompile(decomp, image.at(0x404000));
-        TEST("untyped() keeps its declared (void)", has(untyped, "untyped()") && has(untyped, "return;"));
+        TEST("untyped() keeps its declared (void)", has(untyped, "untyped(void)") && has(untyped, "return;"));
         std::string find = decompile(decomp, image.at(0x405000));
         TEST("Node::find() knows its types", has(find, "Node*head") && has(find, "char*text"));
         TEST("Node::find() names members", has(find, "head->next") && has(find, "head->id") && has(find, "head->name"));

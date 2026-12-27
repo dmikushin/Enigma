@@ -1,9 +1,11 @@
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-void _start()
+
+void _start(void)
 
 {
   int iVar1;
+  
   iVar1 = (*_fib)(10);
   (*_prctl)(iVar1);
   (*_syscall)(iVar1);
@@ -20,11 +22,13 @@ void _start()
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
 int fib(int param_1)
 
 {
   int iVar1;
   int iVar2;
+  
   iVar2 = 0;
   for (; 1 < param_1; param_1 = param_1 + -2) {
     iVar1 = (*_fib)(param_1 + -1);

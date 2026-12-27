@@ -309,6 +309,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(enigma_test_dirty_heap PROPERTIES ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:enigma_dirty_new>")
 endif()
 
+add_executable(enigma_test_demangled_name tests/test_demangled_name.cpp)
+target_link_libraries(enigma_test_demangled_name PRIVATE enigma_engine)
+enigma_apply_warning_policy(enigma_test_demangled_name)
+add_test(NAME enigma_test_demangled_name COMMAND enigma_test_demangled_name)
+
 # Flow into absent memory, through DecompInterface and enigma_decompile_full
 add_executable(enigma_test_unmapped_flow tests/test_unmapped_flow.cpp)
 target_link_libraries(enigma_test_unmapped_flow PRIVATE enigma_engine)

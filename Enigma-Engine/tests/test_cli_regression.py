@@ -69,8 +69,8 @@ run_test("help-flag", ["-h"], expected_code=0, expect_in_stderr=["Usage:", "Opti
 
 # === 2. Raw binary decompilation — all 5 .bin files ===
 run_test("simple.bin", ["-base", "1000", "-entry", "1000", bin_path("simple.bin")],
-         expect_in_stdout=[r"entry\(", r"undefined8", r"return\s+0x2a"],
-         expect_not_in_stdout=[r"\(void\)", r"xunknown"])
+         expect_in_stdout=[r"entry\(void\)", r"undefined8", r"return\s+0x2a"],
+         expect_not_in_stdout=[r"xunknown"])
 run_test("simple.bin-rebase", ["-base", "2000", "-entry", "2000", bin_path("simple.bin")],
          expect_in_stdout=[r"entry\(", r"return\s+0x2a"])
 run_test("ret.bin", ["-base", "1000", "-entry", "1000", bin_path("ret.bin")],

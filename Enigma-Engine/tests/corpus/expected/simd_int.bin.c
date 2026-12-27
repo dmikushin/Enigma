@@ -1,4 +1,5 @@
-ushort entry(undefined8 param_1, undefined8 param_2)
+
+ushort entry(undefined8 param_1,undefined8 param_2)
 
 {
   int iVar1;
@@ -29,6 +30,7 @@ ushort entry(undefined8 param_1, undefined8 param_2)
   char in_XMM2_Bp;
   undefined1 in_XMM3 [16];
   undefined1 in_XMM4 [16];
+  
   iVar1 = (int)param_1 + (int)param_2;
   iVar3 = (int)((ulong)param_1 >> 0x20) + (int)((ulong)param_2 >> 0x20);
   iVar4 = in_XMM0_Dc + in_XMM1_Dc;
@@ -52,17 +54,13 @@ ushort entry(undefined8 param_1, undefined8 param_2)
   auVar2 = auVar2 & in_XMM3 | in_XMM4;
   uVar6 = auVar2._12_4_;
   return (ushort)(SUB161(auVar2 >> 7,0) & 1) | (ushort)(SUB161(auVar2 >> 0xf,0) & 1) << 1 |
-             (ushort)(SUB161(auVar2 >> 0x17,0) & 1) << 2 |
-             (ushort)(SUB161(auVar2 >> 0x1f,0) & 1) << 3 |
-             (ushort)(SUB161(auVar2 >> 0x27,0) & 1) << 4 |
-             (ushort)(SUB161(auVar2 >> 0x2f,0) & 1) << 5 |
-             (ushort)(SUB161(auVar2 >> 0x37,0) & 1) << 6 |
-             (ushort)(SUB161(auVar2 >> 0x3f,0) & 1) << 7 |
-             (ushort)(SUB161(auVar2 >> 0x47,0) & 1) << 8 |
-             (ushort)(SUB161(auVar2 >> 0x4f,0) & 1) << 9 |
-             (ushort)(SUB161(auVar2 >> 0x57,0) & 1) << 10 |
-             (ushort)(SUB161(auVar2 >> 0x5f,0) & 1) << 0xb |
-             (ushort)((byte)(uVar6 >> 7) & 1) << 0xc | (ushort)((byte)(uVar6 >> 0xf) & 1) << 0xd |
-             (ushort)((byte)(uVar6 >> 0x17) & 1) << 0xe | (ushort)(byte)(auVar2[0xf] >> 7) << 0xf;
+         (ushort)(SUB161(auVar2 >> 0x17,0) & 1) << 2 | (ushort)(SUB161(auVar2 >> 0x1f,0) & 1) << 3 |
+         (ushort)(SUB161(auVar2 >> 0x27,0) & 1) << 4 | (ushort)(SUB161(auVar2 >> 0x2f,0) & 1) << 5 |
+         (ushort)(SUB161(auVar2 >> 0x37,0) & 1) << 6 | (ushort)(SUB161(auVar2 >> 0x3f,0) & 1) << 7 |
+         (ushort)(SUB161(auVar2 >> 0x47,0) & 1) << 8 | (ushort)(SUB161(auVar2 >> 0x4f,0) & 1) << 9 |
+         (ushort)(SUB161(auVar2 >> 0x57,0) & 1) << 10 |
+         (ushort)(SUB161(auVar2 >> 0x5f,0) & 1) << 0xb | (ushort)((byte)(uVar6 >> 7) & 1) << 0xc |
+         (ushort)((byte)(uVar6 >> 0xf) & 1) << 0xd | (ushort)((byte)(uVar6 >> 0x17) & 1) << 0xe |
+         (ushort)(byte)(auVar2[0xf] >> 7) << 0xf;
 }
 

@@ -1,10 +1,12 @@
-ulong _start()
+
+ulong _start(void)
 
 {
   long *plVar1;
   ulong uVar2;
   long lVar3;
   long lVar4;
+  
   lRam0000000000220230 = fib(10);
   lVar4 = 0;
   lVar3 = 0;
@@ -20,11 +22,13 @@ ulong _start()
   return uVar2;
 }
 
+
 long fib(ulong param_1)
 
 {
   long lVar1;
   long lVar2;
+  
   lVar2 = 0;
   for (; 1 < param_1; param_1 = param_1 - 2) {
     lVar1 = fib(param_1 - 1);

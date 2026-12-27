@@ -1,8 +1,10 @@
-void _start()
+
+void _start(void)
 
 {
   int iVar1;
   int iVar2;
+  
   iVar1 = sum();
   iVar2 = fib(10);
   *piRam00030240 = iVar1 + iVar2 + 9;
@@ -11,17 +13,20 @@ void _start()
   } while( true );
 }
 
-undefined4 sum()
+
+undefined4 sum(void)
 
 {
   return 0x6f;
 }
+
 
 int fib(uint param_1)
 
 {
   int iVar1;
   int iVar2;
+  
   iVar2 = 0;
   for (; 1 < param_1; param_1 = param_1 - 2) {
     iVar1 = fib(param_1 - 1);
