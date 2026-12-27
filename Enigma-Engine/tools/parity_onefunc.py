@@ -2,6 +2,7 @@
 """Text parity of Enigma with Ghidra's DecompileOne.java on one-function ELFs.
 
     parity_onefunc.py sample    WORK --strata DIR [--per-image N]   # choose functions, link one ELF each
+    parity_onefunc.py relink    WORK --strata DIR --from OLD       # the functions of another WORK, linked anew
     parity_onefunc.py reference WORK --strata DIR [--jobs N]        # Ghidra's text (kept, never recomputed)
     parity_onefunc.py candidate WORK --tool EXE --tag T [--jobs N]  # Enigma's text
     parity_onefunc.py compare   WORK --tag T [--json OUT] [--examples N]
@@ -29,12 +30,45 @@ HEADLESS = "/opt/ghidra/support/analyzeHeadless"
 
 # ---------------------------------------------------------------- inputs
 
-def sample(a):
+def strata(a):
+    """The modules of DIR, reading shells and programs of the package at --root."""
     sys.path.insert(0, str(a.strata))
     import functions
     import onefunc
+    functions.ROOT = a.root or functions.ROOT
     # The shells were made from the vendor's program; bin/vcs1 may be patched.
-    functions.IMAGES["vcs1"] = functions.ROOT / "bin/vcs1.vendor"
+    functions.IMAGES.update({"vcsnew": functions.ROOT / "lib/libvcsnew.so", "vcs1": functions.ROOT / "bin/vcs1.vendor",
+                             "vcs1fe": functions.ROOT / "bin/vcs1fe"})
+    return functions, onefunc
+
+
+def relink(a):
+    functions, onefunc = strata(a)
+    wanted = json.loads((a.source / "sample.json").read_text())
+    images = {}
+    for name in functions.IMAGES:
+        rows = functions.load(name)
+        images[name] = image = onefunc.Image(name)
+        onefunc.attach(image, rows)
+        image.rows = {r["addr"]: r for r in rows}
+
+    def one(f):
+        image = images[f["id"].split("-")[0]]
+        work = a.work / f["id"]
+        work.mkdir(parents=True, exist_ok=True)
+        try:
+            onefunc.link_one(image, image.rows[f["addr"]], work)
+        except (subprocess.CalledProcessError, RuntimeError, KeyError, OSError) as e:
+            print(f"skip {f['id']}: {str(getattr(e, 'stderr', None) or repr(e)).strip()[:200]}", file=sys.stderr)
+            return None
+        return {**f, "evidence": image.rows[f["addr"]]["evidence"], "this": image.rows[f["addr"]]["this"]}
+    done = [f for f in map(one, wanted) if f]
+    (a.work / "sample.json").write_text(json.dumps(done, indent=1))
+    print(len(done), "of", len(wanted), "functions")
+
+
+def sample(a):
+    functions, onefunc = strata(a)
     chosen = []
     known = {f["id"] for old in a.exclude for f in json.loads((old / "sample.json").read_text())}
     for name in functions.IMAGES:
@@ -106,7 +140,8 @@ def candidate(a):
         out = work / f"{a.tag}.c"
         out.unlink(missing_ok=True)
         if a.driver:  # enigma-decompile-one: the text on standard output
-            r = subprocess.run(capped([a.tool, work / "one.elf", f["addr"]]), capture_output=True, text=True, errors="replace")
+            r = subprocess.run(capped([a.tool, work / "one.elf", f["addr"],
+                                       *([work / "members"] if a.members else [])]), capture_output=True, text=True, errors="replace")
             if r.returncode == 0:
                 out.write_text(r.stdout)
             (work / f"{a.tag}.log").write_text(f"exit {r.returncode}\n" + r.stderr)
@@ -381,13 +416,16 @@ def selftest(_):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("sample", "reference", "candidate", "compare", "selftest"))
+    ap.add_argument("command", choices=("sample", "relink", "reference", "candidate", "compare", "selftest"))
     ap.add_argument("work", type=Path, nargs="?")
     ap.add_argument("--strata", type=Path, help="directory of onefunc.py and DecompileOne.java")
     ap.add_argument("--per-image", type=int, default=67)
     ap.add_argument("--max-size", type=int, default=4096, help="largest function, in bytes of code")
     ap.add_argument("--seed", default="parity", help="another seed draws another sample")
     ap.add_argument("--exclude", type=Path, action="append", default=[], help="a WORK whose functions are not drawn again")
+    ap.add_argument("--root", type=Path, help="the openvcs package, if DIR is not inside it")
+    ap.add_argument("--from", dest="source", type=Path, help="for relink")
+    ap.add_argument("--members", action="store_true", help="give the driver the callees that take `this`, as Ghidra gets them")
     ap.add_argument("--switches", action="store_true", help="draw only functions with a jump table, which are rare")
     ap.add_argument("--tool", type=Path, help="enigma_decompile_full, or enigma-decompile-one with --driver")
     ap.add_argument("--driver", action="store_true", help="the tool is enigma-decompile-one")
@@ -397,7 +435,7 @@ def main():
     ap.add_argument("--examples", type=int, default=2)
     ap.add_argument("--json", type=Path)
     a = ap.parse_args()
-    need = {"sample": "work strata", "reference": "work strata", "candidate": "work tool", "compare": "work"}
+    need = {"sample": "work strata", "relink": "work strata source", "reference": "work strata", "candidate": "work tool", "compare": "work"}
     for name in need.get(a.command, "").split():
         if getattr(a, name) is None:
             ap.error(f"{a.command} needs {name}")
