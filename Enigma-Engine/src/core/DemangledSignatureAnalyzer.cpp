@@ -162,7 +162,7 @@ bool DemangledSignatureAnalyzer::canAnalyze(Program* program) const {
     return program != nullptr;
 }
 
-bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, bool member) {
+bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, bool member, bool assumeRegister) {
     auto* dtm = program ? dynamic_cast<DataTypeManagerImpl*>(program->getDataTypeManager()) : nullptr;
     if (!dtm || !function) return false;
     if (signatureSourceOutranks(function->getSignatureSource(), SignatureSource::IMPORT_HEURISTIC)) return false;
@@ -199,6 +199,7 @@ bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, boo
                 break;
             }
             DataType* type = types.parse(part);
+            if (!type && assumeRegister) type = types.parse("unsigned long");
             if (!type) return false;
             parameters.push_back(type);
         }

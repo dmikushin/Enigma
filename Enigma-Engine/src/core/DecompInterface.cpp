@@ -10,6 +10,9 @@
 #include <ghidra/LanguageID.h>
 #include <ghidra/AddressSet.h>
 #include <ghidra/AnalysisBridge.h>
+#include <ghidra/DemangledName.h>
+#include <ghidra/DemangledSignatureAnalyzer.h>
+#include <ghidra/Variable.h>
 #include <ghidra/AutoAnalysisManager.h>
 #include <ghidra/TaskMonitor.h>
 #include <ghidra/LoadImageFill.h>
@@ -207,6 +210,41 @@ static bool declareUsedData(ghidra_decompiler::Architecture& arch, ghidra_decomp
         }
     }
     return changed;
+}
+
+// The decompiler infers the arguments of a call whose prototype is unknown, and loses those
+// that reach the callee in a register nobody wrote before it, or wrote far away. Where the
+// callee's mangled name states more parameters than that, take the name's word. Returns
+// whether any function got a signature this way.
+static bool declareLostArguments(const ghidra_decompiler::Funcdata& fd, Program& program, const std::set<uint64_t>& members) {
+    auto* functions = program.getFunctionManager();
+    const auto* spaces = program.getAddressFactory();
+    auto* ram = spaces ? const_cast<AddressSpace*>(spaces->getDefaultAddressSpace()) : nullptr;
+    if (!functions || !ram) return false;
+    bool any = false;
+    for (ghidra_decompiler::int4 i = 0; i < fd.numCalls(); ++i) {
+        const ghidra_decompiler::FuncCallSpecs* call = fd.getCallSpecs(i);
+        if (call->isInputLocked() || call->getEntryAddress().isInvalid()) continue;
+        const uint64_t entry = call->getEntryAddress().getOffset();
+        Function* callee = functions->getFunctionAt(Address(ram, static_cast<int64_t>(entry)));
+        if (!callee || callee->getSignatureSource() != SignatureSource::UNKNOWN) continue;
+        if (callee->getName().find('.') != std::string::npos) continue; // GCC's clones have parameters of their own
+        const bool member = members.count(entry) != 0;
+        if (!DemangledSignatureAnalyzer::apply(&program, callee, member, true)) continue;
+        const int passed = call->getOp()->numInput() - 1;
+        // In A::f(E) the A may be a class, and `this` missing from the list: then the value in
+        // the first register is no E. Only a name without a scope or with `this` is certain.
+        const auto& parameters = callee->getParameters();
+        const bool certain = member || demangledPath(callee->getName()).size() == 1 ||
+                             (!parameters.empty() && parameters[0]->getName() == "this");
+        if (certain && static_cast<int>(parameters.size()) + (member && parameters[0]->getName() != "this") > passed) {
+            any = true;
+        } else { // nothing is missing for certain: a class may well take two registers here
+            while (!callee->getParameters().empty()) callee->removeVariable(callee->getParameters().front());
+            callee->setSignatureSource(SignatureSource::UNKNOWN);
+        }
+    }
+    return any;
 }
 
 struct DecompInterface::Impl {
@@ -446,8 +484,17 @@ struct DecompInterface::Impl {
                 arch->allacts.getCurrent()->perform(*fd);
             };
             perform();
-            if (program && fd->isProcStarted() && !fd->hasNoCode() && declareUsedData(*arch, *fd, *program))
-                perform();
+            if (program && fd->isProcStarted() && !fd->hasNoCode()) {
+                const bool signatures = declareLostArguments(*fd, *program, memberFunctions);
+                const bool data = declareUsedData(*arch, *fd, *program);
+                if (signatures && !data) arch->clearAnalysis(fd);
+                if (auto* database = dynamic_cast<ProgramDB*>(program); signatures && database) {
+                    const uint64_t base = program->getImageBase().getOffset();
+                    AnalysisBridge(database, arch.get(), symbolNames, base, base, false)
+                        .bridgeFunctionSignatures(memberFunctions);
+                }
+                if (signatures || data) perform();
+            }
         } catch (const ghidra_decompiler::LowlevelError& le) {
             if (monitor) monitor->setMessage("Decompile error: " + le.explain);
             results.decompiled = false;

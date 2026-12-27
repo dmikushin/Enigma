@@ -198,7 +198,7 @@ def calls(body):
             if body[k + 1] != "*":
                 continue
             name = "*"
-        elif re.match(r"[$A-Za-z_~@]", t) and not (previous == "(" and body[i + 1:i + 3] == ["(", "*"]):
+        elif t != "~" and re.match(r"[$A-Za-z_~@]", t) and not (previous == "(" and body[i + 1:i + 3] == ["(", "*"]):
             name = "*" if t[0] == "$" else t
         else:
             continue
@@ -267,7 +267,8 @@ def features(c):
         "strings": collections.Counter(t for t in body if t[0] == '"'),
         "calls": names,
         "arguments": called,
-        "cases": collections.Counter(body[i + 1] for i, t in enumerate(body[:-1]) if t == "case"),
+        "cases": collections.Counter(next((x for x in body[i + 1:i + 12] if x[0] in "-0123456789@"), "?")  # past a cast
+                                     for i, t in enumerate(body[:-1]) if t == "case"),
         "switches": count["switch"],
         "loops": sum(count[k] for k in LOOP),
         "ifs": count["if"],

@@ -1119,6 +1119,9 @@ void AnalysisBridge::bridgeImportSignatures() {
             }
             if (pfunc && isDeclaredSignature(pfunc->getSignatureSource()))
                 continue;
+            // The decompiler knows send(void*, int, Kind) by the name of the C function send.
+            if (pfunc && pfunc->getName().compare(0, 2, "_Z") == 0)
+                continue;
             if (pfunc && !pfunc->isExternal() && !pfunc->isThunk() &&
                 pfunc->getSource() != SourceType::IMPORTED)
                 continue;

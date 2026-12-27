@@ -180,5 +180,11 @@ int main(int argc, char** argv) {
         little(1) + "\xc3";
     run("written_variable", {{codeAddress, writes, true}, ret, {tableAddress, std::string(4, '\0'), false}}, "callee",
         {{"if (", "callee("}, {"unreachable block"}});
+
+    // A parameter of an unknown type by value: xor edx,edx; mov esi,7; jmp f(void*, int, Kind).
+    // Nothing reads rdi before, so the decompiler alone would pass (void) or the constants only.
+    const std::string enumeration = std::string("\x31\xd2\xbe") + little(7) + "\xe9" +
+        little(static_cast<int64_t>(stubAddress - codeAddress - 0xc));
+    run("enumeration_by_value", {{codeAddress, enumeration, true}, ret}, "_Z4sendPvi4Kind", {{"7,0)"}, {}});
     return failures != 0;
 }

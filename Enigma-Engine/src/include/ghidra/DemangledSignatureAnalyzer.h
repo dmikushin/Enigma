@@ -18,7 +18,10 @@ public:
     /// Apply the signature to one function. Constructors and destructors take `this`;
     /// member = true says that another member function does too. Returns false when the
     /// name states no signature or a better source already declared one.
-    static bool apply(Program* program, Function* function, bool member);
+    /// A class or enumeration passed by value has an unknown size, and like Ghidra apply()
+    /// then gives up. With assumeRegister = true it takes one integer register for each, as
+    /// enumerations and classes with a destructor do.
+    static bool apply(Program* program, Function* function, bool member, bool assumeRegister = false);
 };
 
 } // namespace ghidra
