@@ -32,6 +32,7 @@ public:
 
     const Prototype* prototype(const std::string& function) const;
     const Type* type(const std::string& name) const;
+    const std::unordered_map<std::string, Type>& types() const { return types_; }
 
 private:
     ClibArchive();

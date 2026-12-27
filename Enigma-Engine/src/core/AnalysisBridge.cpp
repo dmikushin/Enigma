@@ -957,7 +957,8 @@ ghidra_decompiler::Datatype* AnalysisBridge::clibType(const std::string& text) {
     if (!type) return nullptr;
     switch (type->kind) {
     case 'T': {
-        // A pointer to the function type of the same name
+        // A function type of the same name, or a pointer to it
+        if (type->target == text) return types->getTypeCode();
         if (type->target == text + " *") return types->getTypePointer(type->size, types->getTypeCode(), 1, text);
         dec::Datatype* target = clibType(type->target);
         if (dec::Datatype* known = types->findByName(text)) return known; // made on the way: it names itself
