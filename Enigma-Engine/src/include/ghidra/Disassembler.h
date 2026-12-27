@@ -34,10 +34,17 @@ struct DisassembledInstruction {
     // Per-operand scalar objects extracted by the decoder.  Ownership is
     // transferred to the Instruction during listing creation.
     std::vector<std::vector<std::unique_ptr<Scalar>>> operandScalars;
+    // What the instruction does to memory through each operand: READ, WRITE, READ_WRITE;
+    // DATA when it only computes the address, null when the operand is not memory or the
+    // decoder does not tell.
+    std::vector<const RefType*> operandRefTypes;
     int length;
     FlowType* flowType;
     uint64_t bytes[16];
     int byteCount;
+
+    // Give the operands to the instruction, which owns the scalars from then on.
+    void moveOperandsTo(Instruction& instruction);
 };
 
 class Disassembler {

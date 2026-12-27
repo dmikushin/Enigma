@@ -169,6 +169,51 @@ static void extractOperandScalars(const cs_insn* insn, DisassembledInstruction& 
     }
 }
 
+// How each memory operand is used. Without it every reference to data is a plain DATA
+// one, and nobody can tell that a variable in a read-only section is written.
+static void extractOperandRefTypes(const cs_insn* insn, DisassembledInstruction& di, cs_arch arch) {
+    if (!insn || !insn->detail) return;
+    const auto record = [&](size_t index, uint8_t access) {
+        if (di.operandRefTypes.size() <= index) di.operandRefTypes.resize(index + 1);
+        di.operandRefTypes[index] = access == (CS_AC_READ | CS_AC_WRITE) ? &RefTypes::READ_WRITE
+            : access == CS_AC_WRITE ? &RefTypes::WRITE
+            : access == CS_AC_READ ? &RefTypes::READ : nullptr;
+    };
+    if (arch == CS_ARCH_ARM64) {
+        const cs_arm64& a64 = insn->detail->arm64;
+        for (uint8_t i = 0; i < a64.op_count; ++i)
+            if (a64.operands[i].type == ARM64_OP_MEM) record(i, a64.operands[i].access);
+    } else if (arch == CS_ARCH_ARM) {
+        const cs_arm& arm = insn->detail->arm;
+        for (uint8_t i = 0; i < arm.op_count; ++i)
+            if (arm.operands[i].type == ARM_OP_MEM) record(i, arm.operands[i].access);
+    } else if (arch == CS_ARCH_X86) {
+        const cs_x86& x86 = insn->detail->x86;
+        for (uint8_t i = 0; i < x86.op_count; ++i) {
+            if (x86.operands[i].type != X86_OP_MEM) continue;
+            uint8_t access = x86.operands[i].access;
+            // Capstone 5 calls the memory operand of MOVUPS [m],x and MOVQ [m],x read.
+            const std::string& name = di.mnemonic;
+            const bool stores = name.compare(0, 3, "mov") == 0 || name.compare(0, 4, "vmov") == 0 ||
+                name.compare(0, 5, "pextr") == 0 || name.compare(0, 6, "vpextr") == 0 ||
+                name.compare(0, 7, "extract") == 0 || name.compare(0, 8, "vextract") == 0;
+            if (i == 0 && x86.op_count > 1 && stores) access = CS_AC_WRITE;
+            record(i, access);
+            if (insn->id == X86_INS_LEA || insn->id == X86_INS_NOP) di.operandRefTypes[i] = &RefTypes::DATA;
+        }
+    }
+}
+
+void DisassembledInstruction::moveOperandsTo(Instruction& instruction) {
+    for (size_t i = 0; i < operands.size(); ++i)
+        instruction.setOperand(static_cast<int>(i), operands[i]);
+    for (size_t i = 0; i < operandScalars.size(); ++i)
+        for (auto& scalar : operandScalars[i])
+            if (scalar) instruction.addOperandScalar(static_cast<int>(i), std::move(scalar));
+    for (size_t i = 0; i < operandRefTypes.size(); ++i)
+        if (operandRefTypes[i]) instruction.setOperandRefType(static_cast<int>(i), operandRefTypes[i]);
+}
+
 FlowType* Disassembler::determineFlowType(const std::string& mnemonic, const std::vector<std::string>& operands) {
     // An indirect jump through memory (JMP [table + idx*scale]) or a register
     // (JMP RDX, the form of position-independent switches) is a computed
@@ -334,6 +379,7 @@ public:
 
             result.flowType = determineFlowType(result.mnemonic, result.operands);
             extractOperandScalars(insn, result, bitness_, csArch_);
+            extractOperandRefTypes(insn, result, csArch_);
             cs_free(insn, count);
         }
 
@@ -378,6 +424,7 @@ public:
 
             di.flowType = determineFlowType(di.mnemonic, di.operands);
             extractOperandScalars(&insn[i], di, bitness_, csArch_);
+            extractOperandRefTypes(&insn[i], di, csArch_);
             results.push_back(std::move(di));
         }
 
@@ -407,16 +454,7 @@ public:
 
         for (auto& di : instructions) {
             auto* inst = new Instruction(program, di.address, di.mnemonic, di.length, di.flowType);
-            for (const auto& op : di.operands) {
-                inst->setOperand(static_cast<int>(inst->getNumOperands()), op);
-            }
-            for (size_t oi = 0; oi < di.operandScalars.size(); ++oi) {
-                for (auto& scalar : di.operandScalars[oi]) {
-                    if (scalar) {
-                        inst->addOperandScalar(static_cast<int>(oi), std::move(scalar));
-                    }
-                }
-            }
+            di.moveOperandsTo(*inst);
             listing->addInstruction(std::unique_ptr<Instruction>(inst));
         }
 

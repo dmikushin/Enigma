@@ -26,6 +26,7 @@
 #include <ghidra/ParameterDefinition.h>
 #include <ghidra/Instruction.h>
 #include <ghidra/ReferenceManager.h>
+#include <ghidra/DemangledName.h>
 #include <ghidra/Reference.h>
 
 #include <libdecomp.hh>
@@ -104,6 +105,8 @@ void AnalysisBridge::enrichSymbolNames() {
         if (addrVal == 0) continue;
         // These names become functions of the decompiler; see bridgeData() for variables.
         if (sym->getSymbolType() == SymbolType::GLOBAL_VARIABLE) continue;
+        const Function* around = program_->getFunctionManager()->getFunctionContaining(sym->getAddress());
+        if (around && !(around->getEntryPoint() == sym->getAddress())) continue;  // a label inside a function
         std::string name = sym->getName();
         if (name.empty()) continue;
 
@@ -122,6 +125,40 @@ void AnalysisBridge::enrichSymbolNames() {
         }
         symbolNames_[mappedAddr] = name;
     }
+}
+
+// The scope of a symbol with this mangled name, and what to call the symbol in it. The
+// address becomes the scope's: queries from anywhere find the symbol there.
+static ghidra_decompiler::Scope* scopeOf(ghidra_decompiler::Architecture* arch, const std::string& name,
+                                         std::string& nameInScope) {
+    ghidra_decompiler::Scope* scope = arch->symboltab->getGlobalScope();
+    nameInScope = name;
+    const std::vector<std::string> path = demangledPath(name);
+    if (path.empty()) return scope;
+    std::string qualified;
+    for (size_t i = 0; i + 1 < path.size(); ++i) {
+        qualified += path[i] + "::";
+        // A scope is found by its id alone. The low half of the ids belongs to functions.
+        const uint64_t id = std::hash<std::string>()(qualified) | uint64_t(1) << 63;
+        scope = arch->symboltab->findCreateScope(id, path[i], scope);
+    }
+    nameInScope = printableName(path.back());
+    return scope;
+}
+
+static void giveToScope(ghidra_decompiler::Architecture* arch, ghidra_decompiler::Scope* scope,
+                        const ghidra_decompiler::Address& address) {
+    if (scope != arch->symboltab->getGlobalScope())
+        arch->symboltab->addRange(scope, address.getSpace(), address.getOffset(), address.getOffset());
+}
+
+ghidra_decompiler::FunctionSymbol* AnalysisBridge::addFunctionSymbol(ghidra_decompiler::Architecture* arch,
+        const ghidra_decompiler::Address& address, const std::string& name) {
+    std::string nameInScope;
+    ghidra_decompiler::Scope* scope = scopeOf(arch, name, nameInScope);
+    ghidra_decompiler::FunctionSymbol* symbol = scope->addFunction(address, nameInScope);
+    giveToScope(arch, scope, address);
+    return symbol;
 }
 
 void AnalysisBridge::bridgeFunctions() {
@@ -168,7 +205,7 @@ void AnalysisBridge::bridgeFunctions() {
 
         try {
             ghidra_decompiler::FunctionSymbol* fsym =
-                globalScope->addFunction(decompAddr, funcName);
+                addFunctionSymbol(arch_, decompAddr, funcName);
             if (fsym) {
                 symbolNames_[mappedAddr] = funcName;
                 bridgedCount++;
@@ -354,11 +391,13 @@ void AnalysisBridge::bridgeData() {
     auto add = [&](const Address& at, const std::string& name, ghidra_decompiler::Datatype* type, bool typed) {
         ghidra_decompiler::Address to(dataSpace, mapAddress(static_cast<uint64_t>(at.getOffset())));
         if (globalScope->queryContainer(to, 1, ghidra_decompiler::Address())) return;
-        ghidra_decompiler::SymbolEntry* entry =
-            globalScope->addSymbol(name, type, to, ghidra_decompiler::Address());
+        std::string nameInScope;
+        ghidra_decompiler::Scope* scope = scopeOf(arch_, name, nameInScope);
+        ghidra_decompiler::SymbolEntry* entry = scope->addSymbol(nameInScope, type, to, ghidra_decompiler::Address());
+        giveToScope(arch_, scope, to);
         uint32_t locks = ghidra_decompiler::Varnode::namelock;
         if (typed) locks |= ghidra_decompiler::Varnode::typelock;
-        globalScope->setAttribute(entry->getSymbol(), locks);
+        scope->setAttribute(entry->getSymbol(), locks);
     };
     auto isData = [&](const Address& at) {
         MemoryBlock* block = memory->getBlock(at);
@@ -457,6 +496,19 @@ void AnalysisBridge::bridgeReadOnlyRanges() {
         ghidra_decompiler::Range range(dataSpace, startMapped, endMapped);
         arch_->symboltab->setPropertyRange(ghidra_decompiler::Varnode::readonly, range);
         rangeCount++;
+    }
+
+    // As Ghidra's MappedEntry.getMutabilityOfAddress(): what an instruction writes is not
+    // constant, whatever its section says. Else its first value is folded into the code,
+    // and the branches that value does not take disappear.
+    if (ReferenceManager* references = program_->getReferenceManager()) {
+        for (Reference* reference : references->getAllReferences()) {
+            const RefType* type = reference ? reference->getReferenceType() : nullptr;
+            if (!type || !type->isWrite() || !reference->getToAddress().isMemoryAddress()) continue;
+            const uint64_t at = mapAddress(static_cast<uint64_t>(reference->getToAddress().getOffset()));
+            arch_->symboltab->clearPropertyRange(ghidra_decompiler::Varnode::readonly,
+                                                 ghidra_decompiler::Range(dataSpace, at, at));
+        }
     }
 
     if (std::getenv("ENIGMA_DEBUG") && rangeCount > 0) {

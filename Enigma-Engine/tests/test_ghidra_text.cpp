@@ -3,7 +3,6 @@
 #include "ghidra/Address.h"
 #include "ghidra/AddressSpace.h"
 #include "ghidra/BinaryLoader.h"
-#include "ghidra/CallSpacing.h"
 #include "ghidra/DecompInterface.h"
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/ProgramDB.h"
@@ -19,11 +18,6 @@ static void check(const std::string& name, bool ok) {
 }
 
 int main() {
-    check("call space removed", ghidra::removeCallSpace("x = f (a,g (b));") == "x = f(a,g(b));");
-    check("keyword space kept", ghidra::removeCallSpace("if (a) return (b);") == "if (a) return (b);");
-    check("literals and comments kept",
-          ghidra::removeCallSpace("f (\"a (b\\\" (c\"); /* d (e) */") == "f(\"a (b\\\" (c\"); /* d (e) */");
-
     auto loader = ghidra::createLoader();
     if (!loader || !loader->load(ENIGMA_SOURCE_DIR "/tests/corpus/x64_dyn.elf")) {
         std::cout << "[FAIL] x64_dyn.elf loads\n";

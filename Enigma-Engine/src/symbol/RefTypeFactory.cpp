@@ -216,6 +216,10 @@ const RefType* RefTypeFactory::getDefaultMemoryRefType(CodeUnit* cu, int opIndex
     if (auto* inst = dynamic_cast<Instruction*>(cu)) {
         refType = getDefaultComputedFlowType(inst);
         if (refType != nullptr) return refType;
+        // Ghidra reads this from the p-code; here the decoder of the listing knows it.
+        const auto* flow = inst->getFlowType();
+        const bool flows = flow && (flow->isJump() || flow->isCall());
+        if (const RefType* use = flows ? nullptr : inst->getOperandRefType(opIndex)) return use;
     }
 
     return &RefTypes::DATA;

@@ -10,7 +10,6 @@
 #include <ghidra/LanguageID.h>
 #include <ghidra/AddressSet.h>
 #include <ghidra/AnalysisBridge.h>
-#include <ghidra/CallSpacing.h>
 #include <ghidra/AutoAnalysisManager.h>
 #include <ghidra/TaskMonitor.h>
 #include <ghidra/LoadImageFill.h>
@@ -247,7 +246,7 @@ struct DecompInterface::Impl {
                 if (pair.first == 0 || pair.second.empty()) continue;
                 ghidra_decompiler::Address sAddr(codeSpace,
                     static_cast<ghidra_decompiler::int8>(pair.first));
-                arch->symboltab->getGlobalScope()->addFunction(sAddr, pair.second);
+                ghidra::AnalysisBridge::addFunctionSymbol(arch.get(), sAddr, pair.second);
             }
         }
 
@@ -258,66 +257,6 @@ struct DecompInterface::Impl {
                 uint64_t off = addr.getOffset();
                 auto it = symNames->find(off);
                 return (it != symNames->end()) ? it->second : std::string("");
-            });
-
-            // Set up variable name provider for data-flow naming of globals
-            Memory* varMem = mem;
-            auto* varSpace = const_cast<ghidra::AddressSpace*>(
-                af ? af->getDefaultAddressSpace() : nullptr);
-            auto* varFuncNames = &symbolNames;
-            pc->setVariableNameProvider([varMem, varSpace, varFuncNames](
-                const ghidra_decompiler::Address& addr, ghidra_decompiler::int4 size) -> std::string {
-                // Only rename global (non-stack) unnamed variables
-                if (addr.getSpace()->getType() == ghidra_decompiler::IPTR_SPACEBASE)
-                    return "";
-                if (!varMem || !varSpace) return "";
-                uint64_t offset = addr.getOffset();
-                // Read the VALUE stored at this global variable's address
-                uint8_t raw[8] = {0};
-                int readSz = size > 8 ? 8 : size;
-                ghidra::Address gAddr(varSpace, static_cast<int64_t>(offset));
-                int n = 0;
-                try { n = varMem->getBytes(gAddr, raw, readSz); } catch (...) { return ""; }
-                if (n < 1) return "";
-                // Interpret as little-endian unsigned value
-                uint64_t val = 0;
-                for (int i = n - 1; i >= 0; --i)
-                    val = (val << 8) | raw[i];
-                if (val == 0) return "";
-                // Check if the value is a known function address
-                if (varFuncNames) {
-                    auto fnIt = varFuncNames->find(val);
-                    if (fnIt != varFuncNames->end()) {
-                        std::string fn = fnIt->second;
-                        if (!fn.empty())
-                            return "p_" + fn;
-                    }
-                }
-                // Check if the value points to a readable ASCII string
-                ghidra::Address ptrAddr(varSpace, static_cast<int64_t>(val));
-                uint8_t strBuf[48] = {0};
-                int strN = 0;
-                try { strN = varMem->getBytes(ptrAddr, strBuf, 48); } catch (...) { return ""; }
-                if (strN > 0) {
-                    bool printable = true;
-                    int slen = 0;
-                    for (int i = 0; i < strN; ++i) {
-                        if (strBuf[i] == 0) break;
-                        if (!std::isprint(strBuf[i])) { printable = false; break; }
-                        ++slen;
-                    }
-                    if (printable && slen >= 2) {
-                        std::string s;
-                        for (int i = 0; i < slen && i < 24; ++i)
-                            s.push_back(strBuf[i]);
-                        std::string safe;
-                        safe.reserve(s.size());
-                        for (char c : s)
-                            safe.push_back(std::isalnum(c) ? c : '_');
-                        return "s_" + safe;
-                    }
-                }
-                return "";
             });
         }
 
@@ -414,7 +353,7 @@ struct DecompInterface::Impl {
                     }
                 }
 
-                auto* fsym = arch->symboltab->getGlobalScope()->addFunction(decAddr, funcName);
+                auto* fsym = ghidra::AnalysisBridge::addFunctionSymbol(arch.get(), decAddr, funcName);
                 if (!fsym) {
                     results.decompiled = false;
                     return results;
@@ -526,7 +465,7 @@ struct DecompInterface::Impl {
             return results;
         }
         results.markupXml = xmlStream.str();
-        results.cCode = removeCallSpace(textStream.str());
+        results.cCode = textStream.str();
 
         return results;
     }

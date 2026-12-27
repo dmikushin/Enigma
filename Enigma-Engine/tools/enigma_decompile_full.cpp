@@ -1,6 +1,5 @@
 #include <ghidra/EnigmaPipeline.h>
 #include <ghidra/BinaryLoader.h>
-#include <ghidra/CallSpacing.h>
 #include <ghidra/LoadImageFill.h>
 #include <iostream>
 #include <string>
@@ -2039,9 +2038,9 @@ int main(int argc, char** argv) {
                   << "  total: " << totalMs << "ms  (" << allFds.size() << " functions)\n";
     }
 
-    std::string output = ghidra::removeCallSpace(resolveStringRefs(
+    std::string output = resolveStringRefs(
         resolveFuncRefs(cStream.str(), symbolNames),
-        binaryData, baseAddr, detectedBase));
+        binaryData, baseAddr, detectedBase);
     if (!outputFile.empty()) {
         std::ofstream ofs(outputFile);
         if (!ofs) {

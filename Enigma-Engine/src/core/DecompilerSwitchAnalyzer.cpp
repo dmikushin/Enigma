@@ -4,6 +4,7 @@
 #include <ghidra/ProgramDB.h>
 #include <ghidra/FunctionManager.h>
 #include <ghidra/Function.h>
+#include <ghidra/FunctionIterator.h>
 #include <ghidra/Instruction.h>
 #include <ghidra/Listing.h>
 #include <ghidra/SourceType.h>
@@ -17,6 +18,18 @@
 #include <vector>
 
 namespace ghidra {
+
+static Function* lastFunctionBefore(FunctionManager* functions, const Address& address) {
+    Function* last = nullptr;
+    FunctionIterator it = functions->getFunctions(true);
+    while (it.hasNext()) {
+        Function* function = it.next();
+        if (function && !function->isExternal() && function->getEntryPoint() <= address &&
+            (!last || last->getEntryPoint() < function->getEntryPoint()))
+            last = function;
+    }
+    return last;
+}
 
 DecompilerSwitchAnalyzer::DecompilerSwitchAnalyzer()
     : AbstractAnalyzer("Decompiler Switch Analysis",
@@ -49,8 +62,10 @@ bool DecompilerSwitchAnalyzer::added(Program* program, const AddressSetView& set
             FlowType* flow = instr ? instr->getFlowType() : nullptr;
             if (!flow || !flow->isJump() || !flow->isComputed() || !seen.insert(instr->getAddress()).second)
                 continue;
-            if (Function* func = funcMgr->getFunctionContaining(instr->getAddress()))
-                entries.insert(func->getEntryPoint());
+            // Bodies are not final yet: that of a symbol without a size is only its entry.
+            Function* func = funcMgr->getFunctionContaining(instr->getAddress());
+            if (!func) func = lastFunctionBefore(funcMgr, instr->getAddress());
+            if (func) entries.insert(func->getEntryPoint());
         }
         if (entries.empty()) break;
 

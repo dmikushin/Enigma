@@ -542,11 +542,7 @@ void ScalarOperandAnalyzer::decodeJumpTableTargets(Program* program,
             DisassembledInstruction di = disassembler->disassembleOne(bytes, cur);
             if (di.length <= 0) break;
             auto* inst = new Instruction(program, curAddr, di.mnemonic, di.length, di.flowType);
-            for (size_t oi = 0; oi < di.operands.size(); ++oi)
-                inst->setOperand(static_cast<int>(oi), di.operands[oi]);
-            for (size_t oi = 0; oi < di.operandScalars.size(); ++oi)
-                for (auto& sc : di.operandScalars[oi])
-                    if (sc) inst->addOperandScalar(static_cast<int>(oi), std::move(sc));
+            di.moveOperandsTo(*inst);
             listing->addInstruction(std::unique_ptr<Instruction>(inst));
             FlowType* ft = di.flowType;
             // Only follow conditional targets: unconditional jumps commonly

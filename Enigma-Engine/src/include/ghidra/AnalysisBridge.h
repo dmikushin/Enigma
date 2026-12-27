@@ -21,11 +21,13 @@
 #include <unordered_map>
 
 namespace ghidra_decompiler {
+class FunctionSymbol;
 class Architecture;
 class AddrSpace;
 class Scope;
 class Funcdata;
 class Datatype;
+class Address;
 class TypeFactory;
 }
 
@@ -50,6 +52,12 @@ public:
     /// no-return flag, where calls through its import address table arrive once the
     /// table's constant entries are folded. Needs only the loaded file, no analysis.
     void bridgeImports();
+
+    /// Add a function to the decompiler. A mangled C++ name goes into the namespaces it
+    /// states, so that the printer writes Class::method and leaves out what the calling
+    /// function shares, as it does for Ghidra.
+    static ghidra_decompiler::FunctionSymbol* addFunctionSymbol(ghidra_decompiler::Architecture* arch,
+        const ghidra_decompiler::Address& address, const std::string& name);
 
     /// Lock the prototypes that debug information or the user declared. A function whose
     /// entry point is in `members` gets __thiscall and a leading `this`, unless its

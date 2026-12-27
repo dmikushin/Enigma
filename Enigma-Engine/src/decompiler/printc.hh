@@ -67,16 +67,11 @@ struct PartialSymbolEntry {
 ///  - loop structures
 ///  - etc.
 class PrintC : public PrintLanguage {
+  std::function<std::string(const Address &)> symbolProvider;	///< Names of functions without a symbol
+public:
+  void setSymbolProvider(std::function<std::string(const Address &)> sp) { symbolProvider = std::move(sp); }
 protected:
   static OpToken hidden;		///< Hidden functional (that may force parentheses)
-  
-  using SymbolProvider = std::function<std::string(const Address&)>;
-  SymbolProvider symbolProvider;
-  using VariableNameProvider = std::function<std::string(const Address&, int4 size)>;
-  VariableNameProvider variableNameProvider;
-public:
-  void setSymbolProvider(SymbolProvider sp) { symbolProvider = sp; }
-  void setVariableNameProvider(VariableNameProvider vnp) { variableNameProvider = vnp; }
   static OpToken scope;			///< The sub-scope/namespace operator
   static OpToken object_member;		///< The \e member operator
   static OpToken pointer_member;	///< The \e points \e to \e member operator
@@ -195,7 +190,7 @@ protected:
   void emitPrototypeOutput(const FuncProto *proto,const Funcdata *fd);	///< Emit the output data-type of a function prototype
   void emitPrototypeInputs(const FuncProto *proto);	///< Emit the input data-types of a function prototype
   void emitGlobalVarDeclsRecursive(Scope *symScope);	///< Emit variable declarations for all global symbols under given scope
-  bool emitLocalVarDecls(const Funcdata *fd);		///< Emit variable declarations for a function, return true if any emitted
+  void emitLocalVarDecls(const Funcdata *fd);		///< Emit variable declarations for a function
   void emitStatement(const PcodeOp *inst);		///< Emit a statement in the body of a function
   bool emitInplaceOp(const PcodeOp *op);		///< Attempt to emit an expression rooted at an \e in-place operator
   void emitGotoStatement(const FlowBlock *bl,const FlowBlock *exp_bl,uint4 type);
@@ -344,7 +339,7 @@ public:
   virtual void opFloatRound(const PcodeOp *op) { opFunc(op); }
   virtual void opMultiequal(const PcodeOp *op) {}
   virtual void opIndirect(const PcodeOp *op) {}
-  virtual void opPiece(const PcodeOp *op);
+  virtual void opPiece(const PcodeOp *op) { opFunc(op); }
   virtual void opSubpiece(const PcodeOp *op);
   virtual void opCast(const PcodeOp *op) { opTypeCast(op); }
   virtual void opPtradd(const PcodeOp *op);

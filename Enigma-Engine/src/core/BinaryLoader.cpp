@@ -614,12 +614,17 @@ public:
         for (const auto& sym : symbols_) {
             if (sym.isFunction || sym.address == 0) continue;
             Address symAddr(ramSpace, static_cast<int64_t>(sym.address));
-            if (!mem->getBlock(symAddr)) continue;
+            const MemoryBlock* symBlock = mem->getBlock(symAddr);
+            if (!symBlock) continue;
             if (formatName_ == "COFF") {
                 symTable->createLabel(symAddr, symbolName(sym.name), SourceType::IMPORTED);
             } else if (formatName_ == "ELF" && sym.elfSymbolType == 1 && !sym.name.empty()) {  // STT_OBJECT
                 Symbol* object = symTable->createLabel(symAddr, symbolName(sym.name), SourceType::IMPORTED);
                 if (object) object->setSymbolType(SymbolType::GLOBAL_VARIABLE);
+            } else if (formatName_ == "ELF" && sym.elfSymbolType == 0 && !sym.isExternal &&  // STT_NOTYPE
+                       !sym.name.empty() && sym.name[0] != '$' && symBlock->isExecute() &&  // $a, $d: ARM's mapping symbols
+                       !program->getFunctionManager()->getFunctionAt(symAddr)) {
+                symTable->createLabel(symAddr, symbolName(sym.name), SourceType::IMPORTED);
             }
         }
 

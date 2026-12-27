@@ -7,7 +7,6 @@
 
 #include <ghidra/BinaryLoader.h>
 #include <ghidra/DecompInterface.h>
-#include <ghidra/CallSpacing.h>
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/ProgramDB.h>
 
@@ -112,7 +111,7 @@ int main(int argc, char** argv) {
             if (function.name == "greet")
                 greet[view.document()->line(i).text.trimmed().toStdString()] = view.document()->addressForLine(i);
         }
-        const bool same = normalized(removeCallSpace(shown)) == normalized(result.cCode);
+        const bool same = normalized(shown) == normalized(result.cCode);
         check(function.name + ": the view shows the C text", same);
         if (!same) std::cout << "--- view\n" << shown << "--- C text\n" << result.cCode << "---\n";
         all += shown;

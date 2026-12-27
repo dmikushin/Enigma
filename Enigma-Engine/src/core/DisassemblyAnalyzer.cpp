@@ -280,17 +280,7 @@ bool DisassemblyAnalyzer::added(Program* program, const AddressSetView& set,
 
             // Create ProgramDB Instruction
             auto* inst = new Instruction(program, instAddr, di.mnemonic, di.length, di.flowType);
-            for (size_t oi = 0; oi < di.operands.size(); ++oi) {
-                inst->setOperand(static_cast<int>(oi), di.operands[oi]);
-            }
-            // Propagate decoded operand scalars (ownership transfers to Instruction)
-            for (size_t oi = 0; oi < di.operandScalars.size(); ++oi) {
-                for (auto& scalar : di.operandScalars[oi]) {
-                    if (scalar) {
-                        inst->addOperandScalar(static_cast<int>(oi), std::move(scalar));
-                    }
-                }
-            }
+            di.moveOperandsTo(*inst);
             listing->addInstruction(std::unique_ptr<Instruction>(inst));
             ++totalInstructions;
 
@@ -327,14 +317,7 @@ bool DisassemblyAnalyzer::added(Program* program, const AddressSetView& set,
                 if (delay.length <= 0) return;
                 auto* delayInst = new Instruction(program, ia, delay.mnemonic, delay.length,
                                                   const_cast<FlowType*>(&RefTypes::FALL_THROUGH));
-                for (size_t oi = 0; oi < delay.operands.size(); ++oi) {
-                    delayInst->setOperand(static_cast<int>(oi), delay.operands[oi]);
-                }
-                for (size_t oi = 0; oi < delay.operandScalars.size(); ++oi) {
-                    for (auto& scalar : delay.operandScalars[oi]) {
-                        if (scalar) delayInst->addOperandScalar(static_cast<int>(oi), std::move(scalar));
-                    }
-                }
+                delay.moveOperandsTo(*delayInst);
                 listing->addInstruction(std::unique_ptr<Instruction>(delayInst));
                 ++totalInstructions;
             };

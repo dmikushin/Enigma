@@ -99,6 +99,15 @@ std::vector<Scalar*> Instruction::getOperandScalars(int opIndex) const {
     return operandInfos_[opIndex].scalars;
 }
 
+const RefType* Instruction::getOperandRefType(int opIndex) const {
+    if (opIndex < 0 || opIndex >= static_cast<int>(operandInfos_.size())) return nullptr;
+    return operandInfos_[opIndex].refType;
+}
+
+void Instruction::setOperandRefType(int opIndex, const RefType* type) {
+    getOrCreateOperandInfo(opIndex).refType = type;
+}
+
 void Instruction::addOperandScalar(int opIndex, Scalar* s) {
     getOrCreateOperandInfo(opIndex).scalars.push_back(s);
     scalars_.push_back(s);

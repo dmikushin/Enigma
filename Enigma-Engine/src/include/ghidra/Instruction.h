@@ -86,6 +86,9 @@ public:
     std::vector<Scalar*> getOperandScalars(int opIndex) const;
     void addOperandScalar(int opIndex, Scalar* s);          // the caller keeps it
     void addOperandScalar(int opIndex, std::unique_ptr<Scalar> s); // the instruction owns it
+    // How the operand uses the memory it names; null when unknown
+    const RefType* getOperandRefType(int opIndex) const;
+    void setOperandRefType(int opIndex, const RefType* type);
     std::vector<Register*> getOperandRegisters(int opIndex) const;
     void addOperandRegister(int opIndex, Register* r);
 
@@ -101,6 +104,7 @@ private:
     struct OperandInfo {
         std::vector<Scalar*> scalars;
         std::vector<Register*> registers;
+        const RefType* refType = nullptr;
     };
     OperandInfo& getOrCreateOperandInfo(int opIndex);
 

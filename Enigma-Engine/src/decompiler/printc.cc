@@ -25,7 +25,7 @@ OpToken PrintC::scope = { "::", "", 2, 70, true, OpToken::binary, 0, 0, (OpToken
 OpToken PrintC::object_member = { ".", "", 2, 66, true, OpToken::binary, 0, 0, (OpToken *)0  };
 OpToken PrintC::pointer_member = { "->", "", 2, 66, true, OpToken::binary, 0, 0, (OpToken *)0 };
 OpToken PrintC::subscript = { "[", "]", 2, 66, false, OpToken::postsurround, 0, 0, (OpToken *)0 };
-OpToken PrintC::function_call = { "(", ")", 2, 66, false, OpToken::postsurround, 1, 10, (OpToken *)0 };
+OpToken PrintC::function_call = { "(", ")", 2, 66, false, OpToken::postsurround, 0, 10, (OpToken *)0 };
 OpToken PrintC::bitwise_not = { "~", "", 1, 62, false, OpToken::unary_prefix, 0, 0, (OpToken *)0 };
 OpToken PrintC::boolean_not = { "!", "", 1, 62, false, OpToken::unary_prefix, 0, 0, (OpToken *)0 };
 OpToken PrintC::unary_minus = { "-", "", 1, 62, false, OpToken::unary_prefix, 0, 0, (OpToken *)0 };
@@ -36,23 +36,23 @@ OpToken PrintC::typecast = { "(", ")", 2, 62, false, OpToken::presurround, 0, 0,
 OpToken PrintC::multiply = { "*", "", 2, 54, true, OpToken::binary, 1, 0, (OpToken *)0 };
 OpToken PrintC::divide = { "/", "", 2, 54, false, OpToken::binary, 1, 0, (OpToken *)0 };
 OpToken PrintC::modulo = { "%", "", 2, 54, false, OpToken::binary, 1, 0, (OpToken *)0 };
-OpToken PrintC::binary_plus = { "+", "", 2, 50, true, OpToken::binary, 1, 4, (OpToken *)0 };
-OpToken PrintC::binary_minus = { "-", "", 2, 50, false, OpToken::binary, 1, 4, (OpToken *)0 };
+OpToken PrintC::binary_plus = { "+", "", 2, 50, true, OpToken::binary, 1, 0, (OpToken *)0 };
+OpToken PrintC::binary_minus = { "-", "", 2, 50, false, OpToken::binary, 1, 0, (OpToken *)0 };
 OpToken PrintC::shift_left = { "<<", "", 2, 46, false, OpToken::binary, 1, 0, (OpToken *)0 };
 OpToken PrintC::shift_right = { ">>", "", 2, 46, false, OpToken::binary, 1, 0, (OpToken *)0 };
 OpToken PrintC::shift_sright = { ">>", "", 2, 46, false, OpToken::binary, 1, 0, (OpToken *)0 };
-OpToken PrintC::less_than = { "<", "", 2, 42, false, OpToken::binary, 1, 4, &PrintC::greater_equal };
-OpToken PrintC::less_equal = { "<=", "", 2, 42, false, OpToken::binary, 1, 4, &PrintC::greater_than };
-OpToken PrintC::greater_than = { ">", "", 2, 42, false, OpToken::binary, 1, 4, &PrintC::less_equal };
-OpToken PrintC::greater_equal = { ">=", "", 2, 42, false, OpToken::binary, 1, 4, &PrintC::less_than };
-OpToken PrintC::equal = { "==", "", 2, 38, false, OpToken::binary, 1, 4, &PrintC::not_equal };
-OpToken PrintC::not_equal = { "!=", "", 2, 38, false, OpToken::binary, 1, 4, &PrintC::equal };
-OpToken PrintC::bitwise_and = { "&", "", 2, 34, true, OpToken::binary, 1, 4, (OpToken *)0 };
-OpToken PrintC::bitwise_xor = { "^", "", 2, 30, true, OpToken::binary, 1, 4, (OpToken *)0 };
-OpToken PrintC::bitwise_or = { "|", "", 2, 26, true, OpToken::binary, 1, 4, (OpToken *)0 };
-OpToken PrintC::boolean_and = { "&&", "", 2, 22, false, OpToken::binary, 1, 4, (OpToken *)0 };
-OpToken PrintC::boolean_xor = { "^^", "", 2, 20, false, OpToken::binary, 1, 4, (OpToken *)0 };
-OpToken PrintC::boolean_or = { "||", "", 2, 18, false, OpToken::binary, 1, 4, (OpToken *)0 };
+OpToken PrintC::less_than = { "<", "", 2, 42, false, OpToken::binary, 1, 0, &PrintC::greater_equal };
+OpToken PrintC::less_equal = { "<=", "", 2, 42, false, OpToken::binary, 1, 0, &PrintC::greater_than };
+OpToken PrintC::greater_than = { ">", "", 2, 42, false, OpToken::binary, 1, 0, &PrintC::less_equal };
+OpToken PrintC::greater_equal = { ">=", "", 2, 42, false, OpToken::binary, 1, 0, &PrintC::less_than };
+OpToken PrintC::equal = { "==", "", 2, 38, false, OpToken::binary, 1, 0, &PrintC::not_equal };
+OpToken PrintC::not_equal = { "!=", "", 2, 38, false, OpToken::binary, 1, 0, &PrintC::equal };
+OpToken PrintC::bitwise_and = { "&", "", 2, 34, true, OpToken::binary, 1, 0, (OpToken *)0 };
+OpToken PrintC::bitwise_xor = { "^", "", 2, 30, true, OpToken::binary, 1, 0, (OpToken *)0 };
+OpToken PrintC::bitwise_or = { "|", "", 2, 26, true, OpToken::binary, 1, 0, (OpToken *)0 };
+OpToken PrintC::boolean_and = { "&&", "", 2, 22, false, OpToken::binary, 1, 0, (OpToken *)0 };
+OpToken PrintC::boolean_xor = { "^^", "", 2, 20, false, OpToken::binary, 1, 0, (OpToken *)0 };
+OpToken PrintC::boolean_or = { "||", "", 2, 18, false, OpToken::binary, 1, 0, (OpToken *)0 };
 OpToken PrintC::assignment = { "=", "", 2, 14, false, OpToken::binary, 1, 5, (OpToken *)0 };
 OpToken PrintC::comma = { ",", "", 2, 2, true, OpToken::binary, 0, 0, (OpToken *)0 };
 OpToken PrintC::new_op = { "", "", 2, 62, false, OpToken::space, 1, 0, (OpToken *)0 };
@@ -125,6 +125,7 @@ PrintC::PrintC(Architecture *g,const string &nm) : PrintLanguage(g,nm)
 {
   nullToken = "NULL";
   
+
   castStrategy = new CastStrategyC();
   resetDefaultsPrintC();
 }
@@ -276,19 +277,8 @@ void PrintC::pushTypeStart(const Datatype *ct,bool noident)
     pushAtom(Atom(nm,typetoken,EmitMarkup::type_color,ct));
   }
   else {
-    const string& name = ct->getDisplayName();
-    string mapped;
-    // Map internal Ghidra type names to standard C names
-    if (name == "uint1") mapped = "uint8_t";
-    else if (name == "uint2") mapped = "uint16_t";
-    else if (name == "uint4") mapped = "uint32_t";
-    else if (name == "uint8") mapped = "uint64_t";
-    else if (name == "int1") mapped = "int8_t";
-    else if (name == "int2") mapped = "int16_t";
-    else if (name == "int4") mapped = "int32_t";
-    else if (name == "int8") mapped = "int64_t";
     pushOp(tok,(const PcodeOp *)0);
-    pushAtom(Atom(mapped.empty() ? name : mapped,typetoken,EmitMarkup::type_color,ct));
+    pushAtom(Atom(ct->getDisplayName(),typetoken,EmitMarkup::type_color,ct));
   }
   for(int4 i=typestack.size()-2;i>=0;--i) {
     ct = typestack[i];
@@ -659,61 +649,6 @@ void PrintC::opCall(const PcodeOp *op)
 void PrintC::opCallind(const PcodeOp *op)
 
 {
-  const Varnode *callee = op->getIn(0);
-  uintb funcAddr = 0;
-  bool isKnownFunc = false;
-  if (callee->isConstant()) {
-    funcAddr = callee->getOffset();
-    isKnownFunc = true;
-  }
-  else if (callee->isWritten() && callee->getDef()->code() == CPUI_COPY) {
-    const Varnode *src = callee->getDef()->getIn(0);
-    if (src->isConstant()) {
-      funcAddr = src->getOffset();
-      isKnownFunc = true;
-    }
-  }
-  else if (callee->isWritten() && callee->getDef()->code() == CPUI_CAST) {
-    const Varnode *src = callee->getDef()->getIn(0);
-    if (src->isConstant()) {
-      funcAddr = src->getOffset();
-      isKnownFunc = true;
-    }
-  }
-  if (isKnownFunc) {
-    AddrSpace *spc = glb->getDefaultCodeSpace();
-    uintb byteAddr = AddrSpace::addressToByte(funcAddr, spc->getWordSize());
-    Funcdata *knownFd = glb->symboltab->getGlobalScope()->queryFunction(Address(spc, byteAddr));
-    if (knownFd != (Funcdata *)0) {
-      pushOp(&function_call, op);
-      pushAtom(Atom(knownFd->getDisplayName(), functoken, EmitMarkup::funcname_color, op, knownFd));
-      const Funcdata *fd = op->getParent()->getFuncdata();
-      FuncCallSpecs *fc = fd->getCallSpecs(op);
-      if (fc == (FuncCallSpecs *)0)
-        throw LowlevelError("Missing indirect function callspec");
-      int4 skip = getHiddenThisSlot(op, fc);
-      int4 count = op->numInput() - 1;
-      count -= (skip < 0) ? 0 : 1;
-      if (count > 1) {
-        for(int4 i=0;i<count-1;++i)
-          pushOp(&comma,op);
-        for(int4 i=op->numInput()-1;i>=1;--i) {
-          if (i == skip) continue;
-          pushVn(op->getIn(i),op,mods);
-        }
-      }
-      else if (count == 1) {
-        if (skip == 1)
-          pushVn(op->getIn(2),op,mods);
-        else
-          pushVn(op->getIn(1),op,mods);
-      }
-      else {
-        pushAtom(Atom(EMPTY_STRING,blanktoken,EmitMarkup::no_color));
-      }
-      return;
-    }
-  }
   pushOp(&function_call,op);
   pushOp(&dereference,op);
   const Funcdata *fd = op->getParent()->getFuncdata();
@@ -855,13 +790,9 @@ void PrintC::opReturn(const PcodeOp *op)
     nm = "halt_missing";
     break;
   }
-  {
-    ostringstream haltName;
-    haltName << nm << "_0x" << hex << op->getAddr().getOffset();
-    pushOp(&function_call,op);
-    pushAtom(Atom(haltName.str(),optoken,EmitMarkup::funcname_color,op));
-    pushAtom(Atom(EMPTY_STRING,blanktoken,EmitMarkup::no_color));
-  }
+  pushOp(&function_call,op);
+  pushAtom(Atom(nm,optoken,EmitMarkup::funcname_color,op));
+  pushAtom(Atom(EMPTY_STRING,blanktoken,EmitMarkup::no_color));
 }
 
 void PrintC::opIntZext(const PcodeOp *op,const PcodeOp *readOp)
@@ -1869,10 +1800,6 @@ bool PrintC::pushPtrCodeConstant(uintb val,const TypePointer *ct,
 void PrintC::pushConstant(uintb val,const Datatype *ct,tagtype tag,
 			  const Varnode *vn,const PcodeOp *op,uint4 displayFormat)
 {
-  if (ct == (const Datatype *)0) {
-    push_integer(val,8,false,tag,vn,op,displayFormat);
-    return;
-  }
   Datatype *subtype;
   switch(ct->getMetatype()) {
   case TYPE_UINT:
@@ -2015,20 +1942,15 @@ void PrintC::pushAnnotation(const Varnode *vn,const PcodeOp *op)
     }
   }
   else {
-    string regname;
-    if (variableNameProvider) {
-      regname = variableNameProvider(vn->getAddr(), size);
-    }
-    if (regname.empty()) {
-      regname = glb->translate->getRegisterName(vn->getSpace(),vn->getOffset(),size);
-    }
+    string regname = glb->translate->getRegisterName(vn->getSpace(),vn->getOffset(),size);
     if (regname.empty()) {
       AddrSpace *spc = vn->getSpace();
+      string spacename = spc->getName();
+      spacename[0] = toupper( spacename[0] ); // Capitalize space
       ostringstream s;
-      if (spc->getType() == IPTR_SPACEBASE)
-	s << "local_0x" << hex << vn->getOffset();
-      else
-	s << "ptr_0x" << hex << vn->getOffset();
+      s << spacename;
+      s << hex << setfill('0') << setw(2*spc->getAddrSize());
+      s << AddrSpace::byteToAddress( vn->getOffset(), spc->getWordSize() );
       regname = s.str();
     }
     pushAtom(Atom(regname,vartoken,EmitMarkup::special_color,op,vn));
@@ -2071,18 +1993,9 @@ void PrintC::pushSymbol(const Symbol *sym,const Varnode *vn,const PcodeOp *op)
 void PrintC::pushUnnamedLocation(const Address &addr,
 				   const Varnode *vn,const PcodeOp *op)
 {
-  if (variableNameProvider) {
-    string name = variableNameProvider(addr, vn ? vn->getSize() : 0);
-    if (!name.empty()) {
-      pushAtom(Atom(name, vartoken, EmitMarkup::var_color, op, vn));
-      return;
-    }
-  }
   ostringstream s;
-  if (addr.getSpace()->getType() == IPTR_SPACEBASE)
-    s << "local_0x" << hex << addr.getOffset();
-  else
-    s << "ptr_0x" << hex << addr.getOffset();
+  s << addr.getSpace()->getName();
+  addr.printRaw(s);
   pushAtom(Atom(s.str(),vartoken,EmitMarkup::var_color,op,vn));
 }
 
@@ -2370,18 +2283,13 @@ void PrintC::emitPrototypeInputs(const FuncProto *proto)
 {
   int4 sz = proto->numParams();
   
-  if (sz == 0) {
-    // In C empty parens mean unspecified; in C++ they mean void.
-    // We emit nothing here so the output matches C++ expectations.
-    // cleanCOutput previously stripped (void) via post-processing.
-  }
+  if (sz == 0)
+    emit->print(KEYWORD_VOID,EmitMarkup::keyword_color);
   else {
     bool printComma = false;
     for(int4 i=0;i<sz;++i) {
-      if (printComma) {
+      if (printComma)
 	emit->print(COMMA);
-	emit->spaces(1,8);		// Allow parameter list wrapping
-      }
       ProtoParameter *param = proto->getParam(i);
       if (isSet(hide_thisparam) && param->isThisPointer())
 	continue;
@@ -2408,8 +2316,8 @@ void PrintC::emitPrototypeInputs(const FuncProto *proto)
 /// A formal variable declaration is emitted for every symbol in the given
 /// function scope. I.e. all local variables are declared.
 /// \param fd is the function being emitted
-bool PrintC::emitLocalVarDecls(const Funcdata *fd)
- 
+void PrintC::emitLocalVarDecls(const Funcdata *fd)
+
 {
   bool notempty = false;
 
@@ -2425,7 +2333,8 @@ bool PrintC::emitLocalVarDecls(const Funcdata *fd)
     ++iter;
   }
 
-  return notempty;
+  if (notempty)
+    emit->tagLine();
 }
 
 /// This emits an entire statement rooted at a given operation. All associated expressions
@@ -2746,9 +2655,7 @@ bool PrintC::emitScopeVarDecls(const Scope *symScope,int4 cat)
       notempty = true;
       emitVarDeclStatement(sym);
     }
-  if (notempty)
-    emit->tagLine();
-  return notempty;
+    return notempty;
   }
   MapIterator iter = symScope->begin();
   MapIterator enditer = symScope->end();
@@ -2868,6 +2775,7 @@ void PrintC::docFunction(const Funcdata *fd)
     commsorter.setupFunctionList(instr_comment_type|head_comment_type,fd,*fd->getArch()->commentdb,option_unplaced);
     int4 id1 = emit->beginFunction(fd);
     emitCommentFuncHeader(fd);
+    emit->tagLine();
     emitFunctionDeclaration(fd);	// Causes us to enter function's scope
     int4 id = emit->openBraceIndent(OPEN_CURLY, option_brace_func);
     emitLocalVarDecls(fd);
@@ -2965,12 +2873,8 @@ void PrintC::emitBlockGraph(const BlockGraph *bl)
 {
   const vector<FlowBlock *> &list(bl->getList());
   vector<FlowBlock *>::const_iterator iter;
-  bool first = true;
 
   for(iter=list.begin();iter!=list.end();++iter) {
-    if (!first)
-      emit->tagLine();
-    first = false;
     int4 id = emit->beginBlock(*iter);
     (*iter)->emit(this);
     emit->endBlock(id);
@@ -3066,7 +2970,6 @@ void PrintC::emitBlockCondition(const BlockCondition *bl)
   }
   if (isSet(only_branch) || isSet(comma_separate)) {
     int4 id = emit->openParen(OPEN_PAREN);
-    emit->spaces(0,4);		// Allow line break after opening paren
     bl->getBlock(0)->emit(this);
     pushMod();
     unsetMod(only_branch);
@@ -3083,12 +2986,10 @@ void PrintC::emitBlockCondition(const BlockCondition *bl)
       pol.tok = &boolean_or;
     emitOp(pol);
 
-    emit->spaces(0,4);		// Allow line break before second operand
     int4 id2 = emit->openParen(OPEN_PAREN);
     bl->getBlock(1)->emit(this);
     emit->closeParen(CLOSE_PAREN,id2);
     popMod();
-    emit->spaces(0,4);		// Allow line break before closing paren
     emit->closeParen(CLOSE_PAREN,id);
   }
 }
@@ -3409,11 +3310,13 @@ void PrintC::emitLabel(const FlowBlock *bl)
   }
   ostringstream lb;
   if (bb->isJoined())
-    lb << "joined_0x" << hex << addr.getOffset();
+    lb << "joined_";
   else if (bb->isDuplicated())
-    lb << "dup_0x" << hex << addr.getOffset();
+    lb << "dup_";
   else
-    lb << "code_0x" << hex << addr.getOffset();
+    lb << "code_";
+  lb << addr.getShortcut();
+  addr.printRaw(lb);
   emit->tagLabel(lb.str(),EmitMarkup::no_color,spc,off);
 }
 
@@ -3582,59 +3485,49 @@ void PrintC::emitBlockSwitch(const BlockSwitch *bl)
 /// \param addr is the entry point address of the function
 /// \return the generated name
 string PrintC::genericFunctionName(const Address &addr)
+
 {
   if (symbolProvider) {
-    std::string name = symbolProvider(addr);
+    string name = symbolProvider(addr);
     if (!name.empty()) return name;
   }
-
   ostringstream s;
-  s << "func_0x" << hex << addr.getOffset();
+
+  s << "func_";
+  addr.printRaw(s);
   return s.str();
 }
 
+/// \brief Generate a generic name for an unnamed data-type
+///
+/// \param ct is the given data-type
+/// \return the generated name
 string PrintC::genericTypeName(const Datatype *ct)
+
 {
-  int4 size = ct->getSize();
+  ostringstream s;
   switch(ct->getMetatype()) {
   case TYPE_INT:
-    if (size == 1) return "int8_t";
-    if (size == 2) return "int16_t";
-    if (size >= 3 && size <= 4) return "int32_t";
-    if (size >= 5 && size <= 8) return "int64_t";
-    return "int64_t";
+    s << "unkint";
+    break;
   case TYPE_UINT:
-    if (size == 1) return "uint8_t";
-    if (size == 2) return "uint16_t";
-    if (size >= 3 && size <= 4) return "uint32_t";
-    if (size >= 5 && size <= 8) return "uint64_t";
-    return "uint64_t";
+    s << "unkuint";
+    break;
   case TYPE_UNKNOWN:
-    if (size == 1) return "uint8_t";
-    if (size == 2) return "uint16_t";
-    if (size >= 3 && size <= 4) return "uint32_t";
-    if (size >= 5 && size <= 8) return "uint64_t";
-    return "uint8_t";
+    s << "unkbyte";
+    break;
   case TYPE_SPACEBASE:
-    return "BADSPACEBASE";
+    s << "BADSPACEBASE";
+    return s.str();
   case TYPE_FLOAT:
-    if (size == 4) return "float";
-    if (size == 8) return "double";
-    if (size == 16) return "long double";
-    return "float";
+    s << "unkfloat";
+    break;
   default:
-    return "BADTYPE";
+    s << "BADTYPE";
+    return s.str();
   }
-}
-
-void PrintC::opPiece(const PcodeOp *op)
-{
-  int4 shift = op->getIn(1)->getSize() * 8;
-  pushOp(&bitwise_or, op);
-  pushOp(&shift_left, op);
-  pushVn(op->getIn(0), op, 0);
-  pushConstant(shift, (const Datatype *)0, vartoken, (const Varnode *)0, op, 0);
-  pushVn(op->getIn(1), op, 0);
+  s << dec << ct->getSize();
+  return s.str();
 }
 
 } // End namespace ghidra_decompiler

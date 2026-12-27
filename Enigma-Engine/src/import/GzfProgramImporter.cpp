@@ -1474,17 +1474,7 @@ void GzfProgramImporter::importInstructions(ProgramDB* program) {
             return;
         }
         Address addr(space, static_cast<int64_t>(offset));        auto* inst = new Instruction(program, addr, di.mnemonic, di.length, di.flowType);
-        for (size_t oi = 0; oi < di.operands.size(); ++oi) {
-            inst->setOperand(static_cast<int>(oi), di.operands[oi]);
-        }
-        // Propagate decoded operand scalars (ownership transfers to Instruction)
-        for (size_t oi = 0; oi < di.operandScalars.size(); ++oi) {
-            for (auto& scalar : di.operandScalars[oi]) {
-                if (scalar) {
-                    inst->addOperandScalar(static_cast<int>(oi), std::move(scalar));
-                }
-            }
-        }
+        di.moveOperandsTo(*inst);
         listing->addInstruction(std::unique_ptr<Instruction>(inst));
         stats_.instructions++;
     });
