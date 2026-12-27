@@ -104,8 +104,15 @@ const RefType* Instruction::getOperandRefType(int opIndex) const {
     return operandInfos_[opIndex].refType;
 }
 
-void Instruction::setOperandRefType(int opIndex, const RefType* type) {
-    getOrCreateOperandInfo(opIndex).refType = type;
+int Instruction::getOperandSize(int opIndex) const {
+    if (opIndex < 0 || opIndex >= static_cast<int>(operandInfos_.size())) return 0;
+    return operandInfos_[opIndex].size;
+}
+
+void Instruction::setOperandRefType(int opIndex, const RefType* type, int size) {
+    OperandInfo& operand = getOrCreateOperandInfo(opIndex);
+    operand.refType = type;
+    operand.size = size;
 }
 
 void Instruction::addOperandScalar(int opIndex, Scalar* s) {

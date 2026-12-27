@@ -38,6 +38,7 @@ struct DisassembledInstruction {
     // DATA when it only computes the address, null when the operand is not memory or the
     // decoder does not tell.
     std::vector<const RefType*> operandRefTypes;
+    std::vector<int> operandSizes;  // bytes a memory operand reads or writes; 0 when unknown
     int length;
     FlowType* flowType;
     uint64_t bytes[16];

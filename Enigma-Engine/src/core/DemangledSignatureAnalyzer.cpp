@@ -2,6 +2,7 @@
 #include <ghidra/AddressSet.h>
 #include <ghidra/CharDataType.h>
 #include <ghidra/Composite.h>
+#include <ghidra/DemangledName.h>
 #include <ghidra/Enum.h>
 #include <ghidra/DataTypeManagerImpl.h>
 #include <ghidra/Function.h>
@@ -208,7 +209,19 @@ bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, boo
     if (space != std::string::npos) owner.erase(0, space + 1);
     std::string name = baseName(scope.back());
     bool structor = !owner.empty() && (name == owner || name == "~" + owner);
-    bool takesThis = !owner.empty() && (structor || member);
+    // The name alone does not tell a member from a static one or a namespace from a class.
+    // These are Ghidra's guesses (DemangledFunction.isThisCall): operators that lack an
+    // operand, and names that begin with that of their scope.
+    bool guessed = false;
+    const std::vector<std::string> path = demangledPath(mangled);
+    if (path.size() > 1 && !(path.size() == 2 && path[0] == "std")) {
+        const std::string& last = path.back();
+        const std::string& within = path[path.size() - 2];
+        const bool overloads = last.compare(0, 8, "operator") == 0 && last.compare(0, 12, "operator.new") != 0 &&
+                               last.compare(0, 15, "operator.delete") != 0;
+        guessed = overloads ? parameters.size() <= 1 : last[0] == '~' || last.compare(0, within.size(), within) == 0;
+    }
+    bool takesThis = !owner.empty() && (structor || member || guessed);
 
     while (!function->getParameters().empty()) function->removeVariable(function->getParameters().front());
     if (takesThis)

@@ -92,6 +92,9 @@ private:
     ghidra_decompiler::Scope* getGlobalScope() const;
     ghidra_decompiler::Datatype* toDecompilerDatatype(DataType* dt);
     ghidra_decompiler::Datatype* resolveTypeName(const std::string& typeName);
+    // Prototypes and types of the C library archive, for programs of a 64-bit Unix
+    bool applyClibPrototype(ghidra_decompiler::Funcdata* fd, const std::string& name);
+    ghidra_decompiler::Datatype* clibType(const std::string& text);
     bool applyLibraryPrototype(ghidra_decompiler::Funcdata* fd);
 };
 

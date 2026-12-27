@@ -199,6 +199,8 @@ static void extractOperandRefTypes(const cs_insn* insn, DisassembledInstruction&
                 name.compare(0, 7, "extract") == 0 || name.compare(0, 8, "vextract") == 0;
             if (i == 0 && x86.op_count > 1 && stores) access = CS_AC_WRITE;
             record(i, access);
+            di.operandSizes.resize(di.operandRefTypes.size());
+            di.operandSizes[i] = x86.operands[i].size;
             if (insn->id == X86_INS_LEA || insn->id == X86_INS_NOP) di.operandRefTypes[i] = &RefTypes::DATA;
         }
     }
@@ -211,7 +213,8 @@ void DisassembledInstruction::moveOperandsTo(Instruction& instruction) {
         for (auto& scalar : operandScalars[i])
             if (scalar) instruction.addOperandScalar(static_cast<int>(i), std::move(scalar));
     for (size_t i = 0; i < operandRefTypes.size(); ++i)
-        if (operandRefTypes[i]) instruction.setOperandRefType(static_cast<int>(i), operandRefTypes[i]);
+        if (operandRefTypes[i]) instruction.setOperandRefType(static_cast<int>(i), operandRefTypes[i],
+                                                              i < operandSizes.size() ? operandSizes[i] : 0);
 }
 
 FlowType* Disassembler::determineFlowType(const std::string& mnemonic, const std::vector<std::string>& operands) {

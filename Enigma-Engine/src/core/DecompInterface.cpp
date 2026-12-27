@@ -34,6 +34,7 @@
 #include <cctype>
 #include <cstring>
 #include <mutex>
+#include <iomanip>
 #include <sstream>
 #include <set>
 
@@ -143,6 +144,70 @@ public:
         ghidra_decompiler::Architecture::postSpecFile();
     }
 };
+
+// Symbols for the global variables a decompiled function reads or writes, with the size the
+// first instruction uses. Ghidra's constant propagation finds these references before it
+// decompiles, also those through a pointer in the GOT; here the decompiler finds them.
+// Returns whether anything changed: then the analysis of the function has been cleared.
+static bool declareUsedData(ghidra_decompiler::Architecture& arch, ghidra_decompiler::Funcdata& fd, Program& program) {
+    namespace dec = ghidra_decompiler;
+    constexpr uint64_t lowest = 0x1000; // below it an offset from a null pointer is more likely
+    const dec::AddrSpace* space = arch.getDefaultDataSpace();
+    std::map<uint64_t, std::pair<uint64_t, int>> used; // address -> first instruction, size
+    for (auto it = fd.beginLoc(); it != fd.endLoc(); ++it) {
+        const dec::Varnode* vn = *it;
+        const int size = vn->getSize();
+        if (vn->getSpace() != space || vn->getOffset() < lowest || (size != 1 && size != 2 && size != 4 && size != 8))
+            continue;
+        const auto use = [&](const dec::PcodeOp* op) {
+            if (op->code() == dec::CPUI_MULTIEQUAL || op->code() == dec::CPUI_INDIRECT) return;
+            const std::pair<uint64_t, int> here(op->getAddr().getOffset(), size);
+            auto& known = used.emplace(vn->getOffset(), here).first->second;
+            if (here.first < known.first) known = here;
+        };
+        if (vn->isWritten()) use(vn->getDef());
+        for (auto op = vn->beginDescend(); op != vn->endDescend(); ++op) use(*op);
+    }
+
+    const auto* spaces = program.getAddressFactory();
+    auto* ram = spaces ? const_cast<AddressSpace*>(spaces->getDefaultAddressSpace()) : nullptr;
+    if (!ram) return false;
+    dec::Scope* global = arch.symboltab->getGlobalScope();
+    bool changed = false;
+    const auto clearOnce = [&] { // the analysis refers to the symbols that are about to change
+        if (!changed) arch.clearAnalysis(&fd);
+        changed = true;
+    };
+    for (const auto& [offset, first] : used) {
+        const MemoryBlock* block = program.getMemory()->getBlock(Address(ram, static_cast<int64_t>(offset)));
+        if (block && block->isExecute()) continue;
+        const dec::Address at(arch.getDefaultDataSpace(), offset);
+        // Nothing can be laid out in memory the file does not have: there Ghidra only has a name.
+        dec::Datatype* type = block ? arch.types->getBase(first.second, dec::TYPE_UNKNOWN)
+                                    : arch.types->getBase(1, dec::TYPE_UNKNOWN, "undefined");
+        dec::SymbolEntry* entry = global->queryContainer(at, 1, dec::Address());
+        if (entry && entry->getAddr() == at && !entry->getSymbol()->isNameLocked()) {
+            clearOnce(); // the decompiler made this symbol itself, a moment ago: uRam...
+            entry->getSymbol()->getScope()->removeSymbol(entry->getSymbol());
+            entry = nullptr;
+        }
+        if (entry) {
+            dec::Symbol* symbol = entry->getSymbol();
+            if (!block || !(entry->getAddr() == at) || symbol->isTypeLocked() || symbol->getType()->getSize() != 1 ||
+                symbol->getType()->getMetatype() != dec::TYPE_UNKNOWN || type->getSize() == 1)
+                continue;
+            clearOnce();
+            symbol->getScope()->retypeSymbol(symbol, type);
+        } else {
+            clearOnce();
+            std::ostringstream name;
+            name << "DAT_" << std::hex << std::setw(8) << std::setfill('0') << offset;
+            dec::SymbolEntry* added = global->addSymbol(name.str(), type, at, dec::Address());
+            global->setAttribute(added->getSymbol(), dec::Varnode::namelock);
+        }
+    }
+    return changed;
+}
 
 struct DecompInterface::Impl {
     Program* program;
@@ -376,8 +441,13 @@ struct DecompInterface::Impl {
 
         try {
             arch->clearAnalysis(fd);
-            arch->allacts.getCurrent()->reset(*fd);
-            arch->allacts.getCurrent()->perform(*fd);
+            const auto perform = [&] {
+                arch->allacts.getCurrent()->reset(*fd);
+                arch->allacts.getCurrent()->perform(*fd);
+            };
+            perform();
+            if (program && fd->isProcStarted() && !fd->hasNoCode() && declareUsedData(*arch, *fd, *program))
+                perform();
         } catch (const ghidra_decompiler::LowlevelError& le) {
             if (monitor) monitor->setMessage("Decompile error: " + le.explain);
             results.decompiled = false;

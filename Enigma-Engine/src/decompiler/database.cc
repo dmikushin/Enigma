@@ -2427,6 +2427,11 @@ bool ScopeInternal::isNameUsed(const string &nm,const Scope *op2) const
     if ((*iter)->getName() == nm)
       return true;
   }
+  // A namespace hides a name as well; Ghidra's client looks for both.
+  for(ScopeMap::const_iterator citer=childrenBegin();citer!=childrenEnd();++citer) {
+    if ((*citer).second->getName() == nm)
+      return true;
+  }
   Scope *par = getParent();
   if (par == (Scope *)0 || par == op2)
     return false;

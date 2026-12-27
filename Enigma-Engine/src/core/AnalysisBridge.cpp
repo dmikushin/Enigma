@@ -26,6 +26,7 @@
 #include <ghidra/ParameterDefinition.h>
 #include <ghidra/Instruction.h>
 #include <ghidra/ReferenceManager.h>
+#include <ghidra/ClibArchive.h>
 #include <ghidra/DemangledName.h>
 #include <ghidra/Reference.h>
 
@@ -38,6 +39,7 @@
 
 #include <unordered_map>
 #include <sstream>
+#include <iomanip>
 #include <unordered_set>
 
 namespace ghidra {
@@ -132,7 +134,7 @@ void AnalysisBridge::enrichSymbolNames() {
 static ghidra_decompiler::Scope* scopeOf(ghidra_decompiler::Architecture* arch, const std::string& name,
                                          std::string& nameInScope) {
     ghidra_decompiler::Scope* scope = arch->symboltab->getGlobalScope();
-    nameInScope = name;
+    nameInScope = printableName(name);
     const std::vector<std::string> path = demangledPath(name);
     if (path.empty()) return scope;
     std::string qualified;
@@ -411,11 +413,40 @@ void AnalysisBridge::bridgeData() {
         add(data->getAddress(), name.str(),
             arch_->types->getTypeArray(data->getLength(), arch_->types->getTypeChar(1)), true);
     }
+    // As Ghidra's reference analyzers create data: the first instruction that reads or
+    // writes an address gives the size of what is there, and an address without a symbol
+    // gets a name.
+    std::map<Address, std::pair<Address, int>> used; // address -> first instruction, size
+    Listing* listing = program_->getListing();
+    for (Reference* reference : program_->getReferenceManager()->getAllReferences()) {
+        if (!reference || !reference->getReferenceType() || reference->getReferenceType()->isFlow() ||
+            !reference->getToAddress().isMemoryAddress() || !isData(reference->getToAddress()))
+            continue;
+        const Instruction* user = listing->getInstructionAt(reference->getFromAddress());
+        if (!user) continue;
+        const RefType* use = reference->getReferenceType();
+        int size = use->isRead() || use->isWrite() ? user->getOperandSize(reference->getOperandIndex()) : 0;
+        if (size != 1 && size != 2 && size != 4 && size != 8) size = 0;
+        auto& known = used.emplace(reference->getToAddress(), std::make_pair(reference->getFromAddress(), 0)).first->second;
+        if (size && (!known.second || reference->getFromAddress() < known.first))
+            known = {reference->getFromAddress(), size};
+    }
+    auto undefined = [&](const Address& at) {
+        const auto use = used.find(at);
+        if (use == used.end() || !use->second.second)
+            return arch_->types->getBase(1, ghidra_decompiler::TYPE_UNKNOWN, "undefined");
+        return arch_->types->getBase(use->second.second, ghidra_decompiler::TYPE_UNKNOWN);
+    };
     SymbolIterator it = symbols->getAllProgramSymbols();
     while (it.hasNext()) {
         Symbol* symbol = it.next();
         if (symbol && symbol->getSymbolType() == SymbolType::GLOBAL_VARIABLE && isData(symbol->getAddress()))
-            add(symbol->getAddress(), symbol->getName(), arch_->types->getBase(1, ghidra_decompiler::TYPE_UNKNOWN), false);
+            add(symbol->getAddress(), symbol->getName(), undefined(symbol->getAddress()), false);
+    }
+    for (const auto& use : used) {
+        std::ostringstream name;
+        name << "DAT_" << std::hex << std::setw(8) << std::setfill('0') << use.first.getOffset();
+        add(use.first, name.str(), undefined(use.first), false);
     }
 }
 
@@ -461,6 +492,22 @@ void AnalysisBridge::bridgeLabels() {
             }
         } catch (...) {
         }
+    }
+
+    // A jump gives its target a name, as in Ghidra's listing.
+    for (Reference* reference : program_->getReferenceManager()->getAllReferences()) {
+        const RefType* flow = reference ? reference->getReferenceType() : nullptr;
+        if (!flow || !flow->isJump() || flow->isComputed() || !reference->getToAddress().isMemoryAddress()) continue;
+        const uint64_t target = mapAddress(static_cast<uint64_t>(reference->getToAddress().getOffset()));
+        ghidra_decompiler::Address at(codeSpc, target);
+        const MemoryBlock* block = program_->getMemory()->getBlock(reference->getToAddress());
+        if (!block || !block->isExecute() || globalScope->queryFunction(at) || globalScope->queryCodeLabel(at) ||
+            globalScope->queryContainer(at, 1, ghidra_decompiler::Address()))
+            continue;
+        std::ostringstream name;
+        name << "LAB_" << std::hex << std::setw(8) << std::setfill('0') << target;
+        globalScope->addCodeLabel(at, name.str());
+        bridgedCount++;
     }
 
     if (std::getenv("ENIGMA_DEBUG") && bridgedCount > 0) {
@@ -890,11 +937,80 @@ static std::string cleanImportName(const std::string& raw) {
 }
 
 // Lock the prototype the TypeDatabase has for the name of the function.
+ghidra_decompiler::Datatype* AnalysisBridge::clibType(const std::string& text) {
+    namespace dec = ghidra_decompiler;
+    dec::TypeFactory* types = arch_->types;
+    if (text.size() > 2 && text.compare(text.size() - 2, 2, " *") == 0) {
+        dec::Datatype* to = clibType(text.substr(0, text.size() - 2));
+        return to ? types->getTypePointer(types->getSizeOfPointer(), to, 1) : nullptr;
+    }
+    if (text.back() == ']') {
+        const size_t open = text.rfind(" [");
+        dec::Datatype* element = clibType(text.substr(0, open));
+        const int count = std::atoi(text.c_str() + open + 2);
+        return element && element->getSize() > 0 && count > 0 ? types->getTypeArray(count, element) : nullptr;
+    }
+    if (text == "void") return types->getTypeVoid();
+    // The program's own type of this name comes first; the decompiler allows no second one.
+    if (dec::Datatype* known = types->findByName(text)) return known;
+    const ClibArchive::Type* type = ClibArchive::instance().type(text);
+    if (!type) return nullptr;
+    switch (type->kind) {
+    case 'T': {
+        // A pointer to the function type of the same name
+        if (type->target == text + " *") return types->getTypePointer(type->size, types->getTypeCode(), 1, text);
+        dec::Datatype* target = clibType(type->target);
+        if (dec::Datatype* known = types->findByName(text)) return known; // made on the way: it names itself
+        return target && target->getSize() > 0 ? types->getTypedef(target, text, 0, 0) : target;
+    }
+    case 'S': {
+        dec::TypeStruct* structure = types->getTypeStruct(text); // fields may point back to it
+        std::vector<dec::TypeField> fields;
+        for (const auto& field : type->fields)
+            if (dec::Datatype* t = clibType(field.type))
+                if (t->getSize() > 0) fields.emplace_back(field.offset, field.offset, field.name, t);
+        if (type->size > 0) types->setFields(fields, {}, structure, type->size, type->size % 8 ? 4 : 8, 0);
+        return structure;
+    }
+    case 'E': return types->getTypedef(types->getBase(type->size, dec::TYPE_UINT), text, 0, 0);
+    case 'F': return types->getTypeCode();
+    default: return type->size > 0 ? types->getBase(type->size, dec::TYPE_UNKNOWN) : types->getTypeVoid();
+    }
+}
+
+bool AnalysisBridge::applyClibPrototype(ghidra_decompiler::Funcdata* fd, const std::string& name) {
+    const ClibArchive::Prototype* known = ClibArchive::instance().prototype(name);
+    if (!known) return false;
+    ghidra_decompiler::PrototypePieces pieces;
+    pieces.model = arch_->defaultfp;
+    pieces.name = name;
+    try {
+        pieces.outtype = clibType(known->returnType);
+        for (const auto& parameter : known->parameters) {
+            pieces.intypes.push_back(clibType(parameter.first));
+            pieces.innames.push_back(parameter.second);
+            if (!pieces.intypes.back()) return false;
+        }
+        pieces.firstVarArgSlot = known->variadic ? static_cast<int>(pieces.intypes.size()) : -1;
+        if (!pieces.outtype) return false;
+        fd->getFuncProto().setPieces(pieces);
+    } catch (const ghidra_decompiler::LowlevelError& e) {
+        std::cerr << "AnalysisBridge::applyClibPrototype: the decompiler refused the archive's prototype of "
+                  << name << ": " << e.explain << "\n";
+        return false;
+    }
+    return true;
+}
+
 bool AnalysisBridge::applyLibraryPrototype(ghidra_decompiler::Funcdata* fd) {
     if (!typeDB_) return false;
     // Strip import name decorations for TypeDatabase lookup
     std::string cleanName = cleanImportName(fd->getName());
     if (cleanName.empty()) return false;
+
+    if (arch_->types->getSizeOfPointer() == 8 && typeDB_->getPlatformName() == "Linux" &&
+        applyClibPrototype(fd, cleanName))
+        return true;
 
     std::string returnTypeStr;
     std::vector<std::string> paramTypes;
