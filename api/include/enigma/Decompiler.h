@@ -93,6 +93,15 @@ public:
     // `address` is where Enigma loads the function: for a file linked at fixed addresses,
     // the address nm prints. A function is created there if the analysis finds none.
     Result decompile(const std::string& elfPath, std::uint64_t address) const;
+
+    // The same, told which functions of the file take `this`: `members` has their addresses,
+    // like the file MEMBERS of DecompileOne.java. A mangled name such as _ZN4Sink3putEPKci
+    // does not tell a member function from a static one; without the list, calls to members
+    // are taken for calls without `this`, and arguments are lost or shifted. It works on
+    // functions whose parameters a mangled name or debug information declares. An address
+    // without a function is ignored, and an empty list gives the text of the call above.
+    Result decompile(const std::string& elfPath, std::uint64_t address,
+                     const std::vector<std::uint64_t>& members) const;
 };
 
 } // namespace enigma

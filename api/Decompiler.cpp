@@ -231,7 +231,7 @@ void addWarnings(const std::string& markup, std::vector<Diagnostic>& diagnostics
     }
 }
 
-Result decompileOne(const std::string& path, uint64_t offset) {
+Result decompileOne(const std::string& path, uint64_t offset, const std::vector<uint64_t>& members) {
     checkElfSizes(path);
     auto loader = ghidra::createLoader();
     if (!loader || !loader->load(path))
@@ -274,6 +274,7 @@ Result decompileOne(const std::string& path, uint64_t offset) {
     analysis.waitForAnalysis(0, &monitor);
 
     ghidra::DecompInterface decompiler;
+    decompiler.setMemberFunctions({members.begin(), members.end()});
     if (!decompiler.openProgram(&program)) {
         // Opening reads the specifications of the processor; that is what it can fail on.
         try {
@@ -322,11 +323,16 @@ Decompiler::Decompiler(const Options& options) {
 }
 
 Result Decompiler::decompile(const std::string& elfPath, std::uint64_t address) const {
+    return decompile(elfPath, address, {});
+}
+
+Result Decompiler::decompile(const std::string& elfPath, std::uint64_t address,
+                             const std::vector<std::uint64_t>& members) const {
     refuseForkedChild();
     const std::lock_guard<std::mutex> lock(engineMutex);
     std::string reason;
     try {
-        return decompileOne(elfPath, address);
+        return decompileOne(elfPath, address, members);
     } catch (const Error&) {
         throw;
     } catch (const std::exception& e) {

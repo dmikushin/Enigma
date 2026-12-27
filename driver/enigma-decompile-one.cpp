@@ -1,11 +1,15 @@
 // Print the decompiled C of one function of an ELF file.
 //
-//     enigma-decompile-one ELF ADDRESS
+//     enigma-decompile-one ELF ADDRESS [MEMBERS]
 //
 // ADDRESS is hexadecimal, in the address space Enigma loads the file at (for a
 // file linked at fixed addresses: the address nm prints). A function is created
 // at ADDRESS if the analysis did not find one. Standard output receives the C
 // text and nothing else; the engine's messages go to standard error.
+//
+// MEMBERS is the file DecompileOne.java reads: one hexadecimal address per line, of the
+// functions that take `this`, which a mangled name does not tell. Lines that are not an
+// address are an error; addresses without a function are ignored.
 //
 // The analyzers run over the whole file, so the cost follows the size of the
 // file: give the driver a small ELF that holds the function and what it refers to.
@@ -36,6 +40,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -162,7 +167,25 @@ std::string plainText(const std::string& markup) {
     return text + '\n';
 }
 
-std::string decompileOne(const std::string& path, uint64_t offset) {
+bool parseAddress(const std::string& text, uint64_t& address) {
+    char* end = nullptr;
+    errno = 0;
+    address = std::strtoull(text.c_str(), &end, 16);
+    return end != text.c_str() && !*end && !errno && text[0] != '-';
+}
+
+std::set<uint64_t> readMembers(const std::string& path) {
+    std::ifstream file(path);
+    std::set<uint64_t> members;
+    uint64_t address = 0;
+    for (std::string line; std::getline(file, line); members.insert(address))
+        if (!parseAddress(line, address))
+            throw std::runtime_error(path + ": \"" + line + "\" is not a hexadecimal address");
+    if (!file.eof()) throw std::runtime_error("cannot read " + path);
+    return members;
+}
+
+std::string decompileOne(const std::string& path, uint64_t offset, const std::set<uint64_t>& members) {
     checkElfSizes(path);
     auto loader = ghidra::createLoader();
     if (!loader || !loader->load(path))
@@ -201,6 +224,7 @@ std::string decompileOne(const std::string& path, uint64_t offset) {
     analysis.waitForAnalysis(0, &monitor);
 
     ghidra::DecompInterface decompiler;
+    decompiler.setMemberFunctions(members);
     if (!decompiler.openProgram(&program))
         throw std::runtime_error("the decompiler cannot open the program");
     monitor.setMessage("");
@@ -214,11 +238,8 @@ std::string decompileOne(const std::string& path, uint64_t offset) {
 
 int main(int argc, char** argv) {
     uint64_t offset = 0;
-    char* end = nullptr;
-    errno = 0;
-    if (argc == 3) offset = std::strtoull(argv[2], &end, 16);
-    if (argc != 3 || end == argv[2] || *end || errno || argv[2][0] == '-') {
-        std::cerr << "usage: enigma-decompile-one ELF ADDRESS(hex)\n";
+    if ((argc != 3 && argc != 4) || !parseAddress(argv[2], offset)) {
+        std::cerr << "usage: enigma-decompile-one ELF ADDRESS(hex) [MEMBERS]\n";
         return 2;
     }
     // Several analyzers report on std::cout; only the C text may appear there.
@@ -229,7 +250,7 @@ int main(int argc, char** argv) {
     };
     try {
         useInstalledSpecifications();
-        const std::string text = decompileOne(argv[1], offset);
+        const std::string text = decompileOne(argv[1], offset, argc == 4 ? readMembers(argv[3]) : std::set<uint64_t>());
         std::cout.rdbuf(output);
         std::cout << text << std::flush;
         status = std::cout ? 0 : 1;

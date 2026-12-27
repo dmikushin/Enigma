@@ -4,6 +4,7 @@
 //     test_api DRIVER onefunc.elf SPECIFICATIONS WORK
 #include <enigma/Decompiler.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -26,9 +27,12 @@ static void test(const std::string& name, bool ok) {
     std::fprintf(stderr, "[%s] %s\n", ok ? "PASS" : "FAIL", name.c_str());
 }
 
-static std::string driverText(const std::string& driver, const std::string& elf, unsigned long address) {
+static std::string driverText(const std::string& driver, const std::string& elf, unsigned long address,
+                              const std::string& members = "") {
     std::ostringstream command;
-    command << "env -i '" << driver << "' '" << elf << "' " << std::hex << address << " 2>/dev/null";
+    command << "env -i '" << driver << "' '" << elf << "' " << std::hex << address;
+    if (!members.empty()) command << " '" << members << "'";
+    command << " 2>/dev/null";
     std::string text;
     FILE* pipe = popen(command.str().c_str(), "r");
     if (!pipe) return "";
@@ -126,6 +130,35 @@ int main(int argc, char** argv) {
         texts.push_back(result.c);
     }
     test("some function has a warning", warned);
+
+    // Sink::put(char const*, int) as a member: its calls pass `this` and two arguments.
+    const unsigned long pick = 0x405800, put = 0x401000;
+    const auto calls = [](const std::string& c, size_t arguments) { // how many calls have so many
+        size_t count = 0;
+        const size_t body = c.find('{');
+        for (size_t at = body; (at = c.find("4Sink3putEPKci", at)) != std::string::npos; ++at) {
+            const size_t open = c.find('(', at), close = c.find(");", open);
+            count += size_t(std::count(c.begin() + open, c.begin() + close, ',')) + 1 == arguments;
+        }
+        return count;
+    };
+    const std::string plain = decompiler.decompile(elf, pick).c, member = decompiler.decompile(elf, pick, {put}).c;
+    std::fprintf(stderr, "%s%s", plain.c_str(), member.c_str());
+    test("without the list the calls have two arguments", calls(plain, 2) == 3 && calls(plain, 3) == 0);
+    test("with it three, `this` first", calls(member, 3) == 3 && calls(member, 2) == 0);
+    test("calls of other functions stay", member.find("(\"second case\",1)") != std::string::npos);
+    test("an empty list changes nothing", decompiler.decompile(elf, pick, {}).c == plain);
+    test("an address without a function changes nothing", decompiler.decompile(elf, pick, {0x401abc}).c == plain);
+    test("the list does not outlive its call", decompiler.decompile(elf, pick).c == plain);
+    std::ofstream(work / "members") << "401000\n";
+    std::ofstream(work / "no-members");
+    test("the driver reads the list", driverText(driver, elf, pick, (work / "members").string()) == member);
+    test("  and an empty one", driverText(driver, elf, pick, (work / "no-members").string()) == plain);
+    for (const char* bad : {"40100g\n", "401000\n\n401001\n", "-1\n"}) {
+        std::ofstream(work / "bad-members") << bad;
+        test("  and refuses a bad line", driverText(driver, elf, pick, (work / "bad-members").string()).empty());
+    }
+    test("  and an absent file", driverText(driver, elf, pick, (work / "none").string()).empty());
 
     // Errors, each followed by proof that the object still works.
     std::ofstream(work / "text") << std::string(100, 'x');
