@@ -65,6 +65,19 @@ bool FunctionBodyFinalizer::canAnalyze(Program* program) const {
 //    degrading to unaff_RDI/unaff_RSI.
 // Never drop a symbol the user created or a function that is also a call
 // target. Unconditional jump targets are left alone: those are tail calls.
+// The same holds for an entry the code before it runs into: jumps back to it from further
+// on are the loop or the common end of that code, not tail calls.
+static bool runsInto(Listing* listing, const Address& entry) {
+    const Instruction* before = listing ? listing->getInstructionContaining(entry.add(-1)) : nullptr;
+    if (!before || !(before->getAddress().add(before->getLength()) == entry)) return false;
+    const FlowType* flow = before->getFlowType();
+    // Padding separates functions, except behind a call that does not return; but then the
+    // next one is aligned.
+    if (!flow || !flow->hasFallthrough() || (flow->isCall() && entry.getOffset() % 16 == 0)) return false;
+    const std::string& name = before->getMnemonicString();
+    return name.find("nop") == std::string::npos && name != "int3" && name.compare(0, 4, "xchg") != 0;
+}
+
 static int removeConditionalBranchTargetFunctions(Program* program, MessageLog& log) {
     FunctionManager* funcMgr = program->getFunctionManager();
     ReferenceManager* refMgr = program->getReferenceManager();
@@ -97,8 +110,9 @@ static int removeConditionalBranchTargetFunctions(Program* program, MessageLog& 
 
         Address entryAddr = func->getEntryPoint();
         uint64_t entry = static_cast<uint64_t>(entryAddr.getOffset());
+        const bool reached = runsInto(program->getListing(), entryAddr);
         bool interiorBranch = false;
-        bool directCall = false;
+        bool directCall = false, jumpedTo = false;
         bool externalJump = false;
 
         for (Reference* ref : refMgr->getReferencesTo(entryAddr)) {
@@ -109,6 +123,8 @@ static int removeConditionalBranchTargetFunctions(Program* program, MessageLog& 
                 directCall = true;
                 continue;
             }
+
+            jumpedTo = true;
 
             uint64_t from = static_cast<uint64_t>(ref->getFromAddress().getOffset());
             auto it = std::upper_bound(entries.begin(), entries.end(), from);
@@ -125,7 +141,7 @@ static int removeConditionalBranchTargetFunctions(Program* program, MessageLog& 
             }
         }
 
-        if (interiorBranch && !directCall && !externalJump) {
+        if (!directCall && ((reached && jumpedTo) || (interiorBranch && !externalJump))) {
             doomed.push_back(entryAddr);
         }
     }

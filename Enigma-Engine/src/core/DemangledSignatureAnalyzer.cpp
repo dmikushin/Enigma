@@ -72,7 +72,8 @@ public:
 
     DataType* pointer(DataType* to) { return keep(new PointerDataType(to, 8, dtm_)); }
 
-    DataType* structure(const std::string& name) {
+    DataType* structure(const std::string& demangled) {
+        const std::string name = printableName(demangled);
         DataType* known = dtm_->getDataType(CategoryPath::ROOT(), name);
         if (!known) return keep(new StructureDataType(CategoryPath::ROOT(), name, 0, dtm_));
         if (dynamic_cast<Composite*>(known) || dynamic_cast<Enum*>(known) || dynamic_cast<TypeDef*>(known))
@@ -199,7 +200,7 @@ bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, boo
                 break;
             }
             DataType* type = types.parse(part);
-            if (!type && assumeRegister) type = types.parse("unsigned long");
+            if (!type && assumeRegister && part.find("__int128") == std::string::npos) type = types.parse("unsigned long");
             if (!type) return false;
             parameters.push_back(type);
         }

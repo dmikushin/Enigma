@@ -121,6 +121,7 @@ std::vector<std::string> demangledPath(const std::string& mangled) {
             special = prefix.second;
         }
     useStandardTypedefs(text);
+    replaceAll(text, "unsigned __int128", "unsigned__int128"); // Ghidra's spelling
 
     // The parameter list is the last group in parentheses that ends the text but for
     // qualifiers; the name begins after the last space outside of brackets before it.

@@ -20,8 +20,8 @@ CodeUnit::CodeUnit(Program* program, Address address, DataType* dataType)
     : program_(program), address_(address), dataType_(dataType) {}
 
 Address CodeUnit::getMaxAddress() const {
-    if (!dataType_) return address_;
-    return address_.addNoWrap(dataType_->getLength() - 1);
+    const int length = getLength(); // an instruction has one without a data type
+    return length > 1 ? address_.addNoWrap(length - 1) : address_;
 }
 
 bool CodeUnit::hasReferences() const {
