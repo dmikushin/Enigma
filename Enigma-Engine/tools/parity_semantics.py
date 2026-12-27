@@ -209,7 +209,7 @@ def calls(body):
             if not depth:
                 break
             k += 1
-        if re.sub(r"\d+$", "", name) in BUILTIN or name.startswith("halt_"):
+        if re.sub(r"\d+$", "", name) in BUILTIN or name.startswith("halt_") or base.TYPE.match(name):  # `char (*p)[4]`
             continue
         out[name, 0 if k == i + 2 else commas + 1] += 1
     return out
@@ -415,6 +415,7 @@ def rows_of(a):
         if not candidate or not candidate.strip():
             r["class"] = "none"
         wanted, arity = machine(a.work / f["id"], int(f["addr"], 16), f["size"], names)
+        r["machine"], r["arity known"] = wanted, set(arity)
         for side, i in (("ghidra", 0), ("enigma", 1)):
             have = set(r["canonical"][i][2])
             r[side + " callees"] = (len(wanted & have), len(wanted), sorted(wanted - have))
