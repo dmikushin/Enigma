@@ -4,8 +4,7 @@
 #include <ghidra/DataType.h>
 #include <ghidra/FunctionSignatureImpl.h>
 #include <string>
-#include <vector>
-#include <unordered_map>
+#include <memory>
 
 namespace ghidra {
 
@@ -17,18 +16,9 @@ public:
     bool canAnalyze(Program* program) const override;
     bool added(Program* program, const AddressSetView& set, TaskMonitor* monitor, MessageLog& log) override;
 
-    static std::unordered_map<std::string, FunctionSignatureImpl*>& getSignatureTable();
-
 private:
-    struct KnownSigEntry {
-        const char* retType;
-        std::vector<const char*> paramTypes;
-        bool varargs;
-        bool noreturn;
-        const char* callingConvention;
-    };
-    static std::unordered_map<std::string, FunctionSignatureImpl*> signatureTable_;
-    void ensureSignatureTable(DataTypeManager* dtm);
+    /// The signature of a known function in the types of dtm, nullptr if the name is not known.
+    std::unique_ptr<FunctionSignatureImpl> makeSignature(DataTypeManager* dtm, const std::string& name);
     DataType* resolveType(DataTypeManager* dtm, const std::string& name);
     ParameterDefinition* makeParameter(DataTypeManager* dtm, const char* typeName, const std::string& paramName, int ordinal);
 };

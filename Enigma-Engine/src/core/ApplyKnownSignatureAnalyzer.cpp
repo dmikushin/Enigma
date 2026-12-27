@@ -523,12 +523,6 @@ static const RawSig kKnownSigs[] = {
 
 } // anonymous namespace
 
-std::unordered_map<std::string, FunctionSignatureImpl*> ApplyKnownSignatureAnalyzer::signatureTable_;
-
-std::unordered_map<std::string, FunctionSignatureImpl*>& ApplyKnownSignatureAnalyzer::getSignatureTable() {
-    return signatureTable_;
-}
-
 ApplyKnownSignatureAnalyzer::ApplyKnownSignatureAnalyzer()
     : AbstractAnalyzer("Known Function Signatures",
                        "Applies known return types, parameters, and calling conventions to matched functions.",
@@ -574,56 +568,49 @@ ParameterDefinition* ApplyKnownSignatureAnalyzer::makeParameter(DataTypeManager*
     return new ParameterDefinitionImpl(paramName.empty() ? ("p" + std::to_string(ordinal)) : paramName, dt, "", ordinal);
 }
 
-static DataTypeManager* g_lastDtm = nullptr;
-
-void ApplyKnownSignatureAnalyzer::ensureSignatureTable(DataTypeManager* dtm) {
-    if (dtm != g_lastDtm) {
-        for (auto& pair : signatureTable_) {
-            delete pair.second;
-        }
-        signatureTable_.clear();
-        g_lastDtm = dtm;
-    }
-
+// Made anew for every function: the types belong to one program, and a table kept
+// for the next program would point into the destroyed one.
+std::unique_ptr<FunctionSignatureImpl> ApplyKnownSignatureAnalyzer::makeSignature(DataTypeManager* dtm,
+                                                                                  const std::string& name) {
+    static const auto byName = [] {
+        std::unordered_map<std::string, const RawSig*> map;
+        for (const RawSig& known : kKnownSigs) map.emplace(known.name, &known); // the first of a name counts
+        return map;
+    }();
+    const auto found = byName.find(name);
+    if (found == byName.end()) return nullptr;
+    const RawSig& known = *found->second;
     DataType* voidType = dtm ? dtm->getDataType(CategoryPath("/"), "void") : nullptr;
-    DataType* defaultRetType = voidType;
+    auto sig = std::make_unique<FunctionSignatureImpl>(name);
 
-    int numSigs = sizeof(kKnownSigs) / sizeof(kKnownSigs[0]);
-    for (int i = 0; i < numSigs; ++i) {
-        std::string name(kKnownSigs[i].name);
-        if (signatureTable_.find(name) != signatureTable_.end()) continue;
-
-        auto* sig = new FunctionSignatureImpl(name);
-
-        DataType* retDt = resolveType(dtm, kKnownSigs[i].retType);
-        if (!retDt) {
-            if (strcmp(kKnownSigs[i].retType, "void") == 0 && voidType) retDt = voidType;
-            else if (strcmp(kKnownSigs[i].retType, "BOOL") == 0) {
-                retDt = dtm->getDataType(CategoryPath("/"), "bool");
-                if (!retDt) retDt = dtm->getDataType(CategoryPath("/"), "byte");
-            } else if (strcmp(kKnownSigs[i].retType, "DWORD") == 0 ||
-                       strcmp(kKnownSigs[i].retType, "UINT") == 0 ||
-                       strcmp(kKnownSigs[i].retType, "LONG") == 0 ||
-                       strcmp(kKnownSigs[i].retType, "ULONG") == 0) {
-                retDt = dtm->getDataType(CategoryPath("/"), "dword");
-                if (!retDt) retDt = dtm->getDataType(CategoryPath("/"), "bool"); // fallback
-            }
-            if (!retDt) retDt = defaultRetType;
+    DataType* retDt = resolveType(dtm, known.retType);
+    if (!retDt) {
+        if (strcmp(known.retType, "void") == 0 && voidType) retDt = voidType;
+        else if (strcmp(known.retType, "BOOL") == 0) {
+            retDt = dtm->getDataType(CategoryPath("/"), "bool");
+            if (!retDt) retDt = dtm->getDataType(CategoryPath("/"), "byte");
+        } else if (strcmp(known.retType, "DWORD") == 0 ||
+                   strcmp(known.retType, "UINT") == 0 ||
+                   strcmp(known.retType, "LONG") == 0 ||
+                   strcmp(known.retType, "ULONG") == 0) {
+            retDt = dtm->getDataType(CategoryPath("/"), "dword");
+            if (!retDt) retDt = dtm->getDataType(CategoryPath("/"), "bool"); // fallback
         }
-        sig->setReturnType(retDt);
-
-        for (int j = 0; j < kKnownSigs[i].paramCount; ++j) {
-            ParameterDefinition* param = makeParameter(dtm, kKnownSigs[i].paramTypes[j], "", j);
-            if (param) sig->addArgument(param);
-        }
-
-        sig->setHasVarArgs(kKnownSigs[i].varargs);
-        sig->setHasNoReturn(kKnownSigs[i].noreturn);
-        if (kKnownSigs[i].callingConvention)
-            sig->setCallingConventionName(kKnownSigs[i].callingConvention);
-
-        signatureTable_[name] = sig;
+        if (!retDt) retDt = voidType;
     }
+    sig->setReturnType(retDt);
+
+    for (int j = 0; j < known.paramCount; ++j) {
+        ParameterDefinition* param = makeParameter(dtm, known.paramTypes[j], "", j);
+        if (param) sig->addArgument(param);
+    }
+
+    sig->setHasVarArgs(known.varargs);
+    sig->setHasNoReturn(known.noreturn);
+    if (known.callingConvention)
+        sig->setCallingConventionName(known.callingConvention);
+
+    return sig;
 }
 
 bool ApplyKnownSignatureAnalyzer::added(Program* program, const AddressSetView& set,
@@ -634,8 +621,6 @@ bool ApplyKnownSignatureAnalyzer::added(Program* program, const AddressSetView& 
     if (!funcMgr) return false;
 
     DataTypeManager* dtm = program->getDataTypeManager();
-
-    ensureSignatureTable(dtm);
 
     if (monitor) monitor->setMessage("Applying known function signatures...");
 
@@ -656,19 +641,14 @@ bool ApplyKnownSignatureAnalyzer::added(Program* program, const AddressSetView& 
         std::string funcName = func->getName();
         if (funcName.empty()) continue;
 
-        auto it = signatureTable_.find(funcName);
-        if (it == signatureTable_.end()) continue;
+        FunctionSignatureImpl* sig = makeSignature(dtm, funcName).release(); // the function owns it
+        if (!sig) continue;
+        func->setSignature(sig, SignatureSource::KNOWN_LIBRARY);
 
-        FunctionSignatureImpl* knownSig = it->second;
-        if (!knownSig) continue;
+        if (sig->getReturnType())
+            func->setReturnType(sig->getReturnType(), SignatureSource::KNOWN_LIBRARY);
 
-        auto* cloned = knownSig->clone();
-        func->setSignature(cloned, SignatureSource::KNOWN_LIBRARY);
-
-        if (cloned->getReturnType())
-            func->setReturnType(cloned->getReturnType(), SignatureSource::KNOWN_LIBRARY);
-
-        for (auto* arg : cloned->getArguments()) {
+        for (auto* arg : sig->getArguments()) {
             if (!arg) continue;
             DataType* paramDt = arg->getDataType();
             if (!paramDt) continue;
@@ -676,11 +656,11 @@ bool ApplyKnownSignatureAnalyzer::added(Program* program, const AddressSetView& 
             func->addParameter(param, SignatureSource::KNOWN_LIBRARY);
         }
 
-        if (cloned->hasNoReturn())
+        if (sig->hasNoReturn())
             func->setHasNoReturn(true, SignatureSource::KNOWN_LIBRARY);
 
         PrototypeModel* cc = nullptr;
-        std::string ccName = cloned->getCallingConventionName();
+        std::string ccName = sig->getCallingConventionName();
         if (!ccName.empty() && dtm) {
             cc = dtm->getCallingConvention(ccName);
         }

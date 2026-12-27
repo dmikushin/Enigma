@@ -4,6 +4,7 @@
 #include <ghidra/Address.h>
 #include <ghidra/TaskMonitor.h>
 #include <ghidra/TypeDatabase.h>
+#include <exception>
 #include <string>
 #include <memory>
 #include <vector>
@@ -57,6 +58,9 @@ public:
     /// signatures, no-return flags and references from the program. Callers that run
     /// AutoAnalysisManager themselves after opening pass analyze = false.
     bool openProgram(Program* program, bool analyze = true);
+    /// What the decompiler threw when the last openProgram() returned false; null when it
+    /// failed without an exception.
+    std::exception_ptr openFailure() const;
     void closeProgram();
     bool isOpen() const;
 
@@ -79,6 +83,13 @@ public:
     /// Re-register all function names from ProgramDB into the decompiler's symbol table.
     /// Call after any rename/edit that affects function or symbol names visible to the decompiler.
     void refreshFunctionSymbols();
+
+    /// Read the SLEIGH specifications from this directory and nowhere else. Call before the
+    /// first use of the engine. An embedding program with threads cannot set
+    /// ENIGMA_SLEIGH_DIR instead: setenv() races with every getenv().
+    static void setSpecificationDirectory(const std::string& directory);
+    /// The directory set above; empty when the engine searches for one itself.
+    static std::string specificationDirectory();
 
     static bool initializeLibrary();
     static void shutdownLibrary();
