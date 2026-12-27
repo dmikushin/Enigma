@@ -7,6 +7,7 @@
 #include <exception>
 #include <string>
 #include <memory>
+#include <set>
 #include <vector>
 #include <utility>
 
@@ -58,6 +59,9 @@ public:
     /// signatures, no-return flags and references from the program. Callers that run
     /// AutoAnalysisManager themselves after opening pass analyze = false.
     bool openProgram(Program* program, bool analyze = true);
+    /// Entry points of functions that take `this`, for the next openProgram(). A mangled name
+    /// lists the parameters of a member function but does not tell that it has `this` too.
+    void setMemberFunctions(std::set<uint64_t> entryPoints);
     /// What the decompiler threw when the last openProgram() returned false; null when it
     /// failed without an exception.
     std::exception_ptr openFailure() const;

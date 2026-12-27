@@ -16,6 +16,7 @@
 #include <ghidra/TypeDatabase.h>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <unordered_map>
 
@@ -50,8 +51,10 @@ public:
     /// table's constant entries are folded. Needs only the loaded file, no analysis.
     void bridgeImports();
 
-    /// Lock the prototypes that debug information or the user declared
-    void bridgeFunctionSignatures();
+    /// Lock the prototypes that debug information or the user declared. A function whose
+    /// entry point is in `members` gets __thiscall and a leading `this`, unless its
+    /// parameters already begin with one.
+    void bridgeFunctionSignatures(const std::set<uint64_t>& members = {});
 
     /// Register strings and named data as symbols of the decompiler's global scope
     void bridgeData();

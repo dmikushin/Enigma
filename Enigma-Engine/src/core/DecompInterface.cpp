@@ -152,6 +152,7 @@ struct DecompInterface::Impl {
     ghidra_decompiler::DocumentStorage store;
     bool archInitialized;
     std::exception_ptr openFailure;
+    std::set<uint64_t> memberFunctions;
     std::map<uint64_t, std::string> symbolNames;
 
     Impl() : program(nullptr), loader(nullptr), archInitialized(false) {}
@@ -347,7 +348,7 @@ struct DecompInterface::Impl {
                 bridge.bridgeImports();
                 bridge.bridgeFlowOverrides();
                 bridge.bridgeTypes();
-                bridge.bridgeFunctionSignatures();
+                bridge.bridgeFunctionSignatures(memberFunctions);
                 bridge.bridgeImportSignatures();
                 bridge.bridgeNoReturnFlags();
                 bridge.bridgeReadOnlyRanges();  // first: a symbol takes the property when it is added
@@ -573,6 +574,10 @@ bool DecompInterface::openProgram(Program* program, bool analyze) {
         manager.analyze(&getDummyMonitor());
     }
     return impl->setup(program);
+}
+
+void DecompInterface::setMemberFunctions(std::set<uint64_t> entryPoints) {
+    impl->memberFunctions = std::move(entryPoints);
 }
 
 std::exception_ptr DecompInterface::openFailure() const {
