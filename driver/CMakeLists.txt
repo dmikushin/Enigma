@@ -1,20 +1,12 @@
 # enigma-decompile-one: the C of one function of an ELF file, for use in a pipeline.
+# It is a command line for the library in ../api, which finds the specifications.
 include(GNUInstallDirs)
 set(ENIGMA_INSTALL_DATADIR "${CMAKE_INSTALL_DATADIR}/enigma")
-file(RELATIVE_PATH ENIGMA_DRIVER_SPECS_FROM_BIN
-    "/prefix/${CMAKE_INSTALL_BINDIR}" "/prefix/${ENIGMA_INSTALL_DATADIR}/sleigh")
-
-# The call the driver is a command line for; other programs link the same library.
-add_library(enigma_function_decompiler STATIC function_decompiler.cpp function_decompiler.h)
-target_include_directories(enigma_function_decompiler PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_include_directories(enigma_function_decompiler SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/src/decompiler)
-target_link_libraries(enigma_function_decompiler PRIVATE enigma_engine)
-enigma_apply_warning_policy(enigma_function_decompiler)
 
 add_executable(enigma-decompile-one enigma-decompile-one.cpp)
-target_link_libraries(enigma-decompile-one PRIVATE enigma_function_decompiler)
-target_compile_definitions(enigma-decompile-one PRIVATE
-    ENIGMA_DRIVER_SPECS_FROM_BIN="${ENIGMA_DRIVER_SPECS_FROM_BIN}")
+target_link_libraries(enigma-decompile-one PRIVATE enigma_decompiler)
+file(RELATIVE_PATH libraries "/prefix/${CMAKE_INSTALL_BINDIR}" "/prefix/${CMAKE_INSTALL_LIBDIR}")
+set_target_properties(enigma-decompile-one PROPERTIES INSTALL_RPATH "$ORIGIN/${libraries}")
 enigma_apply_warning_policy(enigma-decompile-one)
 
 # The test needs an x86-64 ELF file, which only such a host builds without a cross compiler.
@@ -36,7 +28,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_6
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/damaged_specs
         -P ${CMAKE_CURRENT_SOURCE_DIR}/test/damaged_specs.cmake)
     add_executable(enigma_driver_repeated_calls test/repeated_calls.cpp)
-    target_link_libraries(enigma_driver_repeated_calls PRIVATE enigma_function_decompiler)
+    target_link_libraries(enigma_driver_repeated_calls PRIVATE enigma_decompiler)
     add_executable(enigma_driver_library_names test/library_names.c)
     target_compile_options(enigma_driver_library_names PRIVATE -O1 -fno-pie -fno-stack-protector -ffreestanding)
     target_link_options(enigma_driver_library_names PRIVATE -nostdlib -static -no-pie -Wl,-e,_strdup)

@@ -12,32 +12,13 @@
 //
 // Exit status: 0 the function was printed, 1 it was not, 2 wrong usage.
 
-#include "function_decompiler.h"
+#include <enigma/Decompiler.h>
 
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
-#include <filesystem>
 #include <iostream>
-#include <system_error>
-
-namespace {
-
-// An installed driver finds the processor specifications relative to itself, so
-// the installation can be moved. ENIGMA_SLEIGH_DIR in the environment wins; in
-// the build tree the engine falls back to the path compiled into it.
-void useInstalledSpecifications() {
-#ifdef __linux__
-    std::error_code ec;
-    const auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (ec) return;
-    const auto specs = self.parent_path() / ENIGMA_DRIVER_SPECS_FROM_BIN;
-    if (std::filesystem::is_directory(specs, ec))
-        setenv("ENIGMA_SLEIGH_DIR", specs.lexically_normal().c_str(), 0);
-#endif
-}
-
-} // namespace
+#include <string>
 
 int main(int argc, char** argv) {
     uint64_t offset = 0;
@@ -48,16 +29,14 @@ int main(int argc, char** argv) {
         std::cerr << "usage: enigma-decompile-one ELF ADDRESS(hex)\n";
         return 2;
     }
-    // The engine has debug output on std::cout; only the C text may appear there.
-    std::streambuf* const output = std::cout.rdbuf(std::cerr.rdbuf());
-    useInstalledSpecifications();
-    const auto result = enigma_driver::decompileFunction(argv[1], offset);
-    std::cout.rdbuf(output);
-    if (!result) {
-        std::cerr << "enigma-decompile-one: " << argv[1] << " at " << argv[2] << ": " << result.message << "\n";
+    std::string text;
+    try {
+        text = enigma::Decompiler().decompile(argv[1], offset).c;
+    } catch (const enigma::Error& e) {
+        std::cerr << "enigma-decompile-one: " << argv[1] << " at " << argv[2] << ": " << e.what() << "\n";
         return 1;
     }
-    std::cout << result.c << std::flush;
+    std::cout << text << std::flush;
     if (!std::cout) {
         std::cerr << "enigma-decompile-one: cannot write to standard output\n";
         return 1;

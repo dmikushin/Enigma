@@ -5,7 +5,7 @@
 //
 // Writes the text of the Nth function to TEXT_DIRECTORY/N.c, for comparison with
 // the output of enigma-decompile-one.
-#include <function_decompiler.h>
+#include <enigma/Decompiler.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -34,8 +34,7 @@ void operator delete(void* p) noexcept {
 }
 void operator delete(void* p, std::size_t) noexcept { operator delete(p); }
 
-using enigma_driver::Error;
-using enigma_driver::decompileFunction;
+using enigma::ErrorCode;
 
 static int failures = 0;
 static void check(bool holds, const std::string& what) {
@@ -52,11 +51,15 @@ int main(int argc, char** argv) {
     for (int i = 3; i < argc; i += 2)
         functions.push_back({argv[i], std::strtoull(argv[i + 1], nullptr, 16), {}});
 
-    const auto fails = [](const std::string& elf, uint64_t address, Error expected) {
-        const auto r = decompileFunction(elf, address);
-        check(!r && r.error == expected && r.c.empty() && !r.message.empty(),
-              elf + ": error " + std::to_string(static_cast<int>(r.error)) + ", expected " +
-                  std::to_string(static_cast<int>(expected)) + ": " + r.message);
+    const enigma::Decompiler decompiler;
+    const auto fails = [&](const std::string& elf, uint64_t address, ErrorCode expected) {
+        try {
+            decompiler.decompile(elf, address);
+            check(false, elf + ": no error");
+        } catch (const enigma::Error& e) {
+            check(e.code() == expected && *e.what(), elf + ": error " + std::to_string(static_cast<int>(e.code())) +
+                      ", expected " + std::to_string(static_cast<int>(expected)) + ": " + e.what());
+        }
     };
     // Round 0 fills the engine's process-wide tables. Round 1 must leave as many
     // objects behind as it found, and goes backwards, so that each function has
@@ -67,18 +70,23 @@ int main(int argc, char** argv) {
             const size_t i = round == 1 ? functions.size() - 1 - n : n;
             Function& f = functions[i];
             const std::string name = f.elf + " at " + argv[4 + 2 * i];
-            const auto r = decompileFunction(f.elf, f.address);
-            check(r && r.message.empty() && !r.c.empty(), name + ": " + r.message);
+            std::string text;
+            try {
+                text = decompiler.decompile(f.elf, f.address).c;
+            } catch (const enigma::Error& e) {
+                check(false, name + ": " + e.what());
+            }
+            check(!text.empty(), name + ": no text");
             if (round == 0) {
-                f.text = r.c;
-                std::ofstream(directory + "/" + std::to_string(i) + ".c") << r.c;
+                f.text = text;
+                std::ofstream(directory + "/" + std::to_string(i) + ".c") << text;
             } else {
-                check(r.c == f.text, name + ": the text differs in the second round");
+                check(text == f.text, name + ": the text differs in the second round");
             }
         }
-        fails(functions[0].elf, 0, Error::Address);
-        fails(damaged, functions[0].address, Error::Input);
-        fails(directory + "/absent", 0, Error::Input);
+        fails(functions[0].elf, 0, ErrorCode::InvalidAddress);
+        fails(damaged, functions[0].address, ErrorCode::InvalidFile);
+        fails(directory + "/absent", 0, ErrorCode::InvalidFile);
         const long left = live - before;
         std::cerr << "round " << round << ": " << left << " objects more than before\n";
         if (round == 1) check(left == 0, "the calls left objects behind");

@@ -29,6 +29,10 @@ install(TARGETS enigma_decompiler EXPORT Enigma
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT api
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT api
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT api)
+# cmake --install BUILD --component driver: enigma-decompile-one needs the library too
+install(TARGETS enigma_decompiler
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT driver
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT driver NAMELINK_SKIP)
 install(FILES include/enigma/Decompiler.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/enigma COMPONENT api)
 install(EXPORT Enigma NAMESPACE Enigma:: FILE EnigmaConfig.cmake

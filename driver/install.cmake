@@ -1,6 +1,6 @@
 # cmake --install BUILD --component driver
 #
-# The driver, the specification files the engine reads at run time (the .sinc and
+# The driver, its library (../api installs it), the specification files the engine reads at run time (the .sinc and
 # .slaspec sources are needed only to compile .sla files), and the licence.
 install(TARGETS enigma-decompile-one
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT driver)
