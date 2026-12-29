@@ -298,6 +298,27 @@ static std::map<uint64_t, int> passedArguments(const ghidra_decompiler::Funcdata
     return passed;
 }
 
+// Address and arguments of every call, for tools/parity_gate2.py: a constant as its value and
+// size, anything else as '?'. The text has no addresses, and its names are what is tested.
+static void listCalls(const ghidra_decompiler::Funcdata& fd) {
+    std::ostringstream out;
+    out << std::hex << "[calls] function " << fd.getAddress().getOffset() << "\n";
+    for (ghidra_decompiler::int4 i = 0; i < fd.numCalls(); ++i) {
+        const ghidra_decompiler::PcodeOp* op = fd.getCallSpecs(i)->getOp();
+        out << "[calls] " << op->getAddr().getOffset();
+        for (ghidra_decompiler::int4 k = 1; k < op->numInput(); ++k) {
+            const ghidra_decompiler::Varnode* vn = op->getIn(k);
+            while (vn->isWritten() && (vn->getDef()->code() == ghidra_decompiler::CPUI_COPY ||
+                                       vn->getDef()->code() == ghidra_decompiler::CPUI_CAST))
+                vn = vn->getDef()->getIn(0);
+            if (vn->isConstant()) out << " " << vn->getOffset() << ":" << vn->getSize();
+            else out << " ?";
+        }
+        out << "\n";
+    }
+    std::cerr << out.str() << "[calls] end\n";
+}
+
 // The decompiler infers the arguments of a call whose prototype is unknown and may lose some.
 // Where the callee's mangled name states more parameters, and every missing one is in a
 // register that is written for this very call, the call gets the name's prototype. It is
@@ -661,6 +682,7 @@ struct DecompInterface::Impl {
             results.calls.push_back(call);
         }
         results.callCount = static_cast<int>(results.calls.size());
+        if (std::getenv("ENIGMA_DEBUG")) listCalls(*fd);
 
         for (ghidra_decompiler::int4 i = 0; i < fd->numJumpTables(); ++i) {
             const ghidra_decompiler::JumpTable* table = fd->getJumpTable(i);

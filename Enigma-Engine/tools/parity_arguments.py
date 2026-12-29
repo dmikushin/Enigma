@@ -19,6 +19,8 @@ call is LOST if the text cannot give each site a call with at least the proven n
 each a call with at most the possible one. Sites are only compared when text and code have the same number of
 calls of that callee; the others are counted as unpaired. Floating-point arguments widen `possible`, stack
 arguments (behind six registers) make it unlimited. The check counts arguments; it does not compare their values.
+
+tools/parity_gate2.py uses sites_of() without any name: there the decompilers state the address of each call.
 """
 import argparse
 import collections
@@ -48,6 +50,9 @@ class Site:
         self.address, self.callee = address, callee
         self.proven = self.possible = 0
         self.shared = False   # a write that another call or a return may explain as well
+        self.beyond = None    # for a jump out of the function: the addresses of the code it goes to, if the file has it
+        self.constant = {}    # position of a proven argument -> (value, bytes), if one instruction sets it to a constant
+        self.floats = False   # a floating-point register was written since the last call, so positions may shift
 
 
 def instructions(elf, entry, size):
@@ -102,6 +107,7 @@ def sites_of(work, entry, size, names):
                    if s["st_shndx"] != "SHN_UNDEF" and s.name and s["st_info"]["type"] == "STT_FUNC"}
         body = instructions(elf, entry, size)
         index = {ins.address: i for i, ins in enumerate(body)}
+        code_at = [(s["sh_addr"], s["sh_size"]) for s in elf.iter_sections() if s["sh_flags"] & 4]
         tables = None
         follow, calls, returns = [], {}, set()
         for i, ins in enumerate(body):
@@ -146,6 +152,8 @@ def sites_of(work, entry, size, names):
     for i, to in calls.items():
         name = "*" if to is None else sem.word(names(symbols[to]) if symbols.get(to, "").startswith("_Z") else symbols.get(to, f"FUN_{to:08x}"))
         out[i] = Site(body[i].address, name)
+        if to is not None and body[i].mnemonic.split()[-1] != "call":
+            out[i].beyond = next((range(a, a + n) for a, n in code_at if a <= to < a + n and n > 1), None)
     # possible: which registers may hold a value in front of each instruction
     registers = set(ORDER) | set(XMM.values())
     live = [None] * len(body)
@@ -191,6 +199,35 @@ def sites_of(work, entry, size, names):
                 proof[next(iter(reached))].add(r)
             for k in reached if len(reached) > 1 else ():
                 out[k].shared = True
+    def writers(i, r):
+        """The instructions whose write of r reaches i; None among them if the entry or a call does."""
+        seen, todo, found = set(), list(before[i]) or [None], set()
+        while todo:
+            k = todo.pop()
+            if k is None or k in seen:
+                found |= {None} if k is None else set()
+                continue
+            seen.add(k)
+            if body[k].mnemonic.split()[-1] == "call":
+                found.add(None)
+            elif r in acts[k][1]:
+                found.add(k)
+            else:
+                todo += before[k] or [None]
+        return found
+
+    def constant(k):
+        ins = body[k]
+        ops = ins.operands
+        if ins.mnemonic in CLEARS and r_same(ops):
+            return 0, ops[0].size
+        if ins.mnemonic in ("mov", "movabs") and ops[1].type == X86_OP_IMM:
+            return ops[1].imm & (1 << 8 * ops[0].size) - 1, ops[0].size
+        return None
+
+    def r_same(ops):
+        return len(ops) == 2 and all(o.type == X86_OP_REG for o in ops) and ops[0].reg == ops[1].reg
+
     result = []
     for i, site in sorted(out.items()):
         if live[i] is None:
@@ -201,6 +238,13 @@ def sites_of(work, entry, size, names):
         while n < 6 and ORDER[n] in held:
             n += 1
         site.possible = UNLIMITED if n == 6 else n + sum(r[0] == "x" for r in held)
+        site.floats = any(writers(i, x) - {None} for x in XMM.values())
+        for r in proof[i]:
+            found = writers(i, r)
+            if len(found) == 1 and None not in found:
+                value = constant(next(iter(found)))
+                if value:
+                    site.constant[ORDER.index(r)] = value
         result.append(site)
     return result
 
@@ -305,6 +349,7 @@ f:  mov %rdi, %rbx
         with open(t / "one.elf", "rb") as f:
             size = next(s["st_size"] for s in ELFFile(f).get_section_by_name(".symtab").iter_symbols() if s.name == "f")
         got = [(s.callee, s.proven, s.possible) for s in sites_of(t, 0x1000, size, sem.Names())]
+        assert sites_of(t, 0x1000, size, sem.Names())[0].constant == {1: (1, 4), 2: (0, 4)}
     assert [g[:2] for g in got] == [("*", 3), ("plain", 0), ("variadic", 4), ("plain", 1), ("left", 1), ("right", 1)], got
     assert got[1][2] == 0 and got[2][2] == 4 and got[4][2] >= 2, got
     c = collections.Counter
