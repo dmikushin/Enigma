@@ -22,6 +22,7 @@
 
 namespace ghidra_decompiler {
 class FunctionSymbol;
+struct PrototypePieces;
 class Architecture;
 class AddrSpace;
 class Scope;
@@ -63,6 +64,11 @@ public:
     /// entry point is in `members` gets __thiscall and a leading `this`, unless its
     /// parameters already begin with one.
     void bridgeFunctionSignatures(const std::set<uint64_t>& members = {});
+
+    /// The decompiler's prototype for the parameters of `function`; false if a type is unknown.
+    /// `returnKnown` tells whether the return type is stated or stays to be inferred.
+    bool prototypeOf(Function* function, const std::set<uint64_t>& members,
+                     ghidra_decompiler::PrototypePieces& pieces, bool& returnKnown);
 
     /// Register strings and named data as symbols of the decompiler's global scope
     void bridgeData();

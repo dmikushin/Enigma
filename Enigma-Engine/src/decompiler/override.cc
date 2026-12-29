@@ -112,6 +112,15 @@ void Override::insertIndirectOverride(const Address &callpoint,const Address &di
   indirectover[callpoint] = directcall;
 }
 
+void Override::clearProtoOverrides(void)
+
+{
+  map<Address,FuncProto *>::iterator iter;
+  for(iter=protoover.begin();iter!=protoover.end();++iter)
+    delete (*iter).second;
+  protoover.clear();
+}
+
 /// \brief Override the assumed function prototype at a specific call site
 ///
 /// The exact input and output storage locations are overridden for a

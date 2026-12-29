@@ -689,6 +689,33 @@ static bool isDeclaredSignature(SignatureSource source) {
     return source == SignatureSource::DWARF || source == SignatureSource::PDB || source == SignatureSource::USER;
 }
 
+bool AnalysisBridge::prototypeOf(Function* func, const std::set<uint64_t>& members,
+                                 ghidra_decompiler::PrototypePieces& pieces, bool& returnKnown) {
+    pieces.model = arch_->defaultfp;
+    pieces.name = func->getName();
+    // A mangled name leaves the return type open: it stays to be inferred.
+    returnKnown = func->getReturnType() != nullptr;
+    pieces.outtype = returnKnown ? toDecompilerDatatype(func->getReturnType()) : arch_->types->getTypeVoid();
+    bool complete = pieces.outtype != nullptr;
+    const auto& params = func->getParameters();
+    if (members.count(static_cast<uint64_t>(func->getEntryPoint().getOffset())) &&
+        (params.empty() || params[0]->getName() != "this")) {
+        ghidra_decompiler::TypeFactory* types = arch_->types;
+        pieces.model = arch_->getModel("__thiscall"); // every Architecture has one
+        pieces.intypes.push_back(types->getTypePointer(types->getSizeOfPointer(), types->getTypeVoid(),
+                                                       arch_->getDefaultDataSpace()->getWordSize()));
+        pieces.innames.push_back("this");
+    }
+    for (Variable* param : func->getParameters()) {
+        pieces.intypes.push_back(toDecompilerDatatype(param->getDataType()));
+        pieces.innames.push_back(param->getName());
+        complete = complete && pieces.intypes.back();
+    }
+    pieces.firstVarArgSlot = func->getSignature() && func->getSignature()->hasVarArgs()
+        ? static_cast<int>(pieces.intypes.size()) : -1;
+    return complete;
+}
+
 void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members) {
     if (!program_ || !arch_) return;
     FunctionManager* fm = program_->getFunctionManager();
@@ -709,29 +736,8 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
         if (!fd) continue;
 
         ghidra_decompiler::PrototypePieces pieces;
-        pieces.model = arch_->defaultfp;
-        pieces.name = func->getName();
-        // A mangled name leaves the return type open: it stays to be inferred.
-        bool returnKnown = func->getReturnType() != nullptr;
-        pieces.outtype = returnKnown ? toDecompilerDatatype(func->getReturnType()) : arch_->types->getTypeVoid();
-        bool complete = pieces.outtype != nullptr;
-        const auto& params = func->getParameters();
-        if (members.count(static_cast<uint64_t>(func->getEntryPoint().getOffset())) &&
-            (params.empty() || params[0]->getName() != "this")) {
-            ghidra_decompiler::TypeFactory* types = arch_->types;
-            pieces.model = arch_->getModel("__thiscall"); // every Architecture has one
-            pieces.intypes.push_back(types->getTypePointer(types->getSizeOfPointer(), types->getTypeVoid(),
-                                                           arch_->getDefaultDataSpace()->getWordSize()));
-            pieces.innames.push_back("this");
-        }
-        for (Variable* param : func->getParameters()) {
-            pieces.intypes.push_back(toDecompilerDatatype(param->getDataType()));
-            pieces.innames.push_back(param->getName());
-            complete = complete && pieces.intypes.back();
-        }
-        pieces.firstVarArgSlot = func->getSignature() && func->getSignature()->hasVarArgs()
-            ? static_cast<int>(pieces.intypes.size()) : -1;
-        if (!complete) continue;
+        bool returnKnown = false;
+        if (!prototypeOf(func, members, pieces, returnKnown)) continue;
         fd->getFuncProto().setPieces(pieces);
         if (!returnKnown) fd->getFuncProto().setOutputLock(false);
     }

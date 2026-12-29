@@ -26,7 +26,8 @@
 namespace {
 
 bool functionHasSize = true;
-constexpr uint64_t codeAddress = 0x401000, stubAddress = 0x402000, tableAddress = 0x403000;
+std::string secondStub; // a function at secondStubAddress, if it has a name
+constexpr uint64_t codeAddress = 0x401000, stubAddress = 0x402000, tableAddress = 0x403000, secondStubAddress = stubAddress + 16;
 int failures = 0;
 std::string tool, work;
 
@@ -68,8 +69,10 @@ std::string elf(const std::vector<Section>& sections, const std::string& stubNam
     file.resize(file.size() + 24);
     append({{1, 4}, {0x12, 1}, {0, 1}, {1, 2}, {codeAddress, 8}, {functionHasSize ? sections[0].bytes.size() : 0, 8}});
     append({{10, 4}, {0x12, 1}, {0, 1}, {2, 2}, {stubAddress, 8}, {1, 8}});
+    if (!secondStub.empty())
+        append({{11 + stubName.size(), 4}, {0x12, 1}, {0, 1}, {2, 2}, {secondStubAddress, 8}, {1, 8}});
     const uint64_t strings = file.size();
-    file += std::string("\0function\0", 10) + stubName + '\0';
+    file += std::string("\0function\0", 10) + stubName + '\0' + secondStub + '\0';
     const uint64_t names = file.size();
     file += std::string("\0.s\0.symtab\0.strtab\0", 20);
     const uint64_t headers = file.size();
@@ -185,11 +188,26 @@ int main(int argc, char** argv) {
     // Nothing reads rdi before, so the decompiler alone would pass (void) or the constants only.
     const std::string enumeration = std::string("\x31\xd2\xbe") + little(7) + "\xe9" +
         little(static_cast<int64_t>(stubAddress - codeAddress - 0xc));
-    // mov rax,[rdi]; mov esi,1; xor edx,edx; call [rax]; xor edx,edx; mov esi,7; xor edi,edi;
-    // jmp send. The second XOR reads the register that holds the last argument of the indirect call.
-    const std::string cleared = std::string("\x48\x8b\x07\xbe") + little(1) + "\x31\xd2\xff\x10\x31\xd2\xbe" +
-        little(7) + "\x31\xff\xe9" + little(static_cast<int64_t>(stubAddress - codeAddress - 0x1a));
-    run("cleared_register", {{codeAddress, cleared, true}, ret}, "_Z4sendPvii", {{",1,0)", ",7,0)"}, {}});
+    // while (true) { p = this->v[4](this, x, 0, 0); p->v[3](p, x); if (this->flag) return; stop(0, x, 200, 0); }
+    // The zeros are XOR EDX,EDX and XOR ECX,ECX before each call. The XOR of one call reads the
+    // register that holds the last argument of the other; this is no use of the argument.
+    const std::string indirect(
+        "\x53\x55\x41\x54\x48\x89\xfd\x48\x89\xf3\x48\x8b\x45\x00\x31\xc9\x31\xd2\x48\x89\xde\x48\x89\xef"
+        "\xff\x50\x20\x49\x89\xc4\x48\x8b\x00\x48\x89\xde\x4c\x89\xe7\xff\x50\x18\x80\x7d\x08\x00\x75\x13"
+        "\x31\xc9\xba\xc8\x00\x00\x00\x31\xff\x48\x89\xde\xe8\xbf\x0f\x00\x00\xeb\xc7\x41\x5c\x5d\x5b\xc3", 72);
+    run("argument_of_indirect_call", {{codeAddress, indirect, true}, ret}, "_Z4stopPKcS0_i4Kind",
+        {{",0,0);", ",200,0);"}, {}});
+    // The same with note(this, x, 0, 0) as the first call, and note(char const*, ...)
+    const std::string variadic(
+        "\x53\x55\x41\x54\x48\x89\xfd\x48\x89\xf3\x48\x8b\x45\x00\x31\xc9\x31\xd2\x31\xc0\x48\x89\xde\x48"
+        "\x89\xef\xe8\xf1\x0f\x00\x00\x4c\x8b\x65\x10\x49\x8b\x04\x24\x48\x89\xde\x4c\x89\xe7\xff\x50\x18"
+        "\x80\x7d\x08\x00\x75\x13\x31\xc9\xba\xc8\x00\x00\x00\x31\xff\x48\x89\xde\xe8\xb9\x0f\x00\x00\xeb"
+        "\xc1\x41\x5c\x5d\x5b\xc3", 78);
+    const Section stubs{stubAddress, "\xc3" + std::string(15, '\x90') + "\xc3", true};
+    secondStub = "_Z4notePKcz";
+    run("argument_of_variadic_call", {{codeAddress, variadic, true}, stubs}, "_Z4stopPKcS0_i4Kind",
+        {{",0,0);", ",200,0);"}, {}});
+    secondStub.clear();
     run("enumeration_by_value", {{codeAddress, enumeration, true}, ret}, "_Z4sendPvi4Kind", {{"7,0)"}, {}});
     return failures != 0;
 }

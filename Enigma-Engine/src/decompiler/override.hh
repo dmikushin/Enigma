@@ -73,6 +73,7 @@ public:
   bool hasDeadcodeDelay(AddrSpace *spc) const;
   void insertIndirectOverride(const Address &callpoint,const Address &directcall);
   void insertProtoOverride(const Address &callpoint,FuncProto *p);
+  void clearProtoOverrides(void);	///< Remove every prototype override (not in Ghidra)
   void insertMultistageJump(const Address &addr);
   void insertFlowOverride(const Address &addr,uint4 type);
 
