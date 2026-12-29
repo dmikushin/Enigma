@@ -1837,6 +1837,18 @@ bool Funcdata::checkCallDoubleUse(const PcodeOp *opmatch,const PcodeOp *op,const
   return false;
 }
 
+/// Whether two Varnodes are one, or the same piece of one (the halves an instruction reads twice)
+static bool isSameValue(const Varnode *a,const Varnode *b)
+
+{
+  if (a == b) return true;
+  if (!a->isWritten() || !b->isWritten()) return false;
+  const PcodeOp *x = a->getDef();
+  const PcodeOp *y = b->getDef();
+  return x->code() == CPUI_SUBPIECE && y->code() == CPUI_SUBPIECE && a->getSize() == b->getSize() &&
+    x->getIn(0) == y->getIn(0) && x->getIn(1)->getOffset() == y->getIn(1)->getOffset();
+}
+
 /// \brief Test if the given Varnode seems to only be used by a CALL
 ///
 /// Part of testing whether a Varnode makes sense as parameter passing storage is looking for
@@ -1902,6 +1914,14 @@ bool Funcdata::onlyOpUse(const Varnode *invn,const PcodeOp *opmatch,const ParamT
 	  }
 	}
 	res = false;
+	break;
+      case CPUI_INT_XOR:
+      case CPUI_INT_SUB:
+	// Not in Ghidra: XOR ECX,ECX clears a register for a later call and does not use its
+	// value. The rules that fold it run later; until then an argument of this call got
+	// lost when the prototype of the later call was locked.
+	if (isSameValue(op->getIn(0),op->getIn(1))) continue;
+	curFlags |= TraverseNode::actionalt;
 	break;
       case CPUI_MULTIEQUAL:
       case CPUI_INT_SEXT:

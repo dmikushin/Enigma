@@ -185,6 +185,11 @@ int main(int argc, char** argv) {
     // Nothing reads rdi before, so the decompiler alone would pass (void) or the constants only.
     const std::string enumeration = std::string("\x31\xd2\xbe") + little(7) + "\xe9" +
         little(static_cast<int64_t>(stubAddress - codeAddress - 0xc));
+    // mov rax,[rdi]; mov esi,1; xor edx,edx; call [rax]; xor edx,edx; mov esi,7; xor edi,edi;
+    // jmp send. The second XOR reads the register that holds the last argument of the indirect call.
+    const std::string cleared = std::string("\x48\x8b\x07\xbe") + little(1) + "\x31\xd2\xff\x10\x31\xd2\xbe" +
+        little(7) + "\x31\xff\xe9" + little(static_cast<int64_t>(stubAddress - codeAddress - 0x1a));
+    run("cleared_register", {{codeAddress, cleared, true}, ret}, "_Z4sendPvii", {{",1,0)", ",7,0)"}, {}});
     run("enumeration_by_value", {{codeAddress, enumeration, true}, ret}, "_Z4sendPvi4Kind", {{"7,0)"}, {}});
     return failures != 0;
 }
