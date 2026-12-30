@@ -54,6 +54,8 @@ struct SymbolInfo {
     // emit undefined imported functions this way; retain the raw classification
     // so relocations can still create external function records faithfully.
     uint8_t elfSymbolType = 0xFF;
+    // ELF: st_shndx, the section the symbol is defined in; 0 if it is undefined.
+    uint16_t sectionIndex = 0;
     // GP-6766: MIPS16e function (ELF STO_MIPS16 st_other flag). The loader
     // sets this for MIPS STT_FUNC symbols; populateProgram records a decode
     // range so SLEIGH uses 16-bit tables there (the native Capstone path has

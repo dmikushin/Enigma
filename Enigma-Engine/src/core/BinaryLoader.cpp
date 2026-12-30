@@ -611,7 +611,7 @@ public:
             if (sym.isFunction && sym.address > 0) populateFunction(program, mem, ramSpace, sym);
 
         // Defined non-function symbols become labels at their mapped address.
-        if (formatName_ == "ELF") populateELFLabels(program, mem, ramSpace);
+        if (formatName_ == "ELF") populateELFLabels(program, ramSpace);
         for (const auto& sym : symbols_) {
             if (formatName_ != "COFF" || sym.isFunction || sym.address == 0) continue;
             Address symAddr(ramSpace, static_cast<int64_t>(sym.address));
@@ -816,19 +816,23 @@ private:
 
     // Every symbol that does not name its function is a label. The one that Ghidra prefers comes first,
     // which makes it the primary symbol of the address.
-    void populateELFLabels(ProgramDB* program, DefaultMemory* mem, AddressSpace* ramSpace) {
+    void populateELFLabels(ProgramDB* program, AddressSpace* ramSpace) {
         SymbolTable* symbols = program->getSymbolTable();
+        // ARM and AArch64 toolchains mark the kind of what follows with $a, $t, $x and $d.
+        const bool marks = arch_ == "ARM" || arch_ == "AARCH64" || arch_ == "RISCV";
         for (const bool primary : {true, false})
             for (const auto& sym : symbols_) {
                 const auto preferred = elfPrimaryNames_.find(sym.address);
                 if (preferred == elfPrimaryNames_.end() || (preferred->second == sym.name) != primary) continue;
+                if (sym.elfSymbolType == 3 || sym.elfSymbolType == 4 || sym.elfSymbolType == 6) continue; // section, file, TLS
+                if (sym.elfSymbolType == 0 && marks && sym.name[0] == '$') continue;
+                // A symbol of data that is not loaded has an address in its section only.
+                if (sym.sectionIndex < sections_.size() && !sections_[sym.sectionIndex].isAllocated &&
+                    sym.sectionIndex != 0 && !elfFromSegments_) continue;
+                // An address need not be in memory: _end is the first one behind it.
                 const Address at(ramSpace, static_cast<int64_t>(sym.address));
-                const MemoryBlock* block = mem->getBlock(at);
                 const Function* function = program->getFunctionManager()->getFunctionAt(at);
-                if (!block || (primary && function)) continue;
-                if (sym.elfSymbolType == 0 &&  // STT_NOTYPE
-                    (sym.isExternal || sym.name[0] == '$' || !block->isExecute() || function)) // $a, $d: ARM's mapping symbols
-                    continue;
+                if (primary && function) continue;
                 Symbol* label = symbols->createLabel(at, symbolName(sym.name), SourceType::IMPORTED);
                 if (sym.elfSymbolType == 1) label->setSymbolType(SymbolType::GLOBAL_VARIABLE); // STT_OBJECT
                 if (function) label->setPrimary(false);
@@ -2007,6 +2011,7 @@ private:
         // (ElfSymbol.isExternal disregards symbol type, value and size)
         sym.isExternal = (bind == 1 || bind == 2) && shndx == 0;
         sym.elfSymbolType = type;
+        sym.sectionIndex = shndx;
         // GP-6766: MIPS16e functions carry STO_MIPS16 (0xF0) in st_other.
         // Gate on MIPS: st_other high bits mean other things elsewhere.
         sym.isMips16 = arch_ == "MIPS" && type == 2 && shndx != 0 && (other & 0xF0) == 0xF0;
