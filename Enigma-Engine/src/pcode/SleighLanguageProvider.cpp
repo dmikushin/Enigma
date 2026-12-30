@@ -1,16 +1,20 @@
 #include <ghidra/SleighLanguageProvider.h>
 #include <ghidra/DecompInterface.h>
 #include <ghidra/SleighLanguage.h>
-#include <ghidra/SleighCompilerSpecDescription.h>
 #include <ghidra/SleighLanguageFile.h>
 #include <ghidra/XmlPullParser.h>
 #include <ghidra/LanguageNotFoundException.h>
 #include <ghidra/TaskMonitor.h>
+#include <globalcontext.hh>
+#include <sleigh.hh>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <iostream>
 #include <cstdlib>
+#include <map>
+#include <mutex>
 
 #ifndef ENIGMA_SLEIGH_DIR
 #define ENIGMA_SLEIGH_DIR ""
@@ -80,6 +84,78 @@ bool SleighLanguageProvider::isLanguageLoaded(const LanguageID& languageId) {
     auto it = languages_.find(languageId.toString());
     if (it == languages_.end()) return false;
     return it->second->lang != nullptr;
+}
+
+/// The <pointer_size> of the <data_organization> in a .cspec file, 0 if it has none
+static int readPointerSize(const std::string& specFile) {
+    std::ifstream file(specFile);
+    if (!file) throw std::runtime_error("Could not open file");
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    XmlPullParser parser(buffer.str());
+    bool inside = false;
+    while (parser.hasNext()) {
+        const XmlElement elem = parser.nextElement();
+        if (elem.getName() == "data_organization") inside = !elem.isEnd();
+        else if (inside && !elem.isEnd() && elem.getName() == "pointer_size")
+            return std::stoi(elem.getAttribute("value"), nullptr, 0);
+    }
+    return 0;
+}
+
+/// The name of the default space and the bytes an address in it takes. Only the .sla file tells:
+/// the size of the language in the .ldefs file differs from it for some 8-bit processors.
+static std::pair<std::string, int> readDefaultSpace(const std::string& slaFile) {
+    static std::mutex mutex;
+    static std::map<std::string, std::pair<std::string, int>> known;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (auto it = known.find(slaFile); it != known.end()) return it->second;
+    if (!DecompInterface::initializeLibrary()) throw std::runtime_error("The decompiler library is not initialized");
+    try {
+        ghidra_decompiler::ContextInternal context;
+        ghidra_decompiler::Sleigh sleigh(nullptr, &context);
+        ghidra_decompiler::DocumentStorage store;
+        std::istringstream tag("<sleigh>" + slaFile + "</sleigh>");
+        store.registerTag(store.parseDocument(tag)->getRoot());
+        sleigh.initialize(store);
+        const auto* space = sleigh.getDefaultCodeSpace();
+        return known[slaFile] = {space->getName(), static_cast<int>(space->getAddrSize())};
+    } catch (const ghidra_decompiler::LowlevelError& e) {
+        throw std::runtime_error(e.explain);
+    }
+}
+
+std::optional<SleighLanguageProvider::Target> SleighLanguageProvider::getTarget(
+        const LanguageID& languageId, const CompilerSpecID& compilerSpecId) const {
+    auto it = languages_.find(languageId.toString());
+    if (it == languages_.end()) return std::nullopt;
+    const SleighLanguageDescription& language = *it->second->langDesc;
+
+    // Reading may fail, but not fatally here: the decompiler refuses such specifications with
+    // an error of its own.
+    int pointerSize = 0;
+    auto read = [&](const std::string& file, auto reader) {
+        try {
+            pointerSize = reader(file);
+        } catch (const std::exception& e) {
+            std::cerr << "Problem loading " << file << ": " << e.what() << "\n";
+        }
+    };
+    const auto specs = language.getCompilerSpecDescriptions();
+    if (!specs.empty()) {
+        auto spec = std::find_if(specs.begin(), specs.end(), [&](const CompilerSpecDescription& s) {
+            return s.getId() == compilerSpecId.getIdAsString();
+        });
+        read((spec == specs.end() ? specs.front() : *spec).getSource(), readPointerSize);
+    }
+    // As DataOrganizationImpl.getDefaultOrganization() in Ghidra
+    if (pointerSize == 0 && language.getLanguageFile())
+        read(language.getLanguageFile()->getSlaFile(), [&](const std::string& file) {
+            const auto [name, size] = readDefaultSpace(file);
+            return language.getTruncatedSpaceNames().count(name) ? language.getTruncatedSpaceSize(name) : size;
+        });
+    if (pointerSize == 0) pointerSize = (language.getSize() + 7) / 8;
+    return Target{language.getEndian() == Endian::BIG, pointerSize};
 }
 
 static std::vector<std::filesystem::path> getSleighCandidates() {
@@ -183,6 +259,7 @@ void SleighLanguageProvider::read(XmlPullParser* parser, const std::string& pare
             
             std::string descriptionText;
             std::vector<CompilerSpecDescription> compilerSpecs;
+            std::map<std::string, int> truncatedSpaces;
             
             // Look ahead for description and compiler
             while (parser->hasNext()) {
@@ -195,11 +272,13 @@ void SleighLanguageProvider::read(XmlPullParser* parser, const std::string& pare
                 subElem = parser->nextElement();
                 if (subElem.getName() == "description" && !subElem.isEnd()) {
                     descriptionText = subElem.getText();
+                } else if (subElem.getName() == "truncate_space" && !subElem.isEnd()) {
+                    truncatedSpaces[subElem.getAttribute("space")] = std::stoi(subElem.getAttribute("size"));
                 } else if (subElem.getName() == "compiler" && !subElem.isEnd()) {
                     CompilerSpecID compId(subElem.getAttribute("id"));
                     std::string compName = subElem.getAttribute("name");
                     std::string compSpec = subElem.getAttribute("spec");
-                    compilerSpecs.push_back(SleighCompilerSpecDescription(compId, compName, compSpec));
+                    compilerSpecs.push_back(CompilerSpecDescription(compId, compName, parentDirectory + "/" + compSpec));
                 }
             }
             
@@ -207,6 +286,8 @@ void SleighLanguageProvider::read(XmlPullParser* parser, const std::string& pare
             auto desc = new SleighLanguageDescription(id, descriptionText, Processor(processorName),
                                                       endian, instrEndian, size, variant, version, minorVersion);
             desc->setDeprecated(deprecated);
+            for (const auto& [space, bytes] : truncatedSpaces) desc->setTruncatedSpace(space, bytes);
+            desc->setCompilerSpecDescriptions(std::move(compilerSpecs));
             desc->setDefsFile(parentDirectory + "/" + ldefs);
             if (!pspec.empty()) desc->setSpecFile(parentDirectory + "/" + pspec);
             

@@ -318,7 +318,8 @@ std::unique_ptr<ProgramDB> SnapshotReader::deserialize(const uint8_t* data, size
         dynamic_cast<ProgramContextImpl*>(program->getProgramContext());
     std::map<int64_t, Register*> varRegCache;
 
-    bool bigEndian = snapshot->is_big_endian();
+    // Not snapshot->is_big_endian(): older versions wrote `true` for every program.
+    const bool bigEndian = program->getMemory()->isBigEndian();
 
     // Memory blocks with bytes, permissions and comments.
     if (auto* memBlocks = snapshot->memory_blocks()) {

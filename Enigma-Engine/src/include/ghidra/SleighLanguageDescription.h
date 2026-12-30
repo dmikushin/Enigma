@@ -45,6 +45,11 @@ public:
     }
 
     void setDeprecated(bool d) { deprecated_ = d; }
+    void setTruncatedSpace(const std::string& spaceName, int size) {
+        truncatedSpaces_.insert(spaceName);
+        truncatedSpaceMap_[spaceName] = size;
+    }
+    void setCompilerSpecDescriptions(std::vector<CompilerSpecDescription> specs) { compilerSpecs_ = std::move(specs); }
 
     void setDefsFile(const std::string& f) { defsFile_ = f; }
     void setSpecFile(const std::string& f) { specFile_ = f; }

@@ -154,8 +154,11 @@ private:
     template <class Match> bool removeIf(Match match);
 
 public:
-    explicit DefaultMemory(bool bigEndian = true);
+    explicit DefaultMemory(bool bigEndian);
+    /// A pointer would silently convert to `true`, i.e. big endian
+    explicit DefaultMemory(const void*) = delete;
     bool isBigEndian() const override;
+    void setBigEndian(bool bigEndian) { bigEndian_ = bigEndian; }
     long long getSize() const override;
     MemoryBlock* getBlock(const Address& addr) override;
     MemoryBlock* getBlock(const std::string& blockName) override;
