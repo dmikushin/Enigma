@@ -300,6 +300,15 @@ std::vector<uint8_t> SnapshotWriter::serialize(const ProgramDB& program) {
                 ccName.c_str()));
         }
         auto it = fm->getFunctions(true);
+        // An external function lives in the EXTERNAL address space at the same offset as its
+        // EXTERNAL-block thunk in memory; the key carries the space, as the symbol keys do.
+        auto snapAddress = [](const Address& a) -> uint64_t {
+            uint64_t off = static_cast<uint64_t>(a.getOffset());
+            const AddressSpace* space = a.getAddressSpace();
+            if (space && space->getType() == AddressSpace::TYPE_EXTERNAL)
+                return 0x5000000000000000ull | (off & 0xFFFFFFFFull);
+            return off;
+        };
         while (it.hasNext()) {
             Function* func = it.next();
             std::vector<flatbuffers::Offset<fb::AddressRange>> bodyRanges;
@@ -341,7 +350,7 @@ std::vector<uint8_t> SnapshotWriter::serialize(const ProgramDB& program) {
             Function* thunked = func->getThunkedFunction();
             functions.push_back(fb::CreateFunctionRecordDirect(builder,
                 func->getName().c_str(),
-                static_cast<uint64_t>(func->getEntryPoint().getOffset()),
+                snapAddress(func->getEntryPoint()),
                 bodyRanges.empty() ? nullptr : &bodyRanges,
                 func->getCallingConvention() ? func->getCallingConvention()->getName().c_str() : nullptr,
                 retDt ? retDt->getName().c_str() : nullptr,
@@ -355,7 +364,7 @@ std::vector<uint8_t> SnapshotWriter::serialize(const ProgramDB& program) {
                 nullptr,
                 params.empty() ? nullptr : &params,
                 func->isThunk(),
-                thunked ? static_cast<uint64_t>(thunked->getEntryPoint().getOffset()) : 0,
+                thunked ? snapAddress(thunked->getEntryPoint()) : 0,
                 locals.empty() ? nullptr : &locals));
         }
     }

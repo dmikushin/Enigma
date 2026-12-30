@@ -315,6 +315,12 @@ target_link_libraries(enigma_test_address_set_copy PRIVATE enigma_engine)
 enigma_apply_warning_policy(enigma_test_address_set_copy)
 add_test(NAME enigma_test_address_set_copy COMMAND enigma_test_address_set_copy)
 
+add_executable(enigma_test_snapshot_imports tests/test_snapshot_imports.cpp)
+target_link_libraries(enigma_test_snapshot_imports PRIVATE enigma_engine)
+target_compile_definitions(enigma_test_snapshot_imports PRIVATE ENIGMA_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus")
+enigma_apply_warning_policy(enigma_test_snapshot_imports)
+add_test(NAME enigma_test_snapshot_imports COMMAND enigma_test_snapshot_imports)
+
 add_executable(enigma_test_pe_imports tests/test_pe_imports.cpp)
 target_link_libraries(enigma_test_pe_imports PRIVATE enigma_engine)
 target_compile_definitions(enigma_test_pe_imports PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}"

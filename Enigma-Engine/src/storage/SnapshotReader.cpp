@@ -834,10 +834,17 @@ auto* st = program->getSymbolTable();
                         std::make_unique<PrototypeModel>(ccName, ccName, false));
                 }
             }
+            // An external function has the same offset as its EXTERNAL-block thunk in memory;
+            // its key carries 0x50000000 in the high 32 bits, as the symbol keys do.
+            auto functionAddress = [&](uint64_t key) -> Address {
+                if ((key >> 32) == 0x50000000ull)
+                    return Address(externalSpace, static_cast<int64_t>(key & 0xFFFFFFFFull));
+                return Address(ramSpace, static_cast<int64_t>(key));
+            };
 for (auto* fbFunc : *funcs) {
                 std::string name = fbFunc->name() ? fbFunc->name()->str() : "";
 if (name.empty()) continue;
-                Address entry(ramSpace, static_cast<int64_t>(fbFunc->entry_point()));
+                Address entry = functionAddress(fbFunc->entry_point());
                 AddressSet body;
                 if (auto* ranges = fbFunc->body_ranges()) {
                     for (auto* range : *ranges) {
@@ -919,9 +926,8 @@ if (!dt) continue;
             }
             for (const auto& pair : thunkPairs) {
                 auto* fm2 = program->getFunctionManager();
-                Function* f = fm2->getFunctionAt(Address(ramSpace, static_cast<int64_t>(pair.first)));
-                Function* target =
-                    fm2->getFunctionAt(Address(ramSpace, static_cast<int64_t>(pair.second)));
+                Function* f = fm2->getFunctionAt(functionAddress(pair.first));
+                Function* target = fm2->getFunctionAt(functionAddress(pair.second));
                 if (f && target) {
                     f->setThunk(true);
                     f->setThunkedFunction(target);

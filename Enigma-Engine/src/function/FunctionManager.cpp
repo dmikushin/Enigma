@@ -88,6 +88,15 @@ Function* FunctionManager::createFunction(const std::string& name, Address entry
         raw->setExternal(true);
     }
     idIndex_[id] = raw;
+    auto previous = functions_.find(entryPoint);
+    if (previous != functions_.end()) {
+        // Replacing a function at the same address must not leave its ID or body range behind.
+        idIndex_.erase(previous->second->getID());
+        const AddressSet& oldBody = previous->second->getBody();
+        if (!oldBody.isEmpty())
+            sortedBodyRanges_.erase({static_cast<uint64_t>(oldBody.getMinAddress().getOffset()),
+                                     static_cast<uint64_t>(oldBody.getMaxAddress().getOffset())});
+    }
     functions_[entryPoint] = std::move(func);
     functionsDirty_ = true;
     // PHASE 10: O(log N) insert into sorted body range set (no shift, no full rebuild)
@@ -138,6 +147,15 @@ Function* FunctionManager::createFunction(const std::string& name, Namespace* na
         raw->setExternal(true);
     }
     idIndex_[id] = raw;
+    auto previous = functions_.find(entryPoint);
+    if (previous != functions_.end()) {
+        // Replacing a function at the same address must not leave its ID or body range behind.
+        idIndex_.erase(previous->second->getID());
+        const AddressSet& oldBody = previous->second->getBody();
+        if (!oldBody.isEmpty())
+            sortedBodyRanges_.erase({static_cast<uint64_t>(oldBody.getMinAddress().getOffset()),
+                                     static_cast<uint64_t>(oldBody.getMaxAddress().getOffset())});
+    }
     functions_[entryPoint] = std::move(func);
     functionsDirty_ = true;
     // PHASE 10: O(log N) insert into sorted body range set
