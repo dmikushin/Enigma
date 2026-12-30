@@ -145,7 +145,6 @@ private:
   mutable Symbol *symbol;		///< The Symbol \b this HighVariable is tied to
   mutable int4 symboloffset;		///< -1=perfect symbol match >=0, offset
   int4 instanceIndex(const Varnode *vn) const;	///< Find the index of a specific Varnode member
-  int4 createIndex;				///< Deterministic creation order index
   void updateFlags(void) const;		///< (Re)derive boolean properties of \b this from the member Varnodes
   void updateInternalCover(void) const;	///< (Re)derive the internal cover of \b this from the member Varnodes
   void updateCover(void) const;		///< (Re)derive the external cover of \b this, as a union of internal covers
@@ -172,8 +171,6 @@ private:
 public:
   HighVariable(Varnode *vn);		///< Construct a HighVariable with a single member Varnode
   ~HighVariable(void);			///< Destructor
-  int4 getCreateIndex(void) const { return createIndex; }	///< Get deterministic creation index
-  static thread_local int4 nextCreateIndex;	///< Per-thread counter for createIndex
   Datatype *getType(void) const { updateType(); return type; }	///< Get the data-type
   const Cover &getCover(void) const;	///< Get cover data for \b this variable
   Symbol *getSymbol(void) const { updateSymbol(); return symbol; }	///< Get the Symbol associated with \b this or null
@@ -243,14 +240,8 @@ class HighEdge {
   HighVariable *a;		///< First HighVariable of the pair
   HighVariable *b;		///< Second HighVariable of the pair
 public:
-  /// \brief Comparator (uses HighVariable createIndex for stable deterministic ordering)
-  bool operator<(const HighEdge &op2) const {
-    if (a == op2.a) return (b < op2.b);
-    if (a->getCreateIndex() == op2.a->getCreateIndex()) {
-      return (b->getCreateIndex() < op2.b->getCreateIndex());
-    }
-    return (a->getCreateIndex() < op2.a->getCreateIndex());
-  }
+  /// \brief Comparator
+  bool operator<(const HighEdge &op2) const { if (a==op2.a) return (b<op2.b); return (a<op2.a); }
   HighEdge(HighVariable *c,HighVariable *d) { a=c; b=d; } ///< Constructor
 };
 

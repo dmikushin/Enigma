@@ -453,8 +453,8 @@ void DisassemblyCache::initialize(int4 min,int4 hashsize)
   hashtable = new ParserContext *[hashsize];
   for(int4 i=0;i<minimumreuse;++i) {
     ParserContext *pos = new ParserContext(contextcache,translate);
-    pos->initialize(constspace);
     list[i] = pos;
+    pos->initialize(75,20,constspace);
   }
   ParserContext *pos = list[0];
   for(int4 i=0;i<hashsize;++i)
@@ -587,11 +587,11 @@ void Sleigh::initialize(DocumentStorage &store)
 /// \param addr is the given address of the instruction
 /// \param state is the desired parse state.
 /// \return the parse tree object (ParseContext)
-ParserContext *Sleigh::obtainContext(const Address &addr,ParserContext::parse_state state) const
+ParserContext *Sleigh::obtainContext(const Address &addr,int4 state) const
 
 {
   ParserContext *pos = discache->getParserContext(addr);
-  ParserContext::parse_state curstate = pos->getParserState();
+  int4 curstate = pos->getParserState();
   if (curstate >= state)
     return pos;
   if (curstate == ParserContext::uninitialized) {
@@ -609,11 +609,7 @@ ParserContext *Sleigh::obtainContext(const Address &addr,ParserContext::parse_st
 void Sleigh::resolve(ParserContext &pos) const
 
 {
-  try {
-    loader->loadFill(pos.getBuffer(),16,pos.getAddr());
-  } catch(DataUnavailError &err) {	// Translate promises BadDataError for bytes that are not an instruction
-    throw BadDataError(err.explain);
-  }
+  loader->loadFill(pos.getBuffer(),16,pos.getAddr());
   ParserWalkerChange walker(&pos);
   pos.deallocateState(walker);	// Clear the previous resolve and initialize the walker
   Constructor *ct,*subct;
@@ -656,14 +652,6 @@ void Sleigh::resolve(ParserContext &pos) const
       ConstructTpl *templ = ct->getTempl();
       if ((templ != (ConstructTpl *)0)&&(templ->delaySlot() > 0))
 	pos.setDelaySlot(templ->delaySlot());
-    }
-  }
-  if (pos.getLength() > 1) {	// loadFill pads a short read with zeros: the last byte must exist too
-    uint1 last;
-    try {
-      loader->loadFill(&last,1,pos.getAddr()+(pos.getLength()-1));
-    } catch(DataUnavailError &err) {
-      throw BadDataError(err.explain);
     }
   }
   pos.setNaddr(pos.getAddr()+pos.getLength());	// Update Naddr to pointer after instruction

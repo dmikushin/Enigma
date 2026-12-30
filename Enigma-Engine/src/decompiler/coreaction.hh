@@ -128,7 +128,7 @@ public:
 class ActionSegmentize : public Action {
   int4 localcount;			///< Number of times this Action has been performed on the function
 public:
-  ActionSegmentize(const string &g) : Action(0,"segmentize",g) { localcount = 0; }	///< Constructor
+  ActionSegmentize(const string &g) : Action(0,"segmentize",g) {}	///< Constructor
   virtual void reset(Funcdata &data) { localcount = 0; }
   virtual Action *clone(const ActionGroupList &grouplist) const {
     if (!grouplist.contains(getGroup())) return (Action *)0;
@@ -193,7 +193,7 @@ class ActionConstantPtr : public Action {
   static SymbolEntry *isPointer(AddrSpace *spc,Varnode *vn,PcodeOp *op,int4 slot,
 				Address &rampoint,uintb &fullEncoding,Funcdata &data);
 public:
-  ActionConstantPtr(const string &g) : Action(0,"constantptr",g) { localcount = 0; }	///< Constructor
+  ActionConstantPtr(const string &g) : Action(0,"constantptr",g) {}	///< Constructor
   virtual void reset(Funcdata &data) { localcount = 0; }
   virtual Action *clone(const ActionGroupList &grouplist) const {
     if (!grouplist.contains(getGroup())) return (Action *)0;
@@ -320,8 +320,7 @@ public:
 class ActionSetCasts : public Action {
   static void checkPointerIssues(PcodeOp *op,Varnode *vn,Funcdata &data);
   static bool testStructOffset0(Datatype *reqtype,Datatype *curtype,CastStrategy *castStrategy);
-  static bool tryResolutionAdjustment(Datatype *dt,PcodeOp *op,int4 slot,Funcdata &data);
-  static bool tryResolutionCopy(PcodeOp *op,Funcdata &data);
+  static bool tryResolutionAdjustment(PcodeOp *op,int4 slot,Funcdata &data);
   static bool isOpIdentical(Datatype *ct1,Datatype *ct2);
   static int4 resolveUnion(PcodeOp *op,int4 slot,Funcdata &data,CastStrategy *castStrategy);
   static int4 castOutput(PcodeOp *op,Funcdata &data,CastStrategy *castStrategy);
@@ -972,7 +971,7 @@ class ActionInferTypes : public Action {
   static PcodeOp *canonicalReturnOp(Funcdata &data);
   static void propagateAcrossReturns(Funcdata &data);
 public:
-  ActionInferTypes(const string &g) : Action(0,"infertypes",g) { localcount = 0; }	///< Constructor
+  ActionInferTypes(const string &g) : Action(0,"infertypes",g) {}	///< Constructor
   virtual void reset(Funcdata &data) { localcount = 0; }
   virtual Action *clone(const ActionGroupList &grouplist) const {
     if (!grouplist.contains(getGroup())) return (Action *)0;

@@ -19,7 +19,6 @@
 #include "subflow.hh"
 #include "constseq.hh"
 #include "bitfield.hh"
-#include <iostream>
 
 namespace ghidra_decompiler {
 
@@ -2455,54 +2454,23 @@ bool ActionSetCasts::testStructOffset0(Datatype *reqtype,Datatype *curtype,CastS
   return (castStrategy->castStandard(reqtype, curtype, true, true) == (Datatype *)0);
 }
 
-/// \brief Try to eliminate a CAST for a data-type needing resolution by matching the data-type needed by the p-code op
-///
-/// Merging can cause the high data-type to become unresolved even though the underlying data-type requires a specific
-/// resolution.  This forces the resolution onto the high, if possible, in the context of the specific read or write.
-/// \param dt is the data-type needed by the p-code op
-/// \param op is the p-code op
-/// \param slot is the index of the slot to test for resolution (-1 for output, >= 0 for input)
-/// \return \b true if the resolution was successfully changed and a CAST is not needed
-bool ActionSetCasts::tryResolutionAdjustment(Datatype *dt,PcodeOp *op,int4 slot,Funcdata &data)
-
-{
-  if (dt->needsResolution()) return false;
-  Varnode *vn = (slot < 0) ? op->getOut() : op->getIn(slot);
-  Datatype *curType = vn->getHigh()->getType();
-  if (!curType->needsResolution()) return false;
-  if (slot < 0 && curType->getMetatype() == TYPE_PTR) return false;	// Cannot take field of pointer during assignment
-  int4 fieldNum = curType->findCompatibleResolve(dt);
-  if (fieldNum < 0) return false;
-  TypeFactory *typegrp = data.getArch()->types;
-  ResolvedUnion resolve(curType,fieldNum,*typegrp);
-  if (!data.setUnionField(curType, op, slot, resolve))
-    return false;
-  if (slot >=0 && curType->getMetatype() == TYPE_PTR) {
-    if (vn->isWritten() && (vn->getDef()->code() != CPUI_PTRSUB || vn->getDef()->getIn(0)->getType() != curType)) {
-      // For pointers, if not already inserted, insert a PTRSUB representing the field access
-      PcodeOp *ptrsub = insertPtrsubZero(op,slot,resolve.getDatatype(),data);
-      data.setUnionField(curType, ptrsub,-1,resolve);			// Attach the resolution to the PTRSUB
-    }
-  }
-  return true;
-}
-
-/// \brief Try to adjust the input and output Varnodes to a COPY, in order to eliminate a CAST
+/// \brief Try to adjust the input and output Varnodes to eliminate a CAST
 ///
 /// If input/output data-types are different, it may be due to late merges.  For
 /// unions, the CAST can sometimes be eliminated by adjusting the data-type resolutions
 /// of the Varnodes relative to the PcodeOp
-/// \param op is the COPY
+/// \param op is the PcodeOp reading the input Varnode and writing the output Varnode
+/// \param slot is the index of the input Varnode
 /// \param data is the function
 /// \return \b true if an adjustment is made so that a CAST is no longer needed
-bool ActionSetCasts::tryResolutionCopy(PcodeOp *op,Funcdata &data)
+bool ActionSetCasts::tryResolutionAdjustment(PcodeOp *op,int4 slot,Funcdata &data)
 
 {
   Varnode *outvn = op->getOut();
   if (outvn == (Varnode *)0)
     return false;
   Datatype *outType = outvn->getHigh()->getType();
-  Datatype *inType = op->getIn(0)->getHigh()->getType();
+  Datatype *inType = op->getIn(slot)->getHigh()->getType();
   if (!inType->needsResolution() && !outType->needsResolution()) return false;
   int4 inResolve = -1;
   int4 outResolve = -1;
@@ -2510,7 +2478,7 @@ bool ActionSetCasts::tryResolutionCopy(PcodeOp *op,Funcdata &data)
     inResolve = inType->findCompatibleResolve(outType);
     if (inResolve < 0) return false;
   }
-  if (outType->needsResolution()  && outType->getMetatype() != TYPE_PTR) {
+  if (outType->needsResolution()) {
     if (inResolve >= 0)
       outResolve = outType->findCompatibleResolve(inType->getDepend(inResolve));
     else
@@ -2519,12 +2487,12 @@ bool ActionSetCasts::tryResolutionCopy(PcodeOp *op,Funcdata &data)
   }
 
   TypeFactory *typegrp = data.getArch()->types;
-  if (inResolve >= 0) {
+  if (inType->needsResolution()) {
     ResolvedUnion resolve(inType,inResolve,*typegrp);
-    if (!data.setUnionField(inType, op, 0, resolve))
+    if (!data.setUnionField(inType, op, slot, resolve))
       return false;
   }
-  if (outResolve >= 0) {
+  if (outType->needsResolution()) {
     ResolvedUnion resolve(outType,outResolve,*typegrp);
     if (!data.setUnionField(outType, op, -1, resolve))
       return false;
@@ -2569,12 +2537,10 @@ int4 ActionSetCasts::resolveUnion(PcodeOp *op,int4 slot,Funcdata &data,CastStrat
   Datatype *dt = vn->getHigh()->getType();
   if (!dt->needsResolution())
     return 0;
-  const ResolvedUnion *resUnion = data.getUnionField(dt, op, slot);
-  if (resUnion == (ResolvedUnion *)0) {
+  if (dt != vn->getType())
     dt->resolveInFlow(op, slot);	// Last chance to resolve data-type based on flow
-    resUnion = data.getUnionField(dt, op, slot);
-  }
-  if (resUnion != (ResolvedUnion *)0 && resUnion->getFieldNum() >= 0) {
+  const ResolvedUnion *resUnion = data.getUnionField(dt, op,slot);
+  if (resUnion != (ResolvedUnion*)0 && resUnion->getFieldNum() >= 0) {
     if (dt->getMetatype() == TYPE_PTR) {
       // Test if a cast is still needed even after resolution
       Datatype *reqtype = vn->getTypeReadFacing(op);
@@ -2611,11 +2577,12 @@ int4 ActionSetCasts::castOutput(PcodeOp *op,Funcdata &data,CastStrategy *castStr
   Datatype *outct,*ct,*tokenct;
   Varnode *vn,*outvn;
   PcodeOp *newop;
+  Datatype *outHighType;
   bool force=false;
 
   tokenct = op->getOpcode()->getOutputToken(op,castStrategy);
   outvn = op->getOut();
-  Datatype *outHighType = outvn->getHigh()->getType();
+  outHighType = outvn->getHigh()->getType();
   if (tokenct == outHighType) {
     if (tokenct->needsResolution()) {
       // operation copies directly to outvn AS a union
@@ -2625,7 +2592,12 @@ int4 ActionSetCasts::castOutput(PcodeOp *op,Funcdata &data,CastStrategy *castStr
     // Short circuit more sophisticated casting tests.  If they are the same type, there is no cast
     return 0;
   }
-  Datatype *outHighResolve = outvn->getHighTypeDefFacing();
+  Datatype *outHighResolve = outHighType;
+  if (outHighType->needsResolution()) {
+    if (outHighType != outvn->getType())
+      outHighType->resolveInFlow(op, -1);		// Last chance to resolve data-type based on flow
+    outHighResolve = outHighType->findResolve(op, -1);	// Finish fetching DefFacing data-type
+  }
   if (outvn->isImplied()) {
     // implied varnode must have parse type
     if (outvn->isTypeLock()) {
@@ -2660,8 +2632,6 @@ int4 ActionSetCasts::castOutput(PcodeOp *op,Funcdata &data,CastStrategy *castStr
       ct = castStrategy->castStandard(outct,tokenct,false,true);
       if (ct == (Datatype *)0) return 0;
     }
-    if (tryResolutionAdjustment(tokenct, op, -1, data))
-      return 0;
   }
 				// Generate the cast op
   vn = data.newUnique(outvn->getSize());
@@ -2682,7 +2652,7 @@ int4 ActionSetCasts::castOutput(PcodeOp *op,Funcdata &data,CastStrategy *castStr
   if (tokenct->needsResolution())
     data.forceFacingType(tokenct, -1, newop, 0);
   if (outHighType->needsResolution())
-    data.inheritUnionField(outHighType, newop, -1, op, -1);	// Inherit write resolution
+    data.inheritResolution(outHighType, newop, -1, op, -1);	// Inherit write resolution
 
   return 1;
 }
@@ -2765,12 +2735,10 @@ int4 ActionSetCasts::castInput(PcodeOp *op,int4 slot,Funcdata &data,CastStrategy
     // Insert a PTRSUB(vn,#0) instead of a CAST
     newop = insertPtrsubZero(op, slot, ct, data);
     if (vn->getHigh()->getType()->needsResolution())
-      data.inheritUnionField(vn->getHigh()->getType(),newop, 0, op, slot);
+      data.inheritResolution(vn->getHigh()->getType(),newop, 0, op, slot);
     return 1;
   }
-  else if (op->code() != CPUI_COPY && tryResolutionAdjustment(ct, op, slot, data))
-    return 1;
-  else if (op->code() == CPUI_COPY && tryResolutionCopy(op, data)) {
+  else if (tryResolutionAdjustment(op, slot, data)) {
     return 1;
   }
   newop = data.newOp(1,op->getAddr());
@@ -2788,7 +2756,7 @@ int4 ActionSetCasts::castInput(PcodeOp *op,int4 slot,Funcdata &data,CastStrategy
     data.forceFacingType(ct, -1, newop, -1);
   }
   if (vn->getHigh()->getType()->needsResolution()) {
-    data.inheritUnionField(vn->getHigh()->getType(),newop, 0, op, slot);
+    data.inheritResolution(vn->getHigh()->getType(),newop, 0, op, slot);
   }
   return 1;
 }
@@ -2828,18 +2796,9 @@ int4 ActionSetCasts::apply(Funcdata &data)
 	    data.opSetOpcode(op, CPUI_INT_ADD);
 	}
       }
-      // Allow unresolved high data-types to resolve
-      for(int4 i=0;i<op->numInput();++i) {
-	count += resolveUnion(op, i, data, castStrategy);
-      }
-      Varnode *vn = op->getOut();
-      if (vn != (Varnode *)0) {
-	Datatype *outHighType = vn->getHigh()->getType();
-	if (outHighType->needsResolution())
-	  outHighType->resolveInFlow(op, -1);		// Last chance to resolve data-type based on flow
-      }
       // Do input casts first, as output may depend on input
       for(int4 i=0;i<op->numInput();++i) {
+	count += resolveUnion(op, i, data, castStrategy);
 	count += castInput(op,i,data,castStrategy);
       }
       if (opc == CPUI_LOAD) {
@@ -2848,8 +2807,9 @@ int4 ActionSetCasts::apply(Funcdata &data)
       else if (opc == CPUI_STORE) {
 	checkPointerIssues(op, op->getIn(2), data);
       }
-      if (vn != (Varnode *)0)
-	count += castOutput(op,data,castStrategy);
+      Varnode *vn = op->getOut();
+      if (vn == (Varnode *)0) continue;
+      count += castOutput(op,data,castStrategy);
     }
   }
   return 0;			// Indicate full completion
@@ -5167,19 +5127,13 @@ bool ActionInferTypes::propagateTypeEdge(TypeFactory *typegrp,PcodeOp *op,int4 i
 {
   Varnode *invn,*outvn;
 
-  if (inslot == outslot) return false; // don't backtrack
   invn = (inslot==-1) ? op->getOut() : op->getIn(inslot);
   Datatype *alttype = invn->getTempType();
-  if (alttype == (Datatype *)0) {
-    static bool warned = false; if (!warned) { warned = true; std::cerr << "DET_NULL_TEMP_TYPE\n"; }
-    return false;
-  }
   if (alttype->needsResolution()) {
     // Always give incoming data-type a chance to resolve, even if it would not otherwise propagate
-    Datatype *resType = alttype->resolveInFlow(op, inslot);
-    if (!op->isMarker())
-      alttype = resType;
+    alttype = alttype->resolveInFlow(op, inslot);
   }
+  if (inslot == outslot) return false; // don't backtrack
   if (outslot < 0)
     outvn = op->getOut();
   else {
@@ -5198,12 +5152,7 @@ bool ActionInferTypes::propagateTypeEdge(TypeFactory *typegrp,PcodeOp *op,int4 i
   if (newtype == (Datatype *)0)
     return false;
 
-  Datatype *outTemp = outvn->getTempType();
-  if (outTemp == (Datatype *)0) {
-    static bool warned = false; if (!warned) { warned = true; std::cerr << "DET_NULL_OUT_TEMP\n"; }
-    return false;
-  }
-  if (0>newtype->typeOrder(*outTemp)) {
+  if (0>newtype->typeOrder(*outvn->getTempType())) {
 #ifdef TYPEPROP_DEBUG
     propagationDebug(typegrp->getArch(),outvn,newtype,op,inslot,(Varnode *)0);
 #endif
@@ -5478,8 +5427,6 @@ int4 ActionInferTypes::apply(Funcdata &data)
 {
   // Make sure spacebase is accurate or bases could get typed and then ptrarithed
   if (!data.hasTypeRecoveryStarted()) return 0;
-
-
   TypeFactory *typegrp = data.getArch()->types;
   Varnode *vn;
   VarnodeLocSet::const_iterator iter;

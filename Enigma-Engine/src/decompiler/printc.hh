@@ -34,7 +34,7 @@ class JumpTable;
 /// and it acts as a factory for producing the PrintC object for emitting c-language tokens.
 class PrintCCapability : public PrintLanguageCapability {
 public:
-  static PrintCCapability printCCapability;			///< The singleton instance
+  static PrintCCapability printCCapability;			///< The singleton instance (public: DecompInterface links it in)
 private:
   PrintCCapability(void);					///< Initialize the singleton
   PrintCCapability(const PrintCCapability &op2);		///< Not implemented
@@ -67,7 +67,7 @@ struct PartialSymbolEntry {
 ///  - loop structures
 ///  - etc.
 class PrintC : public PrintLanguage {
-  std::function<std::string(const Address &)> symbolProvider;	///< Names of functions without a symbol
+  std::function<std::string(const Address &)> symbolProvider;	///< Names of functions without a symbol (not in Ghidra)
 public:
   void setSymbolProvider(std::function<std::string(const Address &)> sp) { symbolProvider = std::move(sp); }
 protected:
