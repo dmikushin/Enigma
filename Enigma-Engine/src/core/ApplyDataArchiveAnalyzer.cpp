@@ -19,9 +19,13 @@
 #include <ghidra/StructureDataType.h>
 #include <ghidra/PointerDataType.h>
 #include <ghidra/CategoryPath.h>
+#include <ghidra/CompilerSpec.h>
 #include <ghidra/MessageLog.h>
+#include <ghidra/PrototypeModel.h>
 #include <ghidra/SignatureSource.h>
+#include <ghidra/SourceType.h>
 #include <ghidra/TaskMonitor.h>
+#include <ghidra/VariableStorage.h>
 #include <ghidra/AddressSetView.h>
 #include <ghidra/Options.h>
 #include <ghidra/Msg.h>
@@ -312,8 +316,31 @@ void applyClibPrototypes(Program* program, int pointerSize, TaskMonitor* monitor
             }
             while (!function->getParameters().empty())
                 function->removeVariable(function->getParameters().front());
-            for (size_t i = 0; i < types.size(); ++i)
-                function->addParameter(new ParameterImpl(names[i], types[i], program), SignatureSource::IMPORTED);
+            // The storage of the parameters by the program's default convention, as Ghidra
+            // computes the variable storage of a function that has none of its own
+            // (Function.updateFunction with DYNAMIC_STORAGE_FORMAL_PARAMS).
+            std::vector<VariableStorage> storages;
+            if (CompilerSpec* spec = program->getCompilerSpec()) {
+                if (PrototypeModel* convention = spec->getDefaultCallingConvention()) {
+                    std::vector<DataType*> storageTypes;
+                    storageTypes.reserve(types.size() + 1);
+                    storageTypes.push_back(returned);
+                    storageTypes.insert(storageTypes.end(), types.begin(), types.end());
+                    try {
+                        storages = convention->getStorageLocations(program, storageTypes, true);
+                    } catch (...) {
+                        storages.clear();
+                    }
+                }
+            }
+            for (size_t i = 0; i < types.size(); ++i) {
+                if (storages.size() == types.size() + 1)
+                    function->addParameter(new ParameterImpl(names[i], static_cast<int>(i), types[i],
+                                                             storages[i + 1], program, SourceType::IMPORTED),
+                                           SignatureSource::IMPORTED);
+                else
+                    function->addParameter(new ParameterImpl(names[i], types[i], program), SignatureSource::IMPORTED);
+            }
             function->setReturnType(returned, SignatureSource::IMPORTED);
             // The prototype replaces the table's known signatures, which run after the
             // byte analyzers: a signature object keeps them from replacing this one again,
