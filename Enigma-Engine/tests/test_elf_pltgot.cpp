@@ -441,9 +441,9 @@ int main() {
         Memory* mem = tprog.prog.getMemory();
         TEST("ELF64 block at text", mem && mem->getBlock(tprog.ram(0x400000)) != nullptr);
         SymbolTable* st = tprog.prog.getSymbolTable();
-        TEST("ELF64 label at GOT slot", st->hasSymbol(tprog.ram(0x401230)));
+        TEST("ELF64 no label at GOT slot", !st->hasSymbol(tprog.ram(0x401230)));
         TEST("ELF64 label at PLT stub", st->hasSymbol(tprog.ram(0x400110)));
-        TEST("ELF64 label at GLOB_DAT slot", st->hasSymbol(tprog.ram(0x401240)));
+        TEST("ELF64 no label at GLOB_DAT slot", !st->hasSymbol(tprog.ram(0x401240)));
     }
 
     // ---------- Real corpus ELFs: stripped == unstripped import sets ----------
