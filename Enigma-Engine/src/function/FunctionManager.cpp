@@ -88,7 +88,7 @@ Function* FunctionManager::createFunction(const std::string& name, Address entry
         raw->setExternal(true);
     }
     idIndex_[id] = raw;
-    functions_[static_cast<uint64_t>(entryPoint.getOffset())] = std::move(func);
+    functions_[entryPoint] = std::move(func);
     functionsDirty_ = true;
     // PHASE 10: O(log N) insert into sorted body range set (no shift, no full rebuild)
     if (bodyMin.isValid() && bodyMax.isValid()) {
@@ -138,7 +138,7 @@ Function* FunctionManager::createFunction(const std::string& name, Namespace* na
         raw->setExternal(true);
     }
     idIndex_[id] = raw;
-    functions_[static_cast<uint64_t>(entryPoint.getOffset())] = std::move(func);
+    functions_[entryPoint] = std::move(func);
     functionsDirty_ = true;
     // PHASE 10: O(log N) insert into sorted body range set
     if (bodyMin.isValid() && bodyMax.isValid()) {
@@ -149,7 +149,7 @@ Function* FunctionManager::createFunction(const std::string& name, Namespace* na
 }
 
 bool FunctionManager::removeFunction(Address entryPoint) {
-    auto it = functions_.find(static_cast<uint64_t>(entryPoint.getOffset()));
+    auto it = functions_.find(entryPoint);
     if (it == functions_.end()) return false;
     AddressSet body = it->second->getBody();
     if (!body.isEmpty()) {
@@ -164,7 +164,7 @@ bool FunctionManager::removeFunction(Address entryPoint) {
 
 Function* FunctionManager::getFunctionAt(Address entryPoint) const {
     perfCounters_.getFunctionAt_calls++;
-    auto it = functions_.find(static_cast<uint64_t>(entryPoint.getOffset()));
+    auto it = functions_.find(entryPoint);
     return (it != functions_.end()) ? it->second.get() : nullptr;
 }
 

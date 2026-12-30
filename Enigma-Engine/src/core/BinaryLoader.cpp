@@ -1011,7 +1011,10 @@ private:
         for (const auto& e : elfExternals_) {
             const std::string name = symbolName(e.name);
             const Address at(space, static_cast<int64_t>(e.address));
-            const bool isFunction = e.type == 2 || e.type == 10; // STT_FUNC, STT_GNU_IFUNC
+            // STT_FUNC, STT_GNU_IFUNC, and a mangled STT_NOTYPE symbol: Ghidra's Demangler GNU gives the
+            // last one an external and an EXTERNAL-block function too (119 on vcs1, the _Z NOTYPE symbols).
+            const bool isFunction = e.type == 2 || e.type == 10 ||
+                                    (e.type == 0 && e.name.compare(0, 2, "_Z") == 0);
             Symbol* symbol = symbols->createLabel(at, name, ns, SourceType::IMPORTED);
             symbol->setExternal(true);
             symbol->setSymbolType(isFunction ? SymbolType::FUNCTION : SymbolType::GLOBAL_VARIABLE);
@@ -1028,6 +1031,20 @@ private:
                 if (f && entry && entry != f) {
                     entry->setThunk(true);
                     entry->setThunkedFunction(f);
+                }
+                // Ghidra also has a function at the symbol's address in the memory block EXTERNAL: a
+                // one-byte thunk of the external function (min=max=address, size=1, ranges=1, thunked
+                // "external NAME", library <EXTERNAL>). An undefined symbol with a value has no place in
+                // the block, and its PLT entry is a thunk of the external function itself.
+                if (f && e.entry == 0 && e.address >= elfExternalBase_ &&
+                    e.address < elfExternalBase_ + elfExternalSize_) {
+                    const Address blockAddr(ramSpace, static_cast<int64_t>(e.address));
+                    Function* thunk = program->getFunctionManager()->createFunction(
+                        name, nullptr, blockAddr, AddressSet(blockAddr, blockAddr), SourceType::IMPORTED);
+                    if (thunk) {
+                        thunk->setThunk(true);
+                        thunk->setThunkedFunction(f);
+                    }
                 }
             } else if (e.entry == 0) {
                 Symbol* label = symbols->createLabel(Address(ramSpace, static_cast<int64_t>(e.address)), name,

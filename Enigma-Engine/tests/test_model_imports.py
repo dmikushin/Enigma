@@ -42,7 +42,12 @@ def load(path):
 
 
 def hexint(s):
-    return int(s, 16) if isinstance(s, str) and s and ":" not in s else None
+    if not isinstance(s, str) or not s or ":" in s:
+        return None
+    try:
+        return int(s, 16)
+    except ValueError:
+        return None
 
 
 def shift_addr(s, shift):
@@ -69,6 +74,47 @@ def check_external_location(g, e, shift, wrong):
         for field in FIELDS:
             if gf.get(field) != ef.get(field):
                 wrong.append(f"{gf['entry']}: {field} Ghidra {gf.get(field)!r}, Enigma {ef.get(field)!r}")
+
+
+def block_functions(d):
+    """{offset within the EXTERNAL block: function record}, and the block, if the program has one."""
+    blk = next((b for b in d["blocks"] if b["name"] == "EXTERNAL"), None)
+    if blk is None:
+        return None, {}
+    base, end = hexint(blk["start"]), hexint(blk["end"])
+    out = {}
+    for f in d["functions"]:
+        v = hexint(f["entry"])
+        if v is not None and base <= v <= end:
+            out[v - base] = f
+    return blk, out
+
+
+def check_external_block(g, e, shift, wrong):
+    """The function in the EXTERNAL block: a one-byte thunk of the external function, same name and library."""
+    gb, gf = block_functions(g)
+    eb, ef = block_functions(e)
+    if gb is None:
+        return
+    if eb is None:
+        wrong.append("Enigma has no block EXTERNAL")
+        return
+    gbase, ebase = hexint(gb["start"]), hexint(eb["start"])
+    for off in sorted(set(gf) | set(ef)):
+        x, y = gf.get(off), ef.get(off)
+        if y is None:
+            wrong.append(f"EXTERNAL+{off:#x}: no function in Enigma ({x['name']})")
+            continue
+        if x is None:
+            wrong.append(f"EXTERNAL+{off:#x}: Enigma has a function Ghidra does not ({y['name']})")
+            continue
+        for field in ("size", "ranges", "name", "thunk", "thunked", "inline", "library", "external"):
+            if x.get(field) != y.get(field):
+                wrong.append(f"EXTERNAL+{off:#x}: {field} Ghidra {x.get(field)!r}, Enigma {y.get(field)!r}")
+        for field, gbase, ebase in (("min", gbase, ebase), ("max", gbase, ebase)):
+            gv, ev = hexint(x.get(field)), hexint(y.get(field))
+            if (gv is None) != (ev is None) or (gv is not None and gv - gbase != ev - ebase):
+                wrong.append(f"EXTERNAL+{off:#x}: {field} Ghidra {x.get(field)!r}, Enigma {y.get(field)!r}")
 
 
 def main():

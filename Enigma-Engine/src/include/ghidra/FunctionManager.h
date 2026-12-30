@@ -94,7 +94,9 @@ public:
 
 private:
     Program* program_ = nullptr;
-    std::unordered_map<uint64_t, std::unique_ptr<Function>, AddressHash> functions_;
+    // A function is an Address, not an offset: an external function of the library and the thunk function
+    // of the EXTERNAL block have the same offset and different address spaces.
+    std::unordered_map<Address, std::unique_ptr<Function>> functions_;
     std::unordered_map<std::string, std::unique_ptr<PrototypeModel>> callingConventions_;
     std::unordered_map<std::string, void*> cache_;
 
