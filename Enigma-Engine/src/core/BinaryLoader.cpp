@@ -1017,7 +1017,9 @@ private:
             symbol->setSymbolType(isFunction ? SymbolType::FUNCTION : SymbolType::GLOBAL_VARIABLE);
             externals->addExternalLocation(library, name, at, symbol->getID(), name, isFunction);
             if (isFunction) {
-                Function* f = program->getFunctionManager()->createFunction(name, nullptr, at, AddressSet(at, at),
+                // As in Ghidra, an external function has no body: min and max are none, size and ranges 0.
+                // The address in the EXTERNAL space is its identity only.
+                Function* f = program->getFunctionManager()->createFunction(name, nullptr, at, AddressSet(),
                                                                             SourceType::IMPORTED);
                 if (f) f->setExternal(true);
                 // As in Ghidra, the function at the PLT entry is a thunk of the one in the library.

@@ -1,0 +1,97 @@
+{"k":"meta","side":"ghidra","program":"x64_dyn.elf","base":"100000","language":"x86:LE:64:default:gcc","instructions":75}
+{"k":"blk","name":"segment_1.1","start":"100000","end":"1001ff","perm":"r--","init":true}
+{"k":"blk","name":".dynsym","start":"100200","end":"100337","perm":"r--","init":true}
+{"k":"blk","name":".gnu.hash","start":"100338","end":"10035b","perm":"r--","init":true}
+{"k":"blk","name":".dynstr","start":"10035c","end":"1003aa","perm":"r--","init":true}
+{"k":"blk","name":".rela.dyn","start":"1003b0","end":"1003c7","perm":"r--","init":true}
+{"k":"blk","name":".rela.plt","start":"1003c8","end":"1004b7","perm":"r--","init":true}
+{"k":"blk","name":".text","start":"1014c0","end":"101544","perm":"r-x","init":true}
+{"k":"blk","name":".plt","start":"101550","end":"1015ff","perm":"r-x","init":true}
+{"k":"blk","name":".dynamic","start":"102600","end":"1026cf","perm":"r--","init":true}
+{"k":"blk","name":".got","start":"1026d0","end":"1026d7","perm":"r--","init":true}
+{"k":"blk","name":".relro_padding","start":"1026d8","end":"102fff","perm":"rw-","init":false}
+{"k":"blk","name":".got.plt","start":"1036d8","end":"10373f","perm":"r--","init":true}
+{"k":"blk","name":"EXTERNAL","start":"104000","end":"10404f","perm":"rw-","init":false}
+{"k":"blk","name":".comment","start":".comment:0","end":".comment:ce","perm":"---","init":true}
+{"k":"blk","name":".shstrtab","start":".shstrtab:0","end":".shstrtab:82","perm":"---","init":true}
+{"k":"blk","name":".strtab","start":".strtab:0","end":".strtab:61","perm":"---","init":true}
+{"k":"blk","name":".symtab","start":".symtab:0","end":".symtab:167","perm":"---","init":true}
+{"k":"blk","name":"_elfSectionHeaders","start":"_elfsectionheaders:0","end":"_elfsectionheaders:3ff","perm":"---","init":true}
+{"k":"fn","entry":"1014c0","min":"1014c0","max":"1014ec","size":45,"ranges":1,"name":"fib","nparams":0,"params":[],"storage":[],"ret":"undefined","cc":"unknown","varargs":false,"src":"DEFAULT","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":false,"library":"","fixup":""}
+{"k":"fn","entry":"1014f0","min":"1014f0","max":"101544","size":85,"ranges":1,"name":"_start","nparams":0,"params":[],"storage":[],"ret":"undefined","cc":"processEntry","varargs":false,"src":"DEFAULT","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":false,"library":"","fixup":""}
+{"k":"ref","fn":"1014f0","from":"101534","to":"1026d0","kind":"READ","op":1}
+{"k":"ref","fn":"1014f0","from":"10153b","to":"104048","kind":"READ","op":1}
+{"k":"fn","entry":"101550","min":"101550","max":"10155b","size":12,"ranges":1,"name":"FUN_00101550","nparams":0,"params":[],"storage":[],"ret":"undefined","cc":"unknown","varargs":false,"src":"DEFAULT","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":false,"library":"","fixup":""}
+{"k":"ref","fn":"101550","from":"101550","to":"1036e0","kind":"READ","op":0}
+{"k":"fn","entry":"101560","min":"101560","max":"101565","size":6,"ranges":1,"name":"fib","nparams":0,"params":[],"storage":[],"ret":"undefined","cc":"unknown","varargs":false,"src":"DEFAULT","noreturn":false,"thunk":true,"thunked":"1014c0","inline":false,"custom":false,"external":false,"library":"","fixup":""}
+{"k":"fn","entry":"101570","min":"101570","max":"101575","size":6,"ranges":1,"name":"prctl","nparams":1,"params":["int"],"storage":["EDI:4"],"ret":"int","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"104000","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"101580","min":"101580","max":"101585","size":6,"ranges":1,"name":"syscall","nparams":1,"params":["long"],"storage":["RDI:8"],"ret":"long","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"104008","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"101590","min":"101590","max":"101595","size":6,"ranges":1,"name":"ptrace","nparams":1,"params":["__ptrace_request"],"storage":["EDI:4"],"ret":"long","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"104010","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"1015a0","min":"1015a0","max":"1015a5","size":6,"ranges":1,"name":"scanf","nparams":1,"params":["char *"],"storage":["RDI:8"],"ret":"int","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"104018","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"1015b0","min":"1015b0","max":"1015b5","size":6,"ranges":1,"name":"malloc","nparams":1,"params":["size_t"],"storage":["RDI:8"],"ret":"void *","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"104020","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"1015c0","min":"1015c0","max":"1015c5","size":6,"ranges":1,"name":"free","nparams":1,"params":["void *"],"storage":["RDI:8"],"ret":"void","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"104028","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"1015d0","min":"1015d0","max":"1015d5","size":6,"ranges":1,"name":"setvbuf","nparams":4,"params":["FILE *","char *","int","size_t"],"storage":["RDI:8","RSI:8","EDX:4","RCX:8"],"ret":"int","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"104030","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"1015e0","min":"1015e0","max":"1015e5","size":6,"ranges":1,"name":"write","nparams":3,"params":["int","void *","size_t"],"storage":["EDI:4","RSI:8","RDX:8"],"ret":"ssize_t","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"104038","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"1015f0","min":"1015f0","max":"1015f5","size":6,"ranges":1,"name":"getenv","nparams":1,"params":["char *"],"storage":["RDI:8"],"ret":"char *","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"104040","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"104000","min":"104000","max":"104000","size":1,"ranges":1,"name":"prctl","nparams":1,"params":["int"],"storage":["EDI:4"],"ret":"int","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"external prctl","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"104008","min":"104008","max":"104008","size":1,"ranges":1,"name":"syscall","nparams":1,"params":["long"],"storage":["RDI:8"],"ret":"long","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"external syscall","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"104010","min":"104010","max":"104010","size":1,"ranges":1,"name":"ptrace","nparams":1,"params":["__ptrace_request"],"storage":["EDI:4"],"ret":"long","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"external ptrace","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"104018","min":"104018","max":"104018","size":1,"ranges":1,"name":"scanf","nparams":1,"params":["char *"],"storage":["RDI:8"],"ret":"int","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"external scanf","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"104020","min":"104020","max":"104020","size":1,"ranges":1,"name":"malloc","nparams":1,"params":["size_t"],"storage":["RDI:8"],"ret":"void *","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"external malloc","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"104028","min":"104028","max":"104028","size":1,"ranges":1,"name":"free","nparams":1,"params":["void *"],"storage":["RDI:8"],"ret":"void","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"external free","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"104030","min":"104030","max":"104030","size":1,"ranges":1,"name":"setvbuf","nparams":4,"params":["FILE *","char *","int","size_t"],"storage":["RDI:8","RSI:8","EDX:4","RCX:8"],"ret":"int","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"external setvbuf","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"104038","min":"104038","max":"104038","size":1,"ranges":1,"name":"write","nparams":3,"params":["int","void *","size_t"],"storage":["EDI:4","RSI:8","RDX:8"],"ret":"ssize_t","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"external write","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"104040","min":"104040","max":"104040","size":1,"ranges":1,"name":"getenv","nparams":1,"params":["char *"],"storage":["RDI:8"],"ret":"char *","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":true,"thunked":"external getenv","inline":false,"custom":false,"external":false,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"external prctl","min":"none","max":"none","size":0,"ranges":0,"name":"prctl","nparams":1,"params":["int"],"storage":["EDI:4"],"ret":"int","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":true,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"external syscall","min":"none","max":"none","size":0,"ranges":0,"name":"syscall","nparams":1,"params":["long"],"storage":["RDI:8"],"ret":"long","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":true,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"external ptrace","min":"none","max":"none","size":0,"ranges":0,"name":"ptrace","nparams":1,"params":["__ptrace_request"],"storage":["EDI:4"],"ret":"long","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":true,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"external scanf","min":"none","max":"none","size":0,"ranges":0,"name":"scanf","nparams":1,"params":["char *"],"storage":["RDI:8"],"ret":"int","cc":"unknown","varargs":true,"src":"IMPORTED","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":true,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"external malloc","min":"none","max":"none","size":0,"ranges":0,"name":"malloc","nparams":1,"params":["size_t"],"storage":["RDI:8"],"ret":"void *","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":true,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"external free","min":"none","max":"none","size":0,"ranges":0,"name":"free","nparams":1,"params":["void *"],"storage":["RDI:8"],"ret":"void","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":true,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"external setvbuf","min":"none","max":"none","size":0,"ranges":0,"name":"setvbuf","nparams":4,"params":["FILE *","char *","int","size_t"],"storage":["RDI:8","RSI:8","EDX:4","RCX:8"],"ret":"int","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":true,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"external write","min":"none","max":"none","size":0,"ranges":0,"name":"write","nparams":3,"params":["int","void *","size_t"],"storage":["EDI:4","RSI:8","RDX:8"],"ret":"ssize_t","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":true,"library":"<EXTERNAL>","fixup":""}
+{"k":"fn","entry":"external getenv","min":"none","max":"none","size":0,"ranges":0,"name":"getenv","nparams":1,"params":["char *"],"storage":["RDI:8"],"ret":"char *","cc":"unknown","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":true,"library":"<EXTERNAL>","fixup":""}
+{"k":"sdata","at":"10035d","len":4,"hash":"dc9e8818fec94cb6","dt":"string-utf8"}
+{"k":"sdata","at":"100361","len":7,"hash":"f46e9a817c26293e","dt":"string-utf8"}
+{"k":"sdata","at":"100368","len":6,"hash":"d8a5e0245ba14b6c","dt":"string-utf8"}
+{"k":"sdata","at":"10036e","len":8,"hash":"5d8b55f60b2507ba","dt":"string-utf8"}
+{"k":"sdata","at":"100376","len":7,"hash":"2d3f8c0ac18f474c","dt":"string-utf8"}
+{"k":"sdata","at":"10037d","len":6,"hash":"6aa5b6fbb713f9ca","dt":"string-utf8"}
+{"k":"sdata","at":"100383","len":7,"hash":"d9c0619da0f59bad","dt":"string-utf8"}
+{"k":"sdata","at":"10038a","len":5,"hash":"7f625478d788e11b","dt":"string-utf8"}
+{"k":"sdata","at":"10038f","len":8,"hash":"3b3405d7443332a0","dt":"string-utf8"}
+{"k":"sdata","at":"100397","len":6,"hash":"b93a12b0d06caefc","dt":"string-utf8"}
+{"k":"sdata","at":"10039d","len":7,"hash":"5c17bc1e9056887a","dt":"string-utf8"}
+{"k":"sdata","at":"1003a4","len":7,"hash":"5170bec6c99d1e03","dt":"string-utf8"}
+{"k":"sdata","at":".comment:0","len":1,"hash":"cbf29ce484222325","dt":"string-utf8"}
+{"k":"sdata","at":".comment:1","len":102,"hash":"231b615bead5c04f","dt":"string-utf8"}
+{"k":"sdata","at":".comment:67","len":104,"hash":"3b47bacdf7378d85","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:1","len":8,"hash":"b17bf09ddd8ed06b","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:9","len":10,"hash":"56377968809cd647","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:13","len":8,"hash":"b155f79ddd6e0d13","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:1b","len":10,"hash":"cee684ff25b9e812","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:25","len":10,"hash":"667da4feea74a215","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:2f","len":6,"hash":"03434b2faac71b62","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:35","len":5,"hash":"972a61a729e6993b","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:3a","len":9,"hash":"43157ba5a85140aa","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:43","len":5,"hash":"4ec0b2a7925c8b79","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:48","len":15,"hash":"728c508726f849d1","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:57","len":9,"hash":"a2510f1503c35d87","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:60","len":9,"hash":"00ed7b936c0e25b2","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:69","len":8,"hash":"b6718a55a01661ff","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:71","len":10,"hash":"6eabeea2eab12d94","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:7b","len":8,"hash":"80ab0f17c030d04b","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:1","len":10,"hash":"9ad0549fca00b9ea","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:b","len":4,"hash":"dc9e8818fec94cb6","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:f","len":7,"hash":"f46e9a817c26293e","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:16","len":6,"hash":"d8a5e0245ba14b6c","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:1c","len":8,"hash":"5d8b55f60b2507ba","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:24","len":7,"hash":"2d3f8c0ac18f474c","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:2b","len":6,"hash":"6aa5b6fbb713f9ca","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:31","len":7,"hash":"d9c0619da0f59bad","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:38","len":5,"hash":"7f625478d788e11b","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:3d","len":8,"hash":"3b3405d7443332a0","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:45","len":6,"hash":"b93a12b0d06caefc","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:4b","len":7,"hash":"5c17bc1e9056887a","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:52","len":7,"hash":"5170bec6c99d1e03","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:59","len":9,"hash":"55929692087e05cb","dt":"string-utf8"}
