@@ -738,7 +738,19 @@ bool AnalysisBridge::prototypeOf(Function* func, const std::set<uint64_t>& membe
         (params.empty() || params[0]->getName() != "this")) {
         ghidra_decompiler::TypeFactory* types = arch_->types;
         pieces.model = arch_->getModel("__thiscall"); // every Architecture has one
-        pieces.intypes.push_back(types->getTypePointer(types->getSizeOfPointer(), types->getTypeVoid(),
+        // Ghidra makes a namespace a class when the demangler finds a function in it that must
+        // take `this`, a constructor for example. Then this function's `this` points to it, too.
+        const std::vector<std::string> path = demangledPath(func->getName());
+        DataType* owner = nullptr;
+        for (FunctionIterator it = program_->getFunctionManager()->getFunctions(true); path.size() > 1 && !owner && it.hasNext();) {
+            const Function* other = it.next();
+            if (!other || other->getParameters().empty() || other->getParameters()[0]->getName() != "this") continue;
+            const std::vector<std::string> theirs = demangledPath(other->getName());
+            if (theirs.size() == path.size() && std::equal(path.begin(), path.end() - 1, theirs.begin()))
+                if (const auto* pointer = dynamic_cast<const Pointer*>(other->getParameters()[0]->getDataType())) owner = pointer->getDataType();
+        }
+        ghidra_decompiler::Datatype* target = owner ? toDecompilerDatatype(owner) : nullptr;
+        pieces.intypes.push_back(types->getTypePointer(types->getSizeOfPointer(), target ? target : types->getTypeVoid(),
                                                        arch_->getDefaultDataSpace()->getWordSize()));
         pieces.innames.push_back("this");
     }
