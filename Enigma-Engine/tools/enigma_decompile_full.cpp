@@ -38,6 +38,7 @@
 #include <ghidra/MessageLog.h>
 #include <ghidra/SymbolTable.h>
 #include <ghidra/AddressSet.h>
+#include <ghidra/StackLocals.h>
 #include <ghidra/AnalysisBridge.h>
 #include <ghidra/TypeDatabase.h>
 #include <ghidra/FunctionDiscoveryAnalyzer.h>
@@ -1255,6 +1256,7 @@ int main(int argc, char** argv) {
         }
         // Only reset() sets the restart counter of the action group; the constructor leaves it
         // uninitialised, and perform() does nothing at all if the memory happened to hold -1.
+        if (analysisProgram) ghidra::declareStackLocals(*fdEntry, *analysisProgram);
         arch->allacts.getCurrent()->reset(*fdEntry);
         arch->allacts.getCurrent()->perform(*fdEntry);
         if (typeDB) applyTypeDatabaseToCallSpecs(fdEntry, typeDB.get(), arch->types, arch.get());
@@ -1372,6 +1374,7 @@ int main(int argc, char** argv) {
         auto decompileOne = [&](Funcdata* fd) -> bool {
             if (!fd || fd->isProcStarted()) return false;
             arch->clearAnalysis(fd);
+            if (analysisProgram) ghidra::declareStackLocals(*fd, *analysisProgram);
             arch->allacts.getCurrent()->reset(*fd);
             try {
                 auto t0 = std::chrono::high_resolution_clock::now();
@@ -1988,6 +1991,7 @@ int main(int argc, char** argv) {
             }
             if (!fd || fd->isProcStarted()) continue;
             arch->clearAnalysis(fd);
+            if (analysisProgram) ghidra::declareStackLocals(*fd, *analysisProgram);
             arch->allacts.getCurrent()->reset(*fd);
             try {
                 arch->allacts.getCurrent()->perform(*fd);

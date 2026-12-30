@@ -16,12 +16,12 @@ void entry(void)
   ulong unaff_R12;
   long unaff_R13;
   ulong unaff_retaddr;
-  code *local_8;
+  code *pcStack_8;
   
   lVar6 = 0;
-  local_8 = func_0x4038c7;
+  pcStack_8 = func_0x4038c7;
   puVar4 = (undefined8 *)&stack0x00000008;
-  ppcVar5 = &local_8;
+  ppcVar5 = &pcStack_8;
   pcVar9 = main;
   do {
     *(long *)((long)ppcVar5 + -8) = unaff_R13;
@@ -70,22 +70,22 @@ void func_0x4bec23(long param_1,char *param_2)
   long lVar5;
   undefined4 *puVar6;
   byte bVar7;
-  undefined4 local_150;
-  byte local_14a [18];
-  ulong local_138 [6];
-  undefined8 local_108;
-  long local_e0;
-  long local_d8;
-  long local_d0;
-  long local_c8;
-  undefined8 local_b8;
-  long local_80;
-  undefined8 local_70;
-  char *local_40;
-  long local_38;
+  undefined4 uStack_150;
+  byte abStack_14a [18];
+  ulong auStack_138 [6];
+  undefined8 uStack_108;
+  long lStack_e0;
+  long lStack_d8;
+  long lStack_d0;
+  long lStack_c8;
+  undefined8 uStack_b8;
+  long lStack_80;
+  undefined8 uStack_70;
+  char *pcStack_40;
+  long lStack_38;
   
   bVar7 = 0;
-  puVar4 = local_138;
+  puVar4 = auStack_138;
   for (lVar5 = 0x4c; lVar5 != 0; lVar5 = lVar5 + -1) {
     *(undefined4 *)puVar4 = 0;
     puVar4 = (ulong *)((long)puVar4 + 4);
@@ -98,19 +98,19 @@ void func_0x4bec23(long param_1,char *param_2)
   puRam0000000000713788 = (ulong *)(param_1 + lVar5 * 8);
   for (puVar4 = puRam0000000000713788; uVar3 = *puVar4, uVar3 != 0; puVar4 = puVar4 + 2) {
     if (uVar3 < 0x26) {
-      local_138[uVar3] = puVar4[1];
+      auStack_138[uVar3] = puVar4[1];
     }
   }
-  uRam00000000007137e8 = local_b8;
-  if (local_38 != 0) {
-    lRam0000000000713fa0 = local_38;
+  uRam00000000007137e8 = uStack_b8;
+  if (lStack_38 != 0) {
+    lRam0000000000713fa0 = lStack_38;
   }
-  uRam00000000007137b0 = local_108;
+  uRam00000000007137b0 = uStack_108;
   pcRam0000000000713640 = param_2;
   pcRam0000000000713648 = param_2;
   if ((param_2 == (char *)0x0) &&
-     (param_2 = local_40, pcRam0000000000713640 = local_40, pcRam0000000000713648 = local_40,
-     local_40 == (char *)0x0)) {
+     (param_2 = pcStack_40, pcRam0000000000713640 = pcStack_40, pcRam0000000000713648 = pcStack_40,
+     pcStack_40 == (char *)0x0)) {
     param_2 = "";
     pcRam0000000000713640 = param_2;
     pcRam0000000000713648 = param_2;
@@ -124,26 +124,26 @@ void func_0x4bec23(long param_1,char *param_2)
     }
   }
   lRam0000000000713620 = param_1;
-  func_0x4d62b5(local_138);
-  func_0x4bec22(local_70);
-  if (((local_e0 != local_d8) || (local_d0 != local_c8)) || (local_80 != 0)) {
-    puVar6 = &local_150;
+  func_0x4d62b5(auStack_138);
+  func_0x4bec22(uStack_70);
+  if (((lStack_e0 != lStack_d8) || (lStack_d0 != lStack_c8)) || (lStack_80 != 0)) {
+    puVar6 = &uStack_150;
     for (lVar5 = 6; lVar5 != 0; lVar5 = lVar5 + -1) {
       *puVar6 = 0;
       puVar6 = puVar6 + (ulong)bVar7 * -2 + 1;
     }
-    local_14a[2] = 1;
-    local_14a[3] = 0;
-    local_14a[4] = 0;
-    local_14a[5] = 0;
-    local_14a[10] = 2;
-    local_14a[0xb] = 0;
-    local_14a[0xc] = 0;
-    local_14a[0xd] = 0;
+    abStack_14a[2] = 1;
+    abStack_14a[3] = 0;
+    abStack_14a[4] = 0;
+    abStack_14a[5] = 0;
+    abStack_14a[10] = 2;
+    abStack_14a[0xb] = 0;
+    abStack_14a[0xc] = 0;
+    abStack_14a[0xd] = 0;
     syscall();
     lVar5 = 0;
     do {
-      if ((local_14a[lVar5 * 8] & 0x20) != 0) {
+      if ((abStack_14a[lVar5 * 8] & 0x20) != 0) {
         syscall();
       }
       lVar5 = lVar5 + 1;
@@ -1055,27 +1055,27 @@ long func_0x4008e0(byte *param_1,byte *param_2)
   long lVar3;
   byte *pbVar4;
   byte bVar5;
-  ulong local_38 [5];
+  ulong auStack_38 [5];
   
   if ((*param_2 == 0) || (param_2[1] == 0)) {
     lVar3 = func_0x4007a0(param_1);
     lVar3 = lVar3 - (long)param_1;
   }
   else {
-    func_0x4d3276(local_38,0,0x20);
+    func_0x4d3276(auStack_38,0,0x20);
     bVar5 = *param_2;
     while (bVar5 != 0) {
       param_2 = param_2 + 1;
       bVar1 = bVar5 & 0x3f;
       bVar2 = bVar5 >> 6;
       bVar5 = *param_2;
-      local_38[bVar2] = local_38[bVar2] | 1L << bVar1;
+      auStack_38[bVar2] = auStack_38[bVar2] | 1L << bVar1;
     }
     bVar5 = *param_1;
     pbVar4 = param_1;
     if (bVar5 != 0) {
       do {
-        if ((local_38[bVar5 >> 6] >> (bVar5 & 0x3f) & 1) != 0) break;
+        if ((auStack_38[bVar5 >> 6] >> (bVar5 & 0x3f) & 1) != 0) break;
         bVar5 = pbVar4[1];
         pbVar4 = pbVar4 + 1;
       } while (bVar5 != 0);

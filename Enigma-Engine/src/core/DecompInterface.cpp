@@ -12,6 +12,7 @@
 #include <ghidra/AnalysisBridge.h>
 #include <ghidra/DemangledName.h>
 #include <ghidra/DemangledSignatureAnalyzer.h>
+#include <ghidra/StackLocals.h>
 #include <ghidra/Variable.h>
 #include <ghidra/Instruction.h>
 #include <ghidra/Listing.h>
@@ -637,6 +638,7 @@ struct DecompInterface::Impl {
             decompiled = fd;
             for (ghidra_decompiler::int4 i = 0; i < fd->getFuncProto().numParams(); ++i)
                 fd->getFuncProto().getParam(i)->setNameLock(true);
+            if (program) declareStackLocals(*fd, *program);
             undefinedData.restore();
             const auto perform = [&] {
                 undefinedData.remember(arch->symboltab->getGlobalScope());
@@ -858,6 +860,10 @@ struct AsmEmit : ghidra_decompiler::AssemblyEmit {
 std::string DecompInterface::encodeState() {
     if (!impl || !impl->arch) return "";
     impl->undefinedData.restore();
+    if (impl->decompiled) { // without what the decompiler found out itself
+        impl->arch->clearAnalysis(impl->decompiled);
+        if (impl->program) declareStackLocals(*impl->decompiled, *impl->program, true);
+    }
     std::ostringstream out;
     ghidra_decompiler::XmlEncode encoder(out);
     impl->arch->encode(encoder);

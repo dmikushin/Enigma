@@ -9,8 +9,7 @@ advance. So the facts are compared at each place Ghidra answered about, and what
 `not asked`, with what kind it is.
 
 Not compared, because it is not what the decompiler was told: ids; the size of a function, which Ghidra gives as 1; warnings,
-which the decompiler writes itself; the return value of a function where neither side locks it, as Enigma's state is taken
-after decompiling. The encoder leaves out the size of a variable that is as large as its type, so sizes are compared where both
+which the decompiler writes itself; the return value of a function where neither side locks it, which the decompiler finds out. The encoder leaves out the size of a variable that is as large as its type, so sizes are compared where both
 sides state one. `readonly` of a code label is a property of its address and is compared as `bytes: read-only`.
 
 Comments are left out, as the drafter removes them from its prompt; --comments compares them.
@@ -18,8 +17,7 @@ Comments are left out, as the drafter removes them from its prompt; --comments c
 Accepted deviation, listed as `accepted` and not counted: DecompileOne.java rewrites the signature of the decompiled function. It
 locks `(void)` where nothing is known, and drops `this`. That loses arguments, so Enigma keeps the parameters open, or known.
 
-Local variables of the decompiled function are those Ghidra's Stack analyzer sends along; `not asked` has no locals, because after
-decompiling Enigma's state also holds the ones the decompiler made.
+Local variables of the decompiled function are those Ghidra's Stack analyzer sends along.
 
 A mismatch is {input, class, at, ghidra, enigma}. Nothing else is normalized: names, types, storage and flags are compared
 as they are.
@@ -204,9 +202,7 @@ def compare(name, left, right, comments=False):
             if x[field] != y[field]:
                 yield f"{kind}: {field}", at, x[field], y[field]
     for key in sorted(set(e) - set(g)):
-        if key[0] == "local":
-            continue
-        if key[0] in ("flow override", "comment"):
+        if key[0] in ("flow override", "comment", "local"):
             yield f"{key[0]}: only Enigma", key[1], None, e[key]
         else:
             yield f"not asked: {key[0]}", key[1], None, e[key]["name"]

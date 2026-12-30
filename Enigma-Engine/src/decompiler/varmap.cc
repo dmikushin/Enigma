@@ -558,12 +558,6 @@ string ScopeLocal::buildVariableName(const Address &addr,
       if (stackGrowsNegative)
 	start = -start;
       ostringstream s;
-      bool isUnusual = (minParamOffset < maxParamOffset) &&
-	  (stackGrowsNegative ? (addr.getOffset() < minParamOffset) : (addr.getOffset() > maxParamOffset));
-      if (start > 0 && !isUnusual) {	// Ghidra's stack frame names the ordinary locals of a function
-	s << "local_" << hex << start;
-	return makeNameUnique(s.str());
-      }
       if (ct != (Datatype *)0)
 	ct->printNameBase(s);
       string spacename = addr.getSpace()->getName();
@@ -574,7 +568,10 @@ string ScopeLocal::buildVariableName(const Address &addr,
 	start = -start;
       }
       else {
-	s << 'Y';		// Indicate unusual region of stack
+	if ((minParamOffset < maxParamOffset) &&
+	    (stackGrowsNegative ? (addr.getOffset() < minParamOffset) : (addr.getOffset() > maxParamOffset))) {
+	  s << 'Y';		// Indicate unusual region of stack
+	}
       }
       s << '_' << hex << start;
       return makeNameUnique(s.str());
