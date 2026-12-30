@@ -70,6 +70,10 @@ struct ImportInfo {
     std::string libraryName;
     std::string functionName;
     uint64_t address;
+    // ELF: the memory address of the function of the EXTERNAL block that the PLT stub at `address`
+    // thunks to, or 0 when the undefined symbol has the PLT entry as its value and the stub thunks to
+    // the external function itself.
+    uint64_t thunkTarget = 0;
 };
 
 struct ExportInfo {

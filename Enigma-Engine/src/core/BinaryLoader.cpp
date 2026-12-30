@@ -1044,6 +1044,13 @@ private:
                     if (thunk) {
                         thunk->setThunk(true);
                         thunk->setThunkedFunction(f);
+                        // The PLT stub of the import thunks to this block function (Ghidra's PLT stub
+                        // thunked value is the block address). The import records carry the target to the
+                        // function discovery, whose candidates create the stub functions.
+                        for (auto& imp : imports_)
+                            if ((imp.functionName == e.name || symbolName(imp.functionName) == name) &&
+                                imp.thunkTarget == 0)
+                                imp.thunkTarget = e.address;
                     }
                 }
             } else if (e.entry == 0) {

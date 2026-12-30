@@ -28,6 +28,7 @@ struct FunctionCandidate {
     SourceType source = SourceType::ANALYSIS;
     bool external = false;
     bool thunk = false;
+    uint64_t thunkTarget = 0;
     std::string libraryName;
     std::string reason;
 };

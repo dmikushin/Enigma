@@ -117,6 +117,51 @@ def check_external_block(g, e, shift, wrong):
                 wrong.append(f"EXTERNAL+{off:#x}: {field} Ghidra {x.get(field)!r}, Enigma {y.get(field)!r}")
 
 
+def check_plt_stub(g, e, shift, wrong):
+    """The PLT stub of an import thunks to its EXTERNAL-block function (or to its external function)."""
+    enigma = {f["entry"]: f for f in e["functions"]}
+    gb, gf = block_functions(g)
+    eb, _ = block_functions(e)
+    gbase = hexint(gb["start"]) if gb else None
+    ebase = hexint(eb["start"]) if eb else None
+    for gf_ in g["functions"]:
+        if not gf_["thunk"] or gf_["external"]:
+            continue
+        if gbase is not None and gbase <= (hexint(gf_["entry"]) or -1) <= hexint(gb["end"]):
+            continue  # the function in the EXTERNAL block itself, checked by external-block
+        target = gf_["thunked"]
+        if target.startswith("external "):
+            pass
+        elif gbase is not None and hexint(target) is not None and gbase <= hexint(target) <= hexint(gb["end"]):
+            pass
+        else:
+            continue  # a thunk to code, not an import
+        gf_ = dict(gf_)
+        en = enigma.get(shift_addr(gf_["entry"], shift))
+        name = gf_["entry"] + f" ({gf_['name']})"
+        if en is None:
+            wrong.append(f"{name}: no PLT stub function in Enigma")
+            continue
+        for field in ("name", "thunk", "inline", "library", "external"):
+            if gf_[field] != en[field]:
+                wrong.append(f"{name}: {field} Ghidra {gf_[field]!r}, Enigma {en[field]!r}")
+        for field in ("size", "ranges"):
+            if gf_[field] != en[field]:
+                wrong.append(f"{name}: {field} Ghidra {gf_[field]!r}, Enigma {en[field]!r}")
+        for field in ("min", "max"):
+            gv = hexint(gf_[field])
+            gv = gv - shift if gv is not None else None
+            ev = hexint(en[field])
+            if gv != ev:
+                wrong.append(f"{name}: {field} Ghidra {gf_[field]!r}, Enigma {en[field]!r}")
+        if target.startswith("external "):
+            want = target
+        else:
+            want = f"{ebase + (hexint(target) - gbase):x}"
+        if en["thunked"] != want:
+            wrong.append(f"{name}: thunked Ghidra {target!r}, Enigma {en['thunked']!r}, want {want!r}")
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)

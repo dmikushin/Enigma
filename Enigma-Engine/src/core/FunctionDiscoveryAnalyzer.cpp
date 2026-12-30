@@ -116,8 +116,11 @@ void FunctionDiscoveryAnalyzer::analyzeLoader(const BinaryLoader& loader) {
             candidate.name = imp.functionName.empty() ? defaultFunctionName(imp.address) : imp.functionName;
             candidate.kind = FunctionCandidateKind::IMPORT;
             candidate.source = SourceType::IMPORTED;
-            candidate.external = true;
+            // The stub is a function of the program's memory, as Ghidra's is not an external function;
+            // its thunk target is the function in the EXTERNAL block (or the external function).
+            candidate.external = false;
             candidate.thunk = true;
+            candidate.thunkTarget = imp.thunkTarget;
             candidate.libraryName = imp.libraryName;
             candidate.reason = "loader import";
             addCandidate(candidate);
@@ -193,6 +196,11 @@ FunctionDiscoveryResult FunctionDiscoveryAnalyzer::applyTo(FunctionManager& mana
             if (func != nullptr) {
                 func->setExternal(candidate.external);
                 func->setThunk(candidate.thunk);
+                if (candidate.thunk && candidate.thunkTarget != 0) {
+                    Function* target = manager.getFunctionAt(
+                        Address(codeSpace, static_cast<int64_t>(candidate.thunkTarget)));
+                    if (target) func->setThunkedFunction(target);
+                }
                 ++result.createdFunctions;
             } else {
                 ++result.failedCreates;
