@@ -1221,6 +1221,13 @@ private:
 
     int64_t elfs64(size_t off) const { return static_cast<int64_t>(elf64(off)); }
 
+    // The offset of header `index` of a table. All three numbers come from the file: one that they put beyond
+    // any file becomes an offset that no reader accepts, also when it adds the offset of a field.
+    static uint64_t elfHeaderAt(uint64_t table, uint32_t index, uint16_t size) {
+        const uint64_t limit = UINT64_MAX / 2, at = uint64_t{index} * size; // less than 2^48
+        return table > limit ? limit : table + at;
+    }
+
     // Bounded little-endian readers for PE, COFF and Mach-O.
     uint16_t coff16(uint64_t off) const {
         if (off > rawData_.size() || rawData_.size() - off < 2) return 0;
@@ -1407,10 +1414,10 @@ private:
         const uint64_t shoff = is64 ? elf64(40) : elf32(32);
         const uint16_t shentsize = elf16(is64 ? 58 : 46), shnum = elf16(is64 ? 60 : 48);
         // The fields of section header i at the offsets for ELF64 and ELF32.
-        auto header = [&](uint64_t i, uint64_t at64, uint64_t at32) { return word(shoff + i * shentsize + (is64 ? at64 : at32)); };
+        auto header = [&](uint64_t i, uint64_t at64, uint64_t at32) { return word(elfHeaderAt(shoff, i, shentsize) + (is64 ? at64 : at32)); };
         bool found = false;
         for (uint64_t i = 0; shoff != 0 && i < shnum; ++i) {
-            const uint32_t type = elf32(shoff + i * shentsize + 4);
+            const uint32_t type = elf32(elfHeaderAt(shoff, i, shentsize) + 4);
             if (type != 4 && type != 9 && type != 19) continue; // SHT_RELA, SHT_REL, SHT_RELR
             found = true;
             const uint64_t off = header(i, 24, 16), size = header(i, 32, 20);
@@ -1418,10 +1425,10 @@ private:
                 packed(off, size);
                 continue;
             }
-            const uint32_t symbols = elf32(shoff + i * shentsize + (is64 ? 40 : 24)); // sh_link
-            const uint32_t strings = elf32(shoff + uint64_t{symbols} * shentsize + (is64 ? 40 : 24));
+            const uint32_t symbols = elf32(elfHeaderAt(shoff, i, shentsize) + (is64 ? 40 : 24)); // sh_link
+            const uint32_t strings = elf32(elfHeaderAt(shoff, symbols, shentsize) + (is64 ? 40 : 24));
             // In an object file an address is an offset into the section sh_info.
-            const uint64_t base = elf16(16) == 1 ? header(elf32(shoff + i * shentsize + (is64 ? 44 : 28)), 16, 12) : 0;
+            const uint64_t base = elf16(16) == 1 ? header(elf32(elfHeaderAt(shoff, i, shentsize) + (is64 ? 44 : 28)), 16, 12) : 0;
             table(off, size, type == 4, base, symbols != 0 ? header(symbols, 24, 16) : INVALID_FILE_OFFSET,
                   header(strings, 24, 16));
         }
@@ -1919,7 +1926,7 @@ private:
         std::vector<uint32_t> sectionNames(shnum);
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint32_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 40 > rawData_.size()) break;
 
             SectionInfo section{};
@@ -1942,7 +1949,7 @@ private:
         }
 
         if (shstrndx < shnum) {
-            uint32_t strSecOffset = shoff + shstrndx * shentsize;
+            uint64_t strSecOffset = elfHeaderAt(shoff, shstrndx, shentsize);
             uint32_t strOffset = elf32(strSecOffset + 16);
 
             for (size_t i = 0; i < sections_.size(); i++) {
@@ -1967,7 +1974,7 @@ private:
         std::vector<uint32_t> sectionNames(shnum);
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint64_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 64 > rawData_.size()) break;
 
             SectionInfo section{};
@@ -1990,7 +1997,7 @@ private:
         }
 
         if (shstrndx < shnum) {
-            uint64_t strSecOffset = shoff + shstrndx * shentsize;
+            uint64_t strSecOffset = elfHeaderAt(shoff, shstrndx, shentsize);
             uint64_t strOffset = elf64(strSecOffset + 24);
 
             for (size_t i = 0; i < sections_.size(); i++) {
@@ -2109,7 +2116,7 @@ private:
         uint16_t shentsize = elf16(46);
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint32_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 40 > rawData_.size()) break;
 
             uint32_t type = elf32(secOffset + 4);
@@ -2123,7 +2130,7 @@ private:
 
             uint32_t strTabOffset = 0;
             if (linkIdx < shnum) {
-                uint32_t linkOffset = shoff + linkIdx * shentsize;
+                uint64_t linkOffset = elfHeaderAt(shoff, linkIdx, shentsize);
                 strTabOffset = elf32(linkOffset + 16);
             }
 
@@ -2151,7 +2158,7 @@ private:
         uint16_t shentsize = elf16(58);
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint64_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 64 > rawData_.size()) break;
 
             uint32_t type = elf32(secOffset + 4);
@@ -2165,7 +2172,7 @@ private:
 
             uint64_t strTabOffset = 0;
             if (linkIdx < shnum) {
-                uint64_t linkOffset = shoff + linkIdx * shentsize;
+                uint64_t linkOffset = elfHeaderAt(shoff, linkIdx, shentsize);
                 strTabOffset = elf64(linkOffset + 24);
             }
 
@@ -2202,13 +2209,13 @@ private:
 
         uint32_t dynOffset = 0, dynSize = 0, strTabOffset = 0;
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint32_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 40 > rawData_.size()) break;
             uint32_t type = elf32(secOffset + 4);
             if (type == 6) {
                 dynOffset = elf32(secOffset + 16);
                 dynSize = elf32(secOffset + 20);
-                strTabOffset = elf32(shoff + elf32(secOffset + 24) * shentsize + 16); // sh_link
+                strTabOffset = elf32(elfHeaderAt(shoff, elf32(secOffset + 24), shentsize) + 16); // sh_link
             }
         }
 
@@ -2243,13 +2250,13 @@ private:
 
         uint64_t dynOffset = 0, dynSize = 0, strTabOffset = 0;
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint64_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 64 > rawData_.size()) break;
             uint32_t type = elf32(secOffset + 4);
             if (type == 6) {
                 dynOffset = elf64(secOffset + 24);
                 dynSize = elf64(secOffset + 32);
-                strTabOffset = elf64(shoff + uint64_t{elf32(secOffset + 40)} * shentsize + 24); // sh_link
+                strTabOffset = elf64(elfHeaderAt(shoff, elf32(secOffset + 40), shentsize) + 24); // sh_link
             }
         }
 
@@ -2310,7 +2317,7 @@ private:
         uint64_t dynsymOff = 0, dynsymSize = 0, dynsymEntSize = 0;
         uint32_t dynsymLink = 0;
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint64_t so = shoff + static_cast<uint64_t>(i) * shentsize;
+            uint64_t so = elfHeaderAt(shoff, i, shentsize);
             if (so + (is32 ? 40u : 64u) > rawData_.size()) break;
             uint32_t type = elf32(so + 4);
             if (type == 6) { // SHT_DYNAMIC
@@ -2329,7 +2336,7 @@ private:
 
         uint64_t strOff = 0;
         if (dynsymLink < shnum) {
-            uint64_t so = shoff + static_cast<uint64_t>(dynsymLink) * shentsize;
+            uint64_t so = elfHeaderAt(shoff, dynsymLink, shentsize);
             if (so + (is32 ? 40u : 64u) <= rawData_.size())
                 strOff = is32 ? elf32(so + 16) : elf64(so + 24);
         }
@@ -2449,7 +2456,7 @@ private:
         uint64_t stubIdx = 0;
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint64_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 64 > rawData_.size()) break;
             uint32_t type = elf32(secOffset + 4);
             // SHT_RELA = 4, SHT_REL = 9
@@ -2464,10 +2471,10 @@ private:
             // Symbol table's linked string table
             uint64_t strTabOffset = 0;
             if (linkIdx < shnum) {
-                uint64_t lso = shoff + linkIdx * shentsize;
+                uint64_t lso = elfHeaderAt(shoff, linkIdx, shentsize);
                 uint32_t strIdx = elf32(lso + 40);
                 if (strIdx < shnum) {
-                    uint64_t strso = shoff + strIdx * shentsize;
+                    uint64_t strso = elfHeaderAt(shoff, strIdx, shentsize);
                     strTabOffset = elf64(strso + 24);
                 }
             }
@@ -2482,7 +2489,7 @@ private:
 
                 std::string symName;
                 if (strTabOffset != 0 && linkIdx < shnum) {
-                    uint64_t lso = shoff + linkIdx * shentsize;
+                    uint64_t lso = elfHeaderAt(shoff, linkIdx, shentsize);
                     uint64_t symTabOff = elf64(lso + 24);
                     uint64_t symEnt = elf64(lso + 56);
                     if (symEnt == 0) symEnt = 24;
@@ -2546,7 +2553,7 @@ private:
         uint64_t stubIdx = 0;
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint32_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 40 > rawData_.size()) break;
             uint32_t type = elf32(secOffset + 4);
             if (type != 4 && type != 9) continue;
@@ -2559,10 +2566,10 @@ private:
 
             uint32_t strTabOffset = 0;
             if (linkIdx < shnum) {
-                uint32_t lso = shoff + linkIdx * shentsize;
+                uint64_t lso = elfHeaderAt(shoff, linkIdx, shentsize);
                 uint32_t strIdx = elf32(lso + 24);
                 if (strIdx < shnum) {
-                    uint32_t strso = shoff + strIdx * shentsize;
+                    uint64_t strso = elfHeaderAt(shoff, strIdx, shentsize);
                     strTabOffset = elf32(strso + 16);
                 }
             }
@@ -2577,7 +2584,7 @@ private:
 
                 std::string symName;
                 if (strTabOffset != 0 && linkIdx < shnum) {
-                    uint32_t lso = shoff + linkIdx * shentsize;
+                    uint64_t lso = elfHeaderAt(shoff, linkIdx, shentsize);
                     uint32_t symTabOff = elf32(lso + 16);
                     uint32_t symEnt = elf32(lso + 36);
                     if (symEnt == 0) symEnt = 16;
@@ -2643,7 +2650,7 @@ private:
             uint16_t phentsize = elf16(42);
             if (phentsize == 0) phentsize = 32;
             for (uint16_t i = 0; i < phnum; ++i) {
-                uint32_t o = phoff + i * phentsize;
+                uint64_t o = elfHeaderAt(phoff, i, phentsize);
                 if (o + 32 > rawData_.size()) break;
                 ElfPhdr p{};
                 p.type = elf32(o);
@@ -2660,7 +2667,7 @@ private:
             uint16_t phentsize = elf16(54);
             if (phentsize == 0) phentsize = 56;
             for (uint16_t i = 0; i < phnum; ++i) {
-                uint64_t o = phoff + i * phentsize;
+                uint64_t o = elfHeaderAt(phoff, i, phentsize);
                 if (o + 56 > rawData_.size()) break;
                 ElfPhdr p{};
                 p.type = elf32(o);

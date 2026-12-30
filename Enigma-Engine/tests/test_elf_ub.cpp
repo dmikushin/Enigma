@@ -72,6 +72,7 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         std::cout << argv[i] << std::endl;
+        check("the file is there", static_cast<bool>(std::ifstream(argv[i])));
         try {
             auto fuzzed = ghidra::createLoader();
             if (!fuzzed->load(argv[i])) continue;
