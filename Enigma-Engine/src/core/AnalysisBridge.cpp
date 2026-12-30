@@ -446,7 +446,8 @@ void AnalysisBridge::bridgeData() {
         if (!data || !dynamic_cast<StringDataType*>(data->getDataType()) || !isData(data->getAddress())) continue;
         std::ostringstream name;
         name << "s_" << std::hex << data->getAddress().getOffset();
-        add(data->getAddress(), name.str(),
+        const Symbol* symbol = symbols->getPrimarySymbol(data->getAddress());
+        add(data->getAddress(), symbol && symbol->getSource() != SourceType::DEFAULT ? symbol->getName() : name.str(),
             arch_->types->getTypeArray(data->getLength(), arch_->types->getTypeChar(1)));
     }
     // As Ghidra's reference analyzers create data: the first instruction that reads or
