@@ -16,6 +16,7 @@
 #include <ghidra/Pointer.h>
 #include <ghidra/DataTypeComponent.h>
 #include <ghidra/Composite.h>
+#include <ghidra/UnsignedCharDataType.h>
 #include <ghidra/FunctionSignature.h>
 #include <ghidra/FunctionDefinition.h>
 #include <ghidra/AbstractFloatDataType.h>
@@ -735,6 +736,14 @@ ghidra_decompiler::Datatype* AnalysisBridge::toDecompilerDatatype(DataType* dt) 
             result = tf->getBase(1, dec::TYPE_UNKNOWN);
         } else if (name.compare(0, 9, "undefined") == 0) {
             result = tf->getBase(size, dec::TYPE_UNKNOWN);
+        } else if (dynamic_cast<UnsignedCharDataType*>(dt)) {
+            // The core only knows "byte", which is a number; this is a character.
+            encoder.openElement(dec::ELEM_TYPE);
+            encoder.writeString(dec::ATTRIB_NAME, name);
+            encoder.writeSignedInteger(dec::ATTRIB_SIZE, size);
+            encoder.writeString(dec::ATTRIB_METATYPE, "uint");
+            encoder.writeBool(dec::ATTRIB_CHAR, true);
+            result = finish();
         } else if (auto* integer = dynamic_cast<AbstractIntegerDataType*>(dt)) {
             // The core has its own names for these ("int8"); only size and sign matter.
             result = tf->getBase(size, integer->isSigned() ? dec::TYPE_INT : dec::TYPE_UINT);
