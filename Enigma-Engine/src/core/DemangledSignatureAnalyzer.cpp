@@ -163,7 +163,7 @@ bool DemangledSignatureAnalyzer::canAnalyze(Program* program) const {
     return program != nullptr;
 }
 
-bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, bool member, bool assumeRegister) {
+bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, bool member, ByValue byValue) {
     auto* dtm = program ? dynamic_cast<DataTypeManagerImpl*>(program->getDataTypeManager()) : nullptr;
     if (!dtm || !function) return false;
     if (signatureSourceOutranks(function->getSignatureSource(), SignatureSource::IMPORT_HEURISTIC)) return false;
@@ -200,7 +200,8 @@ bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, boo
                 break;
             }
             DataType* type = types.parse(part);
-            if (!type && assumeRegister && part.find("__int128") == std::string::npos) type = types.parse("unsigned long");
+            if (!type && byValue == ByValue::Stop) break;
+            if (!type && byValue == ByValue::Register && part.find("__int128") == std::string::npos) type = types.parse("unsigned long");
             if (!type) return false;
             parameters.push_back(type);
         }

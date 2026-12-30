@@ -28,6 +28,7 @@
 #include <ghidra/ReferenceManager.h>
 #include <ghidra/ClibArchive.h>
 #include <ghidra/DemangledName.h>
+#include <ghidra/DemangledSignatureAnalyzer.h>
 #include <ghidra/Reference.h>
 
 #include <libdecomp.hh>
@@ -784,6 +785,13 @@ void AnalysisBridge::setConvention(ghidra_decompiler::Funcdata& fd, const std::s
     prototype.setModelLock(known);
 }
 
+// Names made up for want of a better one are no more than a proposal (Ghidra:
+// LocalSymbolMap.isUserDefinedName).
+static void unlockDefaultNames(ghidra_decompiler::FuncProto& prototype) {
+    for (int i = 0; i < prototype.numParams(); ++i)
+        if (prototype.getParam(i)->getName().compare(0, 6, "param_") == 0) prototype.getParam(i)->setNameLock(false);
+}
+
 void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members) {
     if (!program_ || !arch_) return;
     FunctionManager* fm = program_->getFunctionManager();
@@ -801,7 +809,24 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
             getCodeSpace(), mapAddress(static_cast<uint64_t>(func->getEntryPoint().getOffset()))));
         if (!fd) continue;
         if (!isDeclaredSignature(source) && source != SignatureSource::IMPORT_HEURISTIC) {
-            if (!fd->getFuncProto().isInputLocked()) setConvention(*fd, func->getName());
+            if (fd->getFuncProto().isInputLocked()) continue;
+            // Ghidra's client sends the parameters up to one whose storage is unknown, a class by
+            // value, and locks none of them. prototypeOf() adds the `this` of listed members.
+            if (func->getParameters().empty() && !func->getReturnType() &&
+                DemangledSignatureAnalyzer::apply(program_, func, false, DemangledSignatureAnalyzer::ByValue::Stop)) {
+                ghidra_decompiler::PrototypePieces known;
+                bool returns = false;
+                if (prototypeOf(func, members, known, returns)) {
+                    fd->getFuncProto().setPieces(known);
+                    fd->getFuncProto().setInputLock(false);
+                    if (!returns) fd->getFuncProto().setOutputLock(false);
+                    unlockDefaultNames(fd->getFuncProto());
+                }
+                while (!func->getParameters().empty()) func->removeVariable(func->getParameters().front());
+                func->setSignatureSource(SignatureSource::UNKNOWN);
+                func->setReturnType(nullptr);
+            }
+            setConvention(*fd, func->getName());
             continue;
         }
 
@@ -811,10 +836,7 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
         fd->getFuncProto().setPieces(pieces);
         if (!returnKnown) fd->getFuncProto().setOutputLock(false);
         if (!isDeclaredSignature(source)) setConvention(*fd, func->getName());
-        // Names made up for want of a better one are no more than a proposal (Ghidra:
-        // LocalSymbolMap.isUserDefinedName).
-        for (int i = 0; i < fd->getFuncProto().numParams(); ++i)
-            if (fd->getFuncProto().getParam(i)->getName().compare(0, 6, "param_") == 0) fd->getFuncProto().getParam(i)->setNameLock(false);
+        unlockDefaultNames(fd->getFuncProto());
     }
 }
 

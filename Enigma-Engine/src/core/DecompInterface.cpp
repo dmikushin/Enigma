@@ -328,7 +328,7 @@ static bool declareLostArguments(ghidra_decompiler::Funcdata& fd, Program& progr
         Function* callee = functions->getFunctionAt(Address(ram, static_cast<int64_t>(entry)));
         if (!callee || callee->getSignatureSource() != SignatureSource::UNKNOWN) continue;
         if (callee->getName().find('.') != std::string::npos) continue; // GCC's clones have parameters of their own
-        if (!DemangledSignatureAnalyzer::apply(&program, callee, members.count(entry) != 0, true)) continue;
+        if (!DemangledSignatureAnalyzer::apply(&program, callee, members.count(entry) != 0, DemangledSignatureAnalyzer::ByValue::Register)) continue;
         ghidra_decompiler::PrototypePieces pieces;
         bool returnKnown = false;
         const bool complete = bridge.prototypeOf(callee, members, pieces, returnKnown);
