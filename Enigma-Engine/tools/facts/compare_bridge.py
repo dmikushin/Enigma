@@ -6,7 +6,7 @@
 DIR has ID.ghidra.xml (DumpBridge.java) and ID.enigma.xml (enigma_model_dump --bridge) for each function ID. Both are the
 decompiler's own <save_state>. Ghidra's holds only what its decompiler asked for; Enigma's bridge has to know everything in
 advance. So the facts are compared at each place Ghidra answered about, and what Enigma says elsewhere is listed as
-`not asked`, with what kind it is.
+`not asked`, with what kind it is; a flow override counts as asked about if Ghidra's decompiler read the instruction.
 
 Not compared, because it is not what the decompiler was told: ids; the size of a function, which Ghidra gives as 1; warnings,
 which the decompiler writes itself; the return value of a function where neither side locks it, which the decompiler finds out. The encoder leaves out the size of a variable that is as large as its type, so sizes are compared where both
@@ -201,7 +201,13 @@ def compare(name, left, right, comments=False):
                 continue
             if x[field] != y[field]:
                 yield f"{kind}: {field}", at, x[field], y[field]
+    # What Ghidra's decompiler has read, code among it, in lines of 16 bytes
+    read = [(number(c.get("offset")), len("".join((c.text or "").split())) // 2)
+            for c in groot.findall("binaryimage/bytechunk") if c.get("space") == "ram"]
     for key in sorted(set(e) - set(g)):
+        if key[0] == "flow override" and not any(start <= key[1] < start + size for start, size in read):
+            yield "not asked: flow override", key[1], None, e[key]["type"]
+            continue
         if key[0] in ("flow override", "comment", "local"):
             yield f"{key[0]}: only Enigma", key[1], None, e[key]
         else:
