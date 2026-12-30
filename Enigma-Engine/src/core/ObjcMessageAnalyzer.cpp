@@ -62,15 +62,13 @@ ObjcMessageAnalyzer::ObjcMessageAnalyzer()
 }
 
 bool ObjcMessageAnalyzer::canAnalyze(Program* program) const {
-    if (!program || !program->getLanguage()) return false;
-    std::string processorName = program->getLanguage()->getProcessor().getName();
-    if (processorName == "AARCH64" || processorName == "ARM" ||
-        processorName == "x86" || processorName == "x86-64") return true;
-    std::string langId = program->getLanguageID().getIdAsString();
-    if (langId.find("ARM") != std::string::npos ||
-        langId.find("AARCH64") != std::string::npos ||
-        langId.find("x86") != std::string::npos) return true;
-    return false;
+    if (!program || !program->getLanguage() || !program->getMemory()) return false;
+    const std::string processor = program->getLanguage()->getProcessor().getName();
+    if (processor != "AARCH64" && processor != "ARM" && processor != "x86") return false;
+    // Ghidra asks for the sections of Objective-C as well (ObjectiveC2_Constants.isObjectiveC2).
+    const auto blocks = program->getMemory()->getBlocks();
+    return std::any_of(blocks.begin(), blocks.end(),
+                       [](const MemoryBlock* block) { return block->getName().find("__objc_") != std::string::npos; });
 }
 
 bool ObjcMessageAnalyzer::added(Program* program, const AddressSetView& set,
