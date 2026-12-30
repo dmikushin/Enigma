@@ -29,6 +29,13 @@ struct DecompFunctionSummary {
     bool thunk = false;
 };
 
+/// A switch the decompiler has recovered
+struct DecompiledSwitch {
+    uint64_t address = 0;           ///< of the indirect jump
+    std::vector<uint64_t> targets;  ///< in the order of the table
+    std::vector<uint32_t> values;   ///< of the cases; targets without one are left out
+};
+
 class DecompileResults {
 public:
     bool decompiled;
@@ -42,8 +49,7 @@ public:
     std::vector<uint64_t> lineAddresses;
     std::vector<std::pair<uint64_t, uint64_t>> opAddresses;
     std::vector<DecompiledCall> calls;
-    /// Recovered switches: address of the indirect jump, addresses it can reach
-    std::vector<std::pair<uint64_t, std::vector<uint64_t>>> jumpTables;
+    std::vector<DecompiledSwitch> jumpTables;
     int callCount;
 
     DecompileResults();

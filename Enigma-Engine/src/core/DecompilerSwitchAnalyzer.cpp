@@ -16,6 +16,11 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <utility>
+#include <sstream>
+#include <iomanip>
+#include <ghidra/Namespace.h>
+#include <ghidra/SymbolTable.h>
 
 namespace ghidra {
 
@@ -44,6 +49,25 @@ DecompilerSwitchAnalyzer::DecompilerSwitchAnalyzer()
 
 bool DecompilerSwitchAnalyzer::canAnalyze(Program* program) const {
     return program != nullptr;
+}
+
+// Names for the cases, as Ghidra's DecompilerSwitchAnalysisCmd.labelSwitch() gives them:
+// caseD_VALUE in the namespace switchD_ADDRESS. The first name at an address is the one shown.
+static void labelSwitch(SymbolTable* symbols, const Address& jump, const DecompiledSwitch& table) {
+    if (!symbols) return;
+    std::ostringstream name;
+    name << "switchD_" << std::hex << std::setw(8) << std::setfill('0') << table.address;
+    if (symbols->getNamespace(name.str(), nullptr)) return;
+    Namespace* space = symbols->createNameSpace(nullptr, name.str(), SourceType::ANALYSIS);
+    std::set<std::pair<uint64_t, std::string>> made;
+    for (size_t i = 0; i < table.targets.size(); ++i) {
+        std::ostringstream label;
+        if (i == table.values.size()) label << "default";
+        else label << "caseD_" << std::hex << (i < table.values.size() ? table.values[i] : static_cast<uint32_t>(i));
+        if (made.emplace(table.targets[i], label.str()).second)
+            symbols->createLabel(Address(jump.getAddressSpace(), static_cast<int64_t>(table.targets[i])), label.str(), space,
+                                 SourceType::ANALYSIS);
+    }
 }
 
 bool DecompilerSwitchAnalyzer::added(Program* program, const AddressSetView& set, TaskMonitor* monitor, MessageLog& log) {
@@ -78,8 +102,9 @@ bool DecompilerSwitchAnalyzer::added(Program* program, const AddressSetView& set
         for (const Address& entry : entries) {
             if (monitor && monitor->isCancelled()) return true;
             for (const auto& table : decompiler.decompileFunction(entry, monitor).jumpTables) {
-                Address from(entry.getAddressSpace(), static_cast<int64_t>(table.first));
-                std::set<uint64_t> cases(table.second.begin(), table.second.end());
+                Address from(entry.getAddressSpace(), static_cast<int64_t>(table.address));
+                std::set<uint64_t> cases(table.targets.begin(), table.targets.end());
+                labelSwitch(program->getSymbolTable(), from, table);
                 for (uint64_t to : cases)
                     refMgr->addMemoryReference(from, Address(entry.getAddressSpace(), static_cast<int64_t>(to)),
                                                &RefTypes::COMPUTED_JUMP, SourceType::ANALYSIS, -1);

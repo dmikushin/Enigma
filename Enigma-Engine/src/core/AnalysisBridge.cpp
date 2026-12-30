@@ -532,7 +532,7 @@ void AnalysisBridge::bridgeLabels() {
 
     while (symIter.hasNext()) {
         Symbol* sym = symIter.next();
-        if (!sym) continue;
+        if (!sym || !sym->isPrimary()) continue;
 
         uint64_t addrVal = static_cast<uint64_t>(sym->getAddress().getOffset());
         if (addrVal == 0) continue;
@@ -553,7 +553,17 @@ void AnalysisBridge::bridgeLabels() {
 
         try {
             if (symType == SymbolType::LABEL) {
-                globalScope->addCodeLabel(decompAddr, symName);
+                // A case lies in the namespace of its switch, and shows it in its name.
+                const Namespace* space = sym->getParentNamespace();
+                if (space && space->getName().compare(0, 8, "switchD_") == 0) {
+                    symName = space->getName() + "_" + symName;
+                    const uint64_t id = std::hash<std::string>()(space->getName() + "::") | uint64_t(1) << 63;
+                    ghidra_decompiler::Scope* scope = arch_->symboltab->findCreateScope(id, space->getName(), globalScope);
+                    scope->addCodeLabel(decompAddr, symName);
+                    giveToScope(arch_, scope, decompAddr);
+                } else {
+                    globalScope->addCodeLabel(decompAddr, symName);
+                }
                 symbolNames_[mappedAddr] = symName;
                 bridgedCount++;
             }

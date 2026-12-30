@@ -714,10 +714,14 @@ struct DecompInterface::Impl {
 
         for (ghidra_decompiler::int4 i = 0; i < fd->numJumpTables(); ++i) {
             const ghidra_decompiler::JumpTable* table = fd->getJumpTable(i);
-            std::vector<uint64_t> targets;
-            for (ghidra_decompiler::int4 j = 0; j < table->numEntries(); ++j)
-                targets.push_back(table->getAddressByIndex(j).getOffset());
-            results.jumpTables.emplace_back(table->getOpAddress().getOffset(), std::move(targets));
+            DecompiledSwitch found;
+            found.address = table->getOpAddress().getOffset();
+            for (ghidra_decompiler::int4 j = 0; j < table->numEntries(); ++j) {
+                found.targets.push_back(table->getAddressByIndex(j).getOffset());
+                if (table->isLabelled() && table->getLabelByIndex(j) != ghidra_decompiler::JumpValues::NO_LABEL)
+                    found.values.push_back(static_cast<uint32_t>(table->getLabelByIndex(j)));
+            }
+            results.jumpTables.push_back(std::move(found));
         }
 
         const ghidra_decompiler::BlockGraph& blockGraph = fd->getBasicBlocks();
