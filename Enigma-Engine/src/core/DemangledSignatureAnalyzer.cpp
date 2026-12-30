@@ -163,6 +163,20 @@ bool DemangledSignatureAnalyzer::canAnalyze(Program* program) const {
     return program != nullptr;
 }
 
+// "void std::vector<int>::insert<int>": the mangled name of a template function states what it
+// returns. Empty if `name`, the text in front of the parameters, states nothing.
+static std::string returnType(const std::string& name) {
+    int depth = 0;
+    size_t space = std::string::npos;
+    for (size_t i = 0; i < name.size(); ++i) {
+        if (depth == 0 && name.compare(i, 8, "operator") == 0) break;
+        if (name[i] == '<' || name[i] == '(' || name[i] == '[') ++depth;
+        else if (name[i] == '>' || name[i] == ')' || name[i] == ']') --depth;
+        else if (name[i] == ' ' && depth == 0) space = i;
+    }
+    return space == std::string::npos ? "" : name.substr(0, space);
+}
+
 bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, bool member, ByValue byValue) {
     auto* dtm = program ? dynamic_cast<DataTypeManagerImpl*>(program->getDataTypeManager()) : nullptr;
     if (!dtm || !function) return false;
@@ -227,14 +241,18 @@ bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, boo
     bool takesThis = !owner.empty() && (structor || member || guessed);
 
     while (!function->getParameters().empty()) function->removeVariable(function->getParameters().front());
+    // The class has the arguments of its template in its name, as in Ghidra.
     if (takesThis)
-        function->addParameter(new ParameterImpl("this", types.pointer(types.structure(owner)), program));
+        function->addParameter(new ParameterImpl("this", types.pointer(types.structure(path.size() > 1 ? path[path.size() - 2] : owner)),
+                                                 program));
     for (size_t i = 0; i < parameters.size(); ++i)
         function->addParameter(new ParameterImpl("param_" + std::to_string(i + 1), parameters[i], program));
     if (name == "operator new" || name == "operator new[]")
         function->setReturnType(types.parse("void*"));
     else if (name == "operator delete" || name == "operator delete[]")
         function->setReturnType(types.parse("void"));
+    else if (DataType* returned = types.parse(returnType(text.substr(0, open))))
+        function->setReturnType(returned);
     auto* signature = new FunctionSignatureImpl(function->getName());
     signature->setHasVarArgs(variadic);
     function->setSignature(signature);

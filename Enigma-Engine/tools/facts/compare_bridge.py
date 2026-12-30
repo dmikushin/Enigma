@@ -156,7 +156,7 @@ def types_of(state):
     """{name: size, kind, fields} of the named types, without the core types of the decompiler."""
     out = {}
     for t in state.findall("typegrp/type"):
-        if t.get("name") and not flag(t, "core"):
+        if t.get("name") and not flag(t, "core") and t.get("metatype") != "unknown":  # undefined1..8 are core types for one side only
             out[t.get("name")] = {"metatype": t.get("metatype"), "size": number(t.get("size", "0")), "incomplete": flag(t, "incomplete"),
                                   "fields": [f"{number(f.get('offset', '0'))} {spell(type_child(f))} {f.get('name')}" for f in t.findall("field")]}
     return out
