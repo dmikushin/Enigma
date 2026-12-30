@@ -28,6 +28,7 @@ namespace {
 
 bool functionHasSize = true;
 std::string functionName = "function";
+bool stubIsThunk = false;  // mark the called function as the loader marks the PLT entry of an import
 std::string secondStub; // a function at secondStubAddress, if it has a name
 constexpr uint64_t codeAddress = 0x401000, stubAddress = 0x402000, tableAddress = 0x403000, secondStubAddress = stubAddress + 16;
 int failures = 0;
@@ -105,6 +106,11 @@ std::string throughInterface(const std::string& path) {
     spaces->addAddressSpace(&ram);
     spaces->setDefaultSpace(&ram);
     if (!loader->populateProgram(&program)) return "no program";
+    if (stubIsThunk) {
+        ghidra::Function* stub = program.getFunctionManager()->getFunctionAt(ghidra::Address(&ram, stubAddress));
+        if (!stub) return "no function to mark as a thunk";
+        stub->setThunk(true);
+    }
     ghidra::DecompInterface decompiler;
     if (!decompiler.openProgram(&program)) return "not opened";
     ghidra::StubTaskMonitor monitor;
@@ -238,6 +244,14 @@ int main(int argc, char** argv) {
         "\xb1\x01\xe9\xf9\x0f\x00\x00", 7);
     run("part_of_an_argument", {{codeAddress, partial, true}, ret}, "_Z4stopPKcS0_i4Kind", {{"stop();"}, {}});
 
+    // int function(char const* s) { return atoi(s) + 1; }, and atoi() is a thunk. Its callers need the
+    // prototype of the import, for a C name from the library archive, for a C++ name from the name.
+    const std::string calls = std::string("\x48\x83\xec\x08\xe8") + little(static_cast<int64_t>(stubAddress - codeAddress - 9)) +
+        "\x83\xc0\x01\x48\x83\xc4\x08\xc3";
+    stubIsThunk = true;
+    run("thunk_of_c_import", {{codeAddress, calls, true}, ret}, "atoi", {{"atoi(param_1)"}, {"atoi()"}});
+    run("thunk_of_cpp_import", {{codeAddress, calls, true}, ret}, "_Z5parsePKc", {{"parse(param_1)"}, {"parse()"}});
+    stubIsThunk = false;
     withTool = true;
 
     const ghidra::PassedArguments passed{{0x10, 2}, {0x20, 0}};

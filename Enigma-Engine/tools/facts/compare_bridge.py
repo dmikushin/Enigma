@@ -3,6 +3,9 @@
 
     compare_bridge.py DIR [--out MISMATCHES.jsonl] [--examples N] [--class CLASS] [--comments]
 
+A function at the PLT entry of an import has classes of its own, `PLT entry: ...`: for Ghidra it is a thunk with the prototype of the
+import, and a caller passes no arguments if it has none. They are found in ID.elf: sections .plt*, and undefined symbols with a value.
+
 DIR has ID.ghidra.xml (DumpBridge.java) and ID.enigma.xml (enigma_model_dump --bridge) for each function ID. Both are the
 decompiler's own <save_state>. Ghidra's holds only what its decompiler asked for; Enigma's bridge has to know everything in
 advance. So the facts are compared at each place Ghidra answered about, and what Enigma says elsewhere is listed as
@@ -41,6 +44,22 @@ ACCEPTED = {
     ("vcsnew-4192fc0", "flow override: only Ghidra", 0x419314a): COLD,
     ("vcsnew-4192fc0", "function: only Ghidra, Enigma has a label", 0x675f233): COLD,
 }
+
+
+def plt_entries(path):
+    """[(start, end)] of the PLT, and the values of undefined function symbols."""
+    if not path.exists():
+        return []
+    from elftools.elf.elffile import ELFFile
+    with open(path, "rb") as f:
+        elf = ELFFile(f)
+        out = [(s["sh_addr"], s["sh_addr"] + s["sh_size"]) for s in elf.iter_sections() if s.name.startswith(".plt")]
+        for name in (".dynsym", ".symtab"):
+            table = elf.get_section_by_name(name)
+            for s in table.iter_symbols() if table else ():
+                if s["st_shndx"] == "SHN_UNDEF" and s["st_value"] and s["st_info"]["type"] == "STT_FUNC":
+                    out.append((s["st_value"], s["st_value"] + 1))
+    return out
 
 
 def number(text):
@@ -254,8 +273,11 @@ def main():
     for left in sorted(a.dir.glob("*.ghidra.xml")):
         name = left.name.removesuffix(".ghidra.xml")
         inputs.append(name)
+        plt = plt_entries(a.dir / f"{name}.elf")
         for cls, at, x, y in compare(name, left, a.dir / f"{name}.enigma.xml", a.comments):
             cls = ACCEPTED.get((name, cls, at), cls)
+            if cls.startswith("function: ") and any(start <= at < end for start, end in plt):
+                cls = "PLT entry: " + cls[10:]
             found[cls].append({"input": name, "class": cls, "at": f"{at:x}" if isinstance(at, int) else at, "ghidra": x, "enigma": y})
     if a.out:
         a.out.write_text("".join(json.dumps(m) + "\n" for c in sorted(found) for m in found[c]))
