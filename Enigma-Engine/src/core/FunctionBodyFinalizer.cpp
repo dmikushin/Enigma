@@ -22,10 +22,6 @@
 #include <string>
 #include <vector>
 #include <algorithm>
-#include <iterator>
-#include <map>
-#include <memory>
-#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <cstdint>
@@ -206,52 +202,6 @@ static AddressSet followFlow(Program* program, Function* func) {
     return body;
 }
 
-// Every address belongs to one function, as Ghidra's CreateFunctionCmd.subtractBodyFromExisting
-// leaves it: of the functions whose flow reaches an address, it belongs to the one whose entry
-// is the closest in front of it, and if all of them begin behind it, to the first by entry.
-// Flow bodies follow jumps into the middle of another function's flow (a landing pad that
-// jumps into a shared tail), which would otherwise give the later function bytes in front of
-// its entry. Returns how many bodies lost addresses.
-static int separateBodies(const std::vector<Function*>& functions) {
-    struct Bounds {
-        std::vector<uint64_t> begin, end;  // entries whose body begins, or has ended, at an address
-    };
-    std::map<uint64_t, Bounds> bounds;
-    std::map<uint64_t, Function*> byEntry;
-    for (Function* func : functions) {
-        if (func->isExternal() || func->getBody().isEmpty()) continue;
-        const uint64_t entry = static_cast<uint64_t>(func->getEntryPoint().getOffset());
-        byEntry[entry] = func;
-        bounds[entry];  // an entry is a boundary even where this body began in front of it
-        std::unique_ptr<AddressRangeIterator> ranges(func->getBody().getAddressRanges());
-        while (ranges->hasNext()) {
-            const AddressRange& range = ranges->next();
-            bounds[static_cast<uint64_t>(range.getMinAddress().getOffset())].begin.push_back(entry);
-            const uint64_t next = static_cast<uint64_t>(range.getMaxAddress().getOffset()) + 1;
-            if (next) bounds[next].end.push_back(entry);  // 0: the body ends with the address space
-        }
-    }
-
-    std::map<uint64_t, AddressSet> bodies;
-    std::set<uint64_t> reaching, loses;  // functions that reach the address; those that lose bytes
-    for (auto it = bounds.begin(); it != bounds.end(); ++it) {
-        for (uint64_t entry : it->second.end) reaching.erase(entry);
-        for (uint64_t entry : it->second.begin) reaching.insert(entry);
-        if (reaching.empty()) continue;
-        const auto behind = reaching.upper_bound(it->first);
-        const uint64_t owner = behind == reaching.begin() ? *behind : *std::prev(behind);
-        for (uint64_t entry : reaching)
-            if (entry != owner) loses.insert(entry);
-        const auto next = std::next(it);
-        const uint64_t last = next == bounds.end() ? UINT64_MAX : next->first - 1;
-        AddressSpace* space = byEntry[owner]->getEntryPoint().getAddressSpace();
-        bodies[owner].addRange(Address(space, static_cast<int64_t>(it->first)),
-                               Address(space, static_cast<int64_t>(last)));
-    }
-    for (uint64_t entry : loses) byEntry[entry]->setBody(bodies[entry]);
-    return static_cast<int>(loses.size());
-}
-
 bool FunctionBodyFinalizer::added(Program* program, const AddressSetView& set,
                                   TaskMonitor* monitor, MessageLog& log)
 {
@@ -390,13 +340,10 @@ bool FunctionBodyFinalizer::added(Program* program, const AddressSetView& set,
         extended++;
     }
 
-    const int separated = separateBodies(allFuncs);
-
     Msg::info(getName(), "Complete: followed=" + std::to_string(followed) +
               " extended=" + std::to_string(extended) +
               " skipped=" + std::to_string(skipped) +
-              " noInstr=" + std::to_string(noInstr) +
-              " separated=" + std::to_string(separated));
+              " noInstr=" + std::to_string(noInstr));
     if (monitor) monitor->setMessage(getName() + ": Done (" + std::to_string(extended) + " extended)");
     return true;
 }
