@@ -42,7 +42,9 @@ class Pair:
         self.base = number(g["image_base"][0][0])
         self.shift = self.base - number(g["elf_image_base"][0][0])     # what Ghidra adds to a link-time address
         with tempfile.TemporaryDirectory() as d:
-            r = subprocess.run([tool, elf, d, hex(self.base)], stderr=subprocess.PIPE, text=True)
+            # An executable (ET_EXEC) stays where it is linked. Its image base is a page for Enigma only.
+            moved = [hex(self.base)] if 3 in (self.elf[16], self.elf[17]) else []
+            r = subprocess.run([tool, elf, d, *moved], stderr=subprocess.PIPE, text=True)
             assert r.returncode == 0, f"{tool} fails on {elf}: {r.stderr}"
             self.e = e = read(Path(d) / "dump.tsv")
             self.eblocks = {}
