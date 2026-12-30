@@ -44,6 +44,7 @@ public:
     size_t size() const;
     std::vector<ContextSymbol*> getAllSymbols() const;
 
+    /// Returns the symbol of that name at that address if there is one.
     Symbol* createLabel(Address addr, const std::string& name, SourceType source);
     Symbol* createLabel(Address addr, const std::string& name, Namespace* ns, SourceType source);
     /// Creates an external symbol (address in the external address space,
@@ -81,6 +82,8 @@ public:
     std::vector<Address> getExternalEntryPoints() const;
 
 private:
+    Symbol* findLabel(const Address& addr, const std::string& name, const Namespace* ns) const;
+
     Program* program_ = nullptr;
     std::unordered_map<long, std::unique_ptr<Symbol>> symbols_;
     std::unordered_map<std::string, std::vector<Symbol*>> symbolsAtAddr_;
