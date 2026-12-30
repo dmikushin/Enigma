@@ -198,9 +198,10 @@ static void testSizes(const std::vector<uint8_t>& good) {
     b = good;
     put(b, dataHeader + 4, 8, 4); // SHT_NOBITS
     p = populate(b, "elf_size_bss.tmp", ram);
+    // The relocations of this file write into the section, which gives it bytes.
     std::vector<uint8_t> zeros(8, 0xFF);
     if (p) p->getMemory()->getBytes(Address(ram, 0x2000), zeros.data(), 8);
-    TEST("NOBITS reads as zeros, not as the file bytes at its offset",
+    TEST("relocated NOBITS reads as zeros, not as the file bytes at its offset",
          u64(zeros) == 0 && u64(load(b, "elf_size_bss.tmp")->getBytes(0x2000, 8)) == 0);
 
     auto debug = b;                      // 2000 .debug_ sections that are the whole file

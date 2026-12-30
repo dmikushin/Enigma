@@ -504,6 +504,9 @@ public:
         }
 
         findELFReadOnly();
+        elfRelocated_.clear();
+        for (const auto& r : relocations_) elfRelocated_.push_back(r.address);
+        std::sort(elfRelocated_.begin(), elfRelocated_.end());
 
         // Memory a program may take. Zeros (.bss) and file bytes are counted apart,
         // so that a huge .bss cannot take the place of code. In a sound file no byte
@@ -560,7 +563,11 @@ public:
             const uint64_t zeroPart = section.virtualSize - filePart;
             uint64_t held = filePart <= fileBudget ? filePart : 0;
             fileBudget -= held;
-            if (held == filePart && zeroPart <= zeroBudget) {
+            // .bss has no bytes, as in Ghidra, unless a relocation writes into it. Without section headers
+            // the part of a segment beyond its file bytes is not known to be .bss; there it holds zeros.
+            const bool noBytes = formatName_ == "ELF" && section.type == 8 && !elfFromSegments_ &&
+                !isELFRelocated(section.virtualAddress, section.virtualSize);
+            if (held == filePart && zeroPart <= zeroBudget && !noBytes) {
                 held += zeroPart;
                 zeroBudget -= zeroPart;
             }
@@ -874,6 +881,11 @@ private:
         }
     }
 
+    bool isELFRelocated(uint64_t start, uint64_t size) const {
+        const auto at = std::lower_bound(elfRelocated_.begin(), elfRelocated_.end(), start);
+        return at != elfRelocated_.end() && *at - start < size;
+    }
+
     // The ranges of PT_GNU_RELRO, sorted and without overlaps.
     void findELFReadOnly() {
         elfReadOnly_.clear();
@@ -1004,6 +1016,8 @@ private:
         elfPointers_.clear();
         elfPltHeader_ = 0;
         elfReadOnly_.clear();
+        elfRelocated_.clear();
+        elfFromSegments_ = false;
         elfPrimaryNames_.clear();
         elfExternals_.clear();
         elfExternalIndex_.clear();
@@ -2740,6 +2754,7 @@ private:
 
     void parseELFStripped() {
         if (phdrs_.empty()) return;
+        elfFromSegments_ = true;
 
         // PT_LOAD segments become memory sections so populateProgram maps the
         // stripped image (readable unless a real R flag is known).
@@ -4509,6 +4524,8 @@ private:
     uint64_t elfPltHeader_ = 0; // address of PLT0, 0 if unknown
     std::vector<std::pair<uint64_t, uint64_t>> elfReadOnly_; // see findELFReadOnly()
     std::unordered_map<uint64_t, std::string> elfPrimaryNames_; // by address, see chooseELFSymbols()
+    std::vector<uint64_t> elfRelocated_; // the addresses of relocations_, sorted
+    bool elfFromSegments_ = false;       // sections_ are the segments of a file without section headers
     // An undefined symbol of an ELF.
     struct ElfExternal {
         std::string name;
