@@ -846,6 +846,14 @@ class TypeFactory {
   Datatype *charcache[5];	///< Cached character data-types
   list<DatatypeWarning> warnings;	///< Warnings for the user about data-types in \b this factory
   list<Datatype *> incompleteTypedef;	///< Incomplete data-types defined as a \e typedef
+  struct ForwardStruct {
+    int4 size;
+    bool referenced;
+  };
+  map<pair<string,uint8>,ForwardStruct> forwardStructs;	///< Structure declarations in the active XML type group
+  TypeStruct *getTypeStruct(const string &n,uint8 id,int4 size);	///< Create an incomplete structure with its declared identity and size
+  void collectForwardStructs(XmlDecode &decoder);	///< Index structure declarations without consuming the type group
+  void validateForwardStructs(void) const;	///< Reject any deferred reference that did not receive a definition
   Datatype *findNoName(Datatype &ct);	///< Find data-type (in this container) by function
   void insert(Datatype *newtype);	///< Insert pointer into the cross-reference sets
   Datatype *findAdd(Datatype &ct);	///< Find data-type in this container or add it

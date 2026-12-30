@@ -4335,10 +4335,16 @@ TypeArray *TypeFactory::getTypeArray(int4 as,Datatype *ao)
 TypeStruct *TypeFactory::getTypeStruct(const string &n)
 
 {
+  return getTypeStruct(n,Datatype::hashName(n),0);
+}
+
+TypeStruct *TypeFactory::getTypeStruct(const string &n,uint8 id,int4 size)
+{
   TypeStruct tmp;
+  tmp.size = size;
   tmp.name = n;
   tmp.displayName = n;
-  tmp.id = Datatype::hashName(n);
+  tmp.id = id;
   return (TypeStruct *) findAdd(tmp);
 }
 
@@ -4642,8 +4648,14 @@ Datatype *TypeFactory::decodeType(Decoder &decoder)
     if (newid == 0)		// If there was no id, use the name hash
       newid = Datatype::hashName(newname);
     ct = findById(newname,newid,size);
-    if (ct == (Datatype *)0)
-      throw LowlevelError("Unable to resolve type: "+newname);
+    if (ct == (Datatype *)0) {
+      // Only this XML type group can provide a definition for a deferred reference.
+      auto declaration = forwardStructs.find({newname,newid});
+      if (size >= 0 || declaration == forwardStructs.end())
+	throw LowlevelError("Unable to resolve type: "+newname);
+      ct = getTypeStruct(newname,newid,declaration->second.size);
+      declaration->second.referenced = true;
+    }
     decoder.closeElement(elemId);
     return ct;
   }
@@ -5015,6 +5027,37 @@ Datatype *TypeFactory::decodeTypeNoRef(Decoder &decoder,bool forcecore)
   return ct;
 }
 
+/// Only declarations in this XML section can satisfy a forward typeref. Index
+/// their headers before decoding fields, so an unknown identity never creates a stub.
+void TypeFactory::collectForwardStructs(XmlDecode &decoder)
+{
+  XmlDecode scan(glb,decoder.getCurrentXmlElement());
+  uint4 group = scan.openElement(ELEM_TYPEGRP);
+  while (scan.peekElement() != 0) {
+    uint4 element = scan.openElement();
+    if (element == ELEM_TYPE && scan.readString(ATTRIB_METATYPE) == "struct") {
+      scan.rewindAttributes();
+      TypeStruct declaration;
+      declaration.decodeBasic(scan);
+      if (!declaration.name.empty() && declaration.size > 0)
+	forwardStructs.emplace(make_pair(declaration.name,declaration.id),ForwardStruct{declaration.size,false});
+    }
+    scan.closeElementSkipping(element);
+  }
+  scan.closeElement(group);
+}
+
+void TypeFactory::validateForwardStructs(void) const
+{
+  for (const auto &entry : forwardStructs) {
+    if (!entry.second.referenced) continue;
+    const auto &key = entry.first;
+    const Datatype *type = findByIdLocal(key.first,key.second);
+    if (type == nullptr || type->isIncomplete() || type->getSize() <= 0)
+      throw LowlevelError("Unable to resolve type: "+key.first);
+  }
+}
+
 /// Scan configuration parameters of the factory and parse elements describing data-types
 /// into this container.
 /// \param decoder is the stream decoder
@@ -5023,9 +5066,19 @@ void TypeFactory::decode(Decoder &decoder)
 {
   uint4 elemId = decoder.openElement(ELEM_TYPEGRP);
 
-  while(decoder.peekElement() != 0)
-    decodeTypeNoRef(decoder,false);
-  decoder.closeElement(elemId);
+  try {
+    if (auto *xml = dynamic_cast<XmlDecode *>(&decoder))
+      collectForwardStructs(*xml);
+    while(decoder.peekElement() != 0)
+      decodeTypeNoRef(decoder,false);
+    decoder.closeElement(elemId);
+    validateForwardStructs();
+  }
+  catch (...) {
+    forwardStructs.clear();
+    throw;
+  }
+  forwardStructs.clear();
 }
 
 /// Parse data-type elements into this container.
