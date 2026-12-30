@@ -386,6 +386,7 @@ def finish_draw(a, record, sample, seed):
 def pilot(a):
     a.run.mkdir(parents=True)
     rules = json.loads((HERE / "gate2/criteria.json").read_text())
+    rules["drafts"]["pairs_per_image"] = a.pairs or rules["drafts"]["pairs_per_image"]
     record = {"pilot": True, **assemble(a), "model": model_identity(rules["model"]), "criteria": rules}
     stamp(a, record)
     strata_modules(record)
@@ -1234,6 +1235,7 @@ def main():
     ap.add_argument("--landed", help="branch of openvcs that must contain the input's last commit")
     ap.add_argument("--from", dest="source", type=Path, action="append", help="for pilot: a WORK of parity_onefunc.py")
     ap.add_argument("--count", type=int, help="for pilot: only the first functions of each WORK")
+    ap.add_argument("--pairs", type=int, help="for pilot: pairs of drafts per image")
     ap.add_argument("--jobs", type=int, default=2)
     a = ap.parse_args()
     if a.command == "selftest":

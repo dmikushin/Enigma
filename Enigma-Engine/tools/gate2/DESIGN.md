@@ -80,7 +80,7 @@ Power, with one error at a time in calls of these functions that were clean befo
 affected with a chance of 38 %, and the gate says NO-GO although neither side is better. This is what the review asked for; the alternative
 is to accept functions where both fail, up to a fixed number.
 
-Not covered: values that are not constant, stack arguments stored with MOV, floats returned and passed on, the order of calls, conditions,
+Not covered: values that are not constant (two exchanged arguments are noticed in 8 % of the cases), stack arguments stored with MOV, floats returned and passed on, the order of calls, conditions,
 memory offsets. Review and drafts have to find those. "Proven" is a lower bound; a call without proof counts as fine.
 
 ## Review of the texts
