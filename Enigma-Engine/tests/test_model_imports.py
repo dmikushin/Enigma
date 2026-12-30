@@ -25,6 +25,7 @@ IMPORTS = os.path.join(CORPUS, "imports")
 FIXTURES = [
     (os.path.join(CORPUS, "x64_dyn.elf"), os.path.join(IMPORTS, "x64_dyn.ghidra.jsonl"), 0x100000),
     (os.path.join(CORPUS, "loader", "thunk.elf"), os.path.join(IMPORTS, "thunk.ghidra.jsonl"), 0),
+    (os.path.join(IMPORTS, "mangled.elf"), os.path.join(IMPORTS, "mangled.ghidra.jsonl"), 0x100000),
 ]
 
 # The fields of an imported function record that this comparison covers: where it is, what it is
