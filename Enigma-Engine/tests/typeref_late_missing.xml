@@ -6,9 +6,7 @@
   <save_state loadersymbols="false">
     <typegrp>
       <type name="_IO_marker" id="0xcfa138ca8cb36fbb" size="8" metatype="struct" alignment="8">
-        
       </type>
-      
     </typegrp>
     <db scopeidbyname="true">
       <scope name="" id="0x0">
