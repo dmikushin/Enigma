@@ -131,7 +131,7 @@ public:
 
     virtual Namespace* getGlobalNamespace() const { return globalNamespace_.get(); }
 
-    int getDefaultPointerSize() const;
+    virtual int getDefaultPointerSize() const;
 
     const std::string& getCompiler() const { return compiler_; }
     void setCompiler(const std::string& c) { compiler_ = c; }

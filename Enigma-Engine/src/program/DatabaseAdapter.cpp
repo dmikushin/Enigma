@@ -1164,6 +1164,10 @@ public:
 
         std::string progName = infoResult.rows[0][0];
         program->setName(progName);
+        if (const std::string& id = infoResult.rows[0][1]; !id.empty() && id != "unknown")
+            program->setLanguageID(LanguageID(id));
+        if (const std::string& id = infoResult.rows[0][2]; !id.empty())
+            program->setCompilerSpecID(CompilerSpecID(id));
 
         // Load memory blocks
         auto blocksResult = query("SELECT name, start_addr, size, is_initialized, "

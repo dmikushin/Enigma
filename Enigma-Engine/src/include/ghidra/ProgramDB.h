@@ -92,6 +92,7 @@ public:
             languageVersion_ = lang->getVersion();
             languageMinorVersion_ = lang->getMinorVersion();
         }
+        updateTarget();
     }
 
     CompilerSpec* getCompilerSpec() const override { return compilerSpec_; }
@@ -99,12 +100,19 @@ public:
         Program::setCompilerSpec(spec);
         compilerSpec_ = spec;
         if (spec) compilerSpecID_ = spec->getCompilerSpecID();
+        updateTarget();
     }
 
     LanguageID getLanguageID() const { return languageID_; }
-    void setLanguageID(const LanguageID& id) { languageID_ = id; }
+    void setLanguageID(const LanguageID& id) {
+        languageID_ = id;
+        updateTarget();
+    }
     CompilerSpecID getCompilerSpecID() const { return compilerSpecID_; }
-    void setCompilerSpecID(const CompilerSpecID& id) { compilerSpecID_ = id; }
+    void setCompilerSpecID(const CompilerSpecID& id) {
+        compilerSpecID_ = id;
+        updateTarget();
+    }
     /// The decompiler's name of the target, "processor:endian:size:variant:compiler".
     /// Without the last part it takes the default compiler, which for x86 is gcc.
     std::string getArchitectureId() const {
@@ -114,6 +122,8 @@ public:
     }
     int getLanguageVersion() const { return languageVersion_; }
     int getLanguageMinorVersion() const { return languageMinorVersion_; }
+
+    int getDefaultPointerSize() const override;
 
     AddressFactory* getAddressFactory() const override { return addressFactory_.get(); }
 
@@ -202,11 +212,16 @@ public:
     }
 
 private:
+    /// Gives the memory the byte order, and the program the pointer size, of the language and
+    /// the compiler spec. Most programs have only the IDs of the two, not the objects.
+    void updateTarget();
+
     std::string name_;
     Language* language_ = nullptr;
     CompilerSpec* compilerSpec_ = nullptr;
     LanguageID languageID_;
     CompilerSpecID compilerSpecID_;
+    int pointerSize_ = 4;
     int languageVersion_ = 0;
     int languageMinorVersion_ = 0;
     std::unique_ptr<ProgramAddressFactory> addressFactory_;

@@ -24,6 +24,7 @@
 #include <ghidra/TreeManager.h>
 #include <ghidra/FunctionTagManagerImpl.h>
 #include <ghidra/AddressMapImpl.h>
+#include <ghidra/SleighLanguageProvider.h>
 
 namespace ghidra {
 
@@ -57,7 +58,8 @@ void ProgramDB::initialize(const std::string& name, Language* language, Compiler
     symbolTable_ = std::make_unique<SymbolTable>(this);
     functionManager_ = std::make_unique<FunctionManager>(this);
     listing_ = std::make_unique<Listing>(this);
-    memory_ = std::make_unique<DefaultMemory>(addressFactory_.get());
+    memory_ = std::make_unique<DefaultMemory>(false);
+    updateTarget();
     addressMap_ = std::make_unique<AddressMapImpl>(0, addressFactory_.get());
     changeSet_ = std::make_unique<ProgramChangeSet>(addressMap_.get(), NUM_UNDOS);
 
@@ -93,6 +95,19 @@ void ProgramDB::initialize(const std::string& name, Language* language, Compiler
     dataTypeManagerImpl_ = std::make_unique<DataTypeManagerImpl>(name);
     dataTypeManager_ = dataTypeManagerImpl_.get();
     VariableUtilities::registerDtmToProgram(dataTypeManager_, this);
+}
+
+void ProgramDB::updateTarget() {
+    const auto target = SleighLanguageProvider::getSleighLanguageProvider().getTarget(languageID_, compilerSpecID_);
+    pointerSize_ = target ? target->pointerSize : 4;
+    const bool bigEndian = target ? target->bigEndian : language_ && language_->isBigEndian();
+    if (auto* memory = dynamic_cast<DefaultMemory*>(memory_.get())) memory->setBigEndian(bigEndian);
+}
+
+int ProgramDB::getDefaultPointerSize() const {
+    if (compilerSpec_ && compilerSpec_->getDataOrganization())
+        return compilerSpec_->getDataOrganization()->getPointerSize();
+    return pointerSize_;
 }
 
 ProgramDB::~ProgramDB() {
