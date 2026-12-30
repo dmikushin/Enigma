@@ -6,6 +6,7 @@
 #include <ghidra/FunctionManager.h>
 #include <ghidra/FunctionSignatureImpl.h>
 #include <ghidra/ParameterImpl.h>
+#include <ghidra/ParameterDefinitionImpl.h>
 #include <ghidra/Program.h>
 #include <ghidra/Language.h>
 #include <ghidra/Memory.h>
@@ -303,17 +304,26 @@ void applyClibPrototypes(Program* program, int pointerSize, TaskMonitor* monitor
             if (!resolved) continue;
             DataType* returned = archive.dataType(dtm, prototype.returnType, pointerSize, false);
             if (!returned) continue;
-            while (!function->getParameters().empty())
-                function->removeVariable(function->getParameters().front());
+            std::vector<std::string> names;
+            names.reserve(types.size());
             for (size_t i = 0; i < types.size(); ++i) {
                 const std::string& given = prototype.parameters[i].second;
-                const std::string name = given.empty() ? "param_" + std::to_string(i + 1) : given;
-                function->addParameter(new ParameterImpl(name, types[i], program));
+                names.push_back(given.empty() ? "param_" + std::to_string(i + 1) : given);
             }
+            while (!function->getParameters().empty())
+                function->removeVariable(function->getParameters().front());
+            for (size_t i = 0; i < types.size(); ++i)
+                function->addParameter(new ParameterImpl(names[i], types[i], program));
             function->setReturnType(returned);
             // The prototype replaces the table's known signatures, which run after the
-            // byte analyzers: a signature object keeps them from replacing this one again.
-            function->setSignature(new FunctionSignatureImpl(function->getName()));
+            // byte analyzers: a signature object keeps them from replacing this one again,
+            // and carries varargs, which the function record itself does not state.
+            auto* signature = new FunctionSignatureImpl(function->getName());
+            signature->setReturnType(returned);
+            for (size_t i = 0; i < types.size(); ++i)
+                signature->addArgument(new ParameterDefinitionImpl(names[i], types[i], "", static_cast<int>(i)));
+            signature->setHasVarArgs(prototype.variadic);
+            function->setSignature(signature);
             ++applied;
         }
     };
