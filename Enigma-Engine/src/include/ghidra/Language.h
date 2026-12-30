@@ -9,6 +9,10 @@
 #include <ghidra/AddressLabelInfo.h>
 
 #include <string>
+#include <ghidra/InstructionPcode.h>
+
+#include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace ghidra {
@@ -41,6 +45,12 @@ public:
     virtual bool isBigEndian() = 0;
     virtual int getInstructionAlignment() = 0;
     virtual bool supportsPcode() = 0;
+    /// The p-code of the instruction at the address in the memory of the program; empty if the
+    /// language does not know one.
+    virtual InstructionPcode getPcode(const Address& /*instruction*/) { return {}; }
+    /// The registers that hold a known value wherever a function begins at the address, for
+    /// example the direction flag of x86, which is 0
+    virtual std::vector<std::pair<Register*, uint64_t>> getTrackedRegisters(const Address&) { return {}; }
     virtual bool isVolatile(Address addr) = 0;
     virtual InstructionPrototype* parse(MemBuffer* buf, ProcessorContext* context, bool inDelaySlot) = 0;
     virtual int getNumberOfUserDefinedOpNames() = 0;

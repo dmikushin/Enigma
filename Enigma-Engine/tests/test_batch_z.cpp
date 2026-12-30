@@ -13,6 +13,7 @@
 ///        for the program.listing and program.symbol packages.
 #include <ghidra/CodeUnit.h>
 #include <ghidra/Instruction.h>
+#include <ghidra/InstructionPcode.h>
 #include <ghidra/Data.h>
 #include <ghidra/Listing.h>
 #include <ghidra/Register.h>
@@ -253,12 +254,15 @@ void test_instruction_scalars() {
 void test_instruction_pcode() {
     ZFixture f;
     Instruction inst(&f.prog, f.addr(0x100), "ADD", 3);
-    TEST("inst.pc.none", inst.hasPcode() == false);
-    PcodeOp op(f.addr(0x100), 0, PcodeOp::INT_ADD);
-    inst.addPcode(&op);
-    TEST("inst.pc.has",  inst.hasPcode() == true);
-    TEST("inst.pc.size", inst.getPcode().size() == 1);
-    TEST("inst.pc.first",inst.getPcode()[0] == &op);
+    TEST("inst.pc.none", inst.hasPcode() == false); // the program has no language
+
+    InstructionPcode pcode;
+    Varnode* one = pcode.addVarnode(f.addr(1), 8);
+    Varnode* sum = pcode.addVarnode(f.addr(2), 8);
+    pcode.addOperation(f.addr(0x100), PcodeOp::INT_ADD, {one, one}, sum);
+    const InstructionPcode copy = pcode;
+    TEST("inst.pc.size", copy.size() == 1);
+    TEST("inst.pc.shared", copy[0] == pcode[0] && copy[0]->getOutput() == sum);
 }
 
 void test_instruction_flows() {

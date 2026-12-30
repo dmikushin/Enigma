@@ -80,6 +80,11 @@ public:
         defaultCallingConventionName_ = name;
     }
 
+    /// The convention the decompiler finds for a function whose convention is unknown; null if it
+    /// chooses among several.
+    PrototypeModel* getEvaluatedCallingConvention() const { return getCallingConvention(evaluatedCallingConventionName_); }
+    void setEvaluatedCallingConvention(const std::string& name) { evaluatedCallingConventionName_ = name; }
+
     // Stack / register info
     Register* getStackPointer() const { return stackPointer_; }
     void setStackPointer(Register* reg) { stackPointer_ = reg; }
@@ -119,6 +124,7 @@ private:
     std::unordered_map<std::string, std::string> properties_;
     std::unordered_map<std::string, std::unique_ptr<PrototypeModel>> callingConventions_;
     std::string defaultCallingConventionName_;
+    std::string evaluatedCallingConventionName_;
     Register* stackPointer_ = nullptr;
     Register* programCounter_ = nullptr;
     AddressSpace* stackSpace_ = nullptr;

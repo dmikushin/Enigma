@@ -196,7 +196,8 @@ bool FindNoReturnFunctionsAnalyzer::hasCallFixupWithFallThrough(Program* program
     const std::string& callFixup = func->getCallFixup();
     if (callFixup.empty()) return false;
 
-    PcodeInjectLibrary* lib = program->getCompilerSpec()->getPcodeInjectLibrary();
+    const CompilerSpec* spec = program->getCompilerSpec();
+    PcodeInjectLibrary* lib = spec ? spec->getPcodeInjectLibrary() : nullptr;
     if (!lib) return false;
 
     InjectPayload* payload = lib->getPayload(InjectPayload::CALLFIXUP_TYPE, callFixup);

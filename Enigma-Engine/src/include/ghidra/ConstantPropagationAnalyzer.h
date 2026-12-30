@@ -38,10 +38,9 @@ protected:
     long minSpeculativeRefAddress = 1024;
     long maxSpeculativeRefAddress = 256;
 
-    void checkInstruction(Program* program, Instruction* instr, Memory* memory);
-    void handleCopyConstant(Program* program, Instruction* instr, PcodeOp* op);
-    void handleAddConstant(Program* program, Instruction* instr, PcodeOp* op);
-    bool isValidAddress(Program* program, Memory* memory, const Address& addr);
+private:
+    void adaptTo(Program* program);
+    AddressSet analyzeLocation(Program* program, const Address& start, const AddressSetView* set, TaskMonitor* monitor);
 };
 
 } // namespace ghidra

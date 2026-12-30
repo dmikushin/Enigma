@@ -14,6 +14,8 @@
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/AddressSet.h>
 
+#include <algorithm>
+
 namespace ghidra {
 
 std::optional<Address> ProgramAddressFactory::getAddress(const std::string& addrStr) const {
@@ -79,11 +81,14 @@ std::vector<const AddressSpace*> ProgramAddressFactory::getAddressSpaces() const
 }
 
 std::vector<const AddressSpace*> ProgramAddressFactory::getAllAddressSpaces() const {
-    return getAddressSpaces();
+    std::vector<const AddressSpace*> result = getAddressSpaces();
+    for (const AddressSpace* space : {constantSpace_, uniqueSpace_, stackSpace_, registerSpace_})
+        if (space && std::find(result.begin(), result.end(), space) == result.end()) result.push_back(space);
+    return result;
 }
 
 const AddressSpace* ProgramAddressFactory::getAddressSpace(const std::string& name) const {
-    for (auto* space : addressSpaces_) {
+    for (auto* space : getAllAddressSpaces()) {
         if (space->getName() == name) return space;
     }
     return nullptr;
@@ -93,6 +98,8 @@ const AddressSpace* ProgramAddressFactory::getAddressSpace(int spaceID) const {
     for (auto* space : addressSpaces_) {
         if (space->getSpaceID() == spaceID) return space;
     }
+    for (const AddressSpace* space : {constantSpace_, uniqueSpace_, stackSpace_, registerSpace_})
+        if (space && space->getSpaceID() == spaceID) return space;
     return nullptr;
 }
 
@@ -105,10 +112,8 @@ bool ProgramAddressFactory::isValidAddress(const Address& addr) const {
 }
 
 Address ProgramAddressFactory::getAddress(int spaceID, uint64_t offset) const {
-    for (auto* space : addressSpaces_) {
-        if (space->getSpaceID() == spaceID) return Address(space, static_cast<long>(offset));
-    }
-    return Address();
+    const AddressSpace* space = getAddressSpace(spaceID);
+    return space ? Address(const_cast<AddressSpace*>(space), static_cast<long>(offset)) : Address();
 }
 
 Address ProgramAddressFactory::getConstantAddress(uint64_t offset) const {

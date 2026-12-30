@@ -7,6 +7,7 @@
 #include <ghidra/Memory.h>
 #include <ghidra/FunctionManager.h>
 #include <ghidra/Function.h>
+#include <ghidra/StackFrame.h>
 #include <ghidra/SymbolTable.h>
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/AddressSpace.h>
@@ -40,7 +41,6 @@
 #include <ghidra/OperandReferenceAnalyzer.h>
 #include <ghidra/DataOperandReferenceAnalyzer.h>
 #include <ghidra/ConstantPropagationAnalyzer.h>
-#include <ghidra/StackReferenceAnalyzer.h>
 #include <ghidra/StackVariableAnalyzer.h>
 
 #include <iostream>
@@ -130,7 +130,6 @@ int main(int argc, char* argv[]) {
     analysisMgr->registerAnalyzer(std::make_unique<OperandReferenceAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<DataOperandReferenceAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<ConstantPropagationAnalyzer>());
-    analysisMgr->registerAnalyzer(std::make_unique<StackReferenceAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<StackVariableAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<FragmentMergeAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<ImportThunkAnalyzer>());
@@ -261,7 +260,7 @@ int main(int argc, char* argv[]) {
             fkFunc.callCount   = callCount;
             fkFunc.basicBlocks = bbCount;
             fkFunc.cyclomatic   = (bbCount > 1) ? static_cast<uint16_t>(callCount - bbCount + 2) : 0;
-            fkFunc.hasFrame    = (func->getStackFrame() != nullptr);
+            fkFunc.hasFrame    = (func->getStackFrame()->getLocalSize() > 0);
             fkFunc.exported    = isExport;
             fkFunc.virtualAddress = func->getEntryPoint().getOffset();
 

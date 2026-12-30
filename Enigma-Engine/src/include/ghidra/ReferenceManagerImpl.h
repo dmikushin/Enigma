@@ -110,8 +110,8 @@ private:
     void removeFromIndex(const std::string& key, Reference* ref,
                          std::unordered_map<std::string, std::vector<Reference*>>& index);
 
-    // PHASE 5: check whether a (fromAddr, toAddr, opIndex) tuple already exists
-    bool hasDuplicate(Address fromAddr, Address toAddr, int opIndex) const;
+    bool mergeDuplicate(Address fromAddr, Address toAddr, int opIndex, const RefType* type);
+    void removeReferencesFrom(Address fromAddr, int opIndex, bool onStack);
 
     Program* program_ = nullptr;
     std::unordered_map<long, std::unique_ptr<Reference>> references_;

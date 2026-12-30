@@ -15,7 +15,6 @@
 #include <ghidra/Symbol.h>
 #include <ghidra/FunctionManager.h>
 #include <ghidra/Function.h>
-#include <ghidra/StackFrame.h>
 #include <ghidra/ReferenceManager.h>
 #include <ghidra/RefTypeFactory.h>
 #include <ghidra/BookmarkManager.h>
@@ -320,50 +319,9 @@ bool OperandReferenceAnalyzer::added(Program* program, const AddressSetView& set
     AddressSet doneSubTest;
 
     // PHASE 6: safety counters
-    int stackRefIterations_ = 0;
-    int stackRefAnomalies_ = 0;
     int mainLoopIterations_ = 0;
     int disTargetsIterations_ = 0;
     int disTargetsAnomalies_ = 0;
-
-    // Create stack references from scalar operands referencing function stack frames
-    {
-        auto instrs = listing->getInstructions(set);
-        for (Instruction* instr : instrs) {
-            if (monitor && monitor->isCancelled()) break;
-            ++stackRefIterations_;
-
-            Function* func = funcMgr->getFunctionContaining(instr->getMinAddress());
-            if (!func) continue;
-
-            StackFrame* frame = func->getStackFrame();
-            if (!frame || frame->getFrameSize() <= 0) continue;
-
-            int localSize = frame->getLocalSize();
-            int stackSize = frame->getFrameSize();
-
-            for (int opIdx = 0; opIdx < instr->getNumOperands(); ++opIdx) {
-                auto scalars = instr->getOperandScalars(opIdx);
-                for (Scalar* scalar : scalars) {
-                    long val = static_cast<long>(scalar->getSignedValue());
-                    if (val >= 0) continue;
-                    int stackOff = static_cast<int>(val);
-                    if (stackOff < -stackSize || stackOff >= 0) {
-                        ++stackRefAnomalies_;
-                        continue;
-                    }
-                    if (!instr->getOperandReferences(opIdx).empty()) continue;
-
-                    refMgr->addStackReference(instr->getMinAddress(), opIdx, stackOff,
-                                               &RefTypes::READ, SourceType::ANALYSIS);
-                }
-            }
-        }
-        if (stackRefAnomalies_ > 0) {
-            std::cerr << "[WARN] OperandReferenceAnalyzer: stack ref anomalies=" << stackRefAnomalies_
-                      << " iterations=" << stackRefIterations_ << std::endl;
-        }
-    }
 
     auto addrIter = refMgr->getReferenceSourceIterator(set, true);
     int mainLoopHardLimit_ = 50000;  // will test 100K/200K/300K/500K

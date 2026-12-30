@@ -49,7 +49,6 @@
 #include <ghidra/OperandReferenceAnalyzer.h>
 #include <ghidra/DataOperandReferenceAnalyzer.h>
 #include <ghidra/ConstantPropagationAnalyzer.h>
-#include <ghidra/StackReferenceAnalyzer.h>
 #include <ghidra/StackVariableAnalyzer.h>
 
 #include <iostream>
@@ -199,7 +198,6 @@ int main(int argc, char* argv[]) {
     analysisMgr->registerAnalyzer(std::make_unique<OperandReferenceAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<DataOperandReferenceAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<ConstantPropagationAnalyzer>());
-    analysisMgr->registerAnalyzer(std::make_unique<StackReferenceAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<StackVariableAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<FragmentMergeAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<ImportThunkAnalyzer>());

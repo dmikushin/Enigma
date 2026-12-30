@@ -119,8 +119,8 @@ public:
     int getStackFrameSize() const { return stackFrameSize_; }
     void setStackFrameSize(int size) { stackFrameSize_ = size; }
 
-    StackFrame* getStackFrame() const { return stackFrame_; }
-    void setStackFrame(StackFrame* frame) { stackFrame_ = frame; }
+    /// Never null
+    StackFrame* getStackFrame() const;
 
     const std::string& getCallFixup() const { return callFixup_; }
     void setCallFixup(const std::string& name) { callFixup_ = name; }
@@ -152,7 +152,7 @@ private:
     bool isDestructor_ = false;
     int stackFrameSize_ = 0;
     std::string callFixup_;
-    StackFrame* stackFrame_ = nullptr;
+    mutable StackFrame* stackFrame_ = nullptr; // made when somebody asks
     Program* program_ = nullptr;
     std::vector<FunctionTag*> tags_;
     SignatureSource signatureSource_ = SignatureSource::UNKNOWN;

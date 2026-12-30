@@ -14,6 +14,10 @@
 #include "ghidra/ArrayDataType.h"
 #include <array>
 
+#include <map>
+#include <memory>
+#include <mutex>
+
 namespace ghidra {
 
 namespace {
@@ -52,7 +56,13 @@ DataType* Undefined::getUndefinedDataType(int size) {
         return &DefaultDataType::dataType();
     }
     if (size > 8) {
-        return new ArrayDataType(&DefaultDataType::dataType(), size, 1);
+        // One of each size for all programs, like the types below: nobody owns what this returns.
+        static std::mutex mutex;
+        static std::map<int, std::unique_ptr<ArrayDataType>> arrays;
+        std::lock_guard<std::mutex> lock(mutex);
+        auto& array = arrays[size];
+        if (!array) array = std::make_unique<ArrayDataType>(&DefaultDataType::dataType(), size, 1);
+        return array.get();
     }
     auto& s = slots();
     if (s[size - 1] == nullptr) {

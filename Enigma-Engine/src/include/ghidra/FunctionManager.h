@@ -96,7 +96,6 @@ private:
     Program* program_ = nullptr;
     std::unordered_map<uint64_t, std::unique_ptr<Function>, AddressHash> functions_;
     std::unordered_map<std::string, std::unique_ptr<PrototypeModel>> callingConventions_;
-    std::string defaultCallingConventionName_;
     std::unordered_map<std::string, void*> cache_;
 
     // Sorted-by-entry-point function vector for O(log N) getFunctionContaining.

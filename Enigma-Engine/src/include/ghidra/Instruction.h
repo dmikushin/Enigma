@@ -28,6 +28,7 @@ class Context;
 class Scalar;
 class Varnode;
 class PcodeOp;
+class InstructionPcode;
 
 class Instruction : public CodeUnit {
 public:
@@ -60,8 +61,8 @@ public:
     const std::vector<Varnode*>& getFlows() const { return flows_; }
     void addFlow(Varnode* vn) { flows_.push_back(vn); }
 
-    const std::vector<PcodeOp*>& getPcode() const { return pcode_; }
-    void addPcode(PcodeOp* op) { pcode_.push_back(op); }
+    /// Translated by the language of the program at every call. Empty without a language.
+    InstructionPcode getPcode() const;
 
     bool hasPcode() const;
 
@@ -93,6 +94,18 @@ public:
     std::vector<Register*> getOperandRegisters(int opIndex) const;
     void addOperandRegister(int opIndex, Register* r);
 
+    /// What an operand is written with, in this order: registers, and numbers with their sign.
+    /// [RSP + RAX*0x8 - 0x10] is RSP, RAX, 8, -16. An address relative to the instruction
+    /// pointer is one number, the address.
+    struct OperandObject {
+        Register* reg = nullptr; // null for a number
+        int64_t value = 0;
+    };
+    std::vector<OperandObject> getOperandObjects(int opIndex) const;
+    bool isMemoryOperand(int opIndex) const;
+    /// The register, if the operand is nothing else; otherwise null
+    Register* getRegister(int opIndex) const;
+
     // Reference convenience methods
     Reference* addOperandReference(int opIndex, Address toAddr, const RefType* type,
                                     SourceType source);
@@ -119,7 +132,6 @@ private:
     std::vector<Scalar*> scalars_;
     std::vector<std::shared_ptr<Scalar>> ownedScalars_; // shared: Scalar is incomplete here
     std::vector<Varnode*> flows_;
-    std::vector<PcodeOp*> pcode_;
     std::vector<OperandInfo> operandInfos_;
 
     FlowOverride flowOverride_ = FlowOverride::NONE;

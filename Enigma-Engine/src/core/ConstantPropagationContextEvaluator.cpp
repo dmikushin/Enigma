@@ -1,6 +1,7 @@
 #include <ghidra/ConstantPropagationContextEvaluator.h>
 #include <ghidra/AddressSpace.h>
 #include <ghidra/Instruction.h>
+#include <ghidra/InstructionPcode.h>
 #include <ghidra/Listing.h>
 #include <ghidra/Memory.h>
 #include <ghidra/PcodeOp.h>
@@ -111,22 +112,11 @@ bool ConstantPropagationContextEvaluator::evaluateReference(
     if (pcodeop != PcodeOp::COPY &&
         ((wordOffset >= 0 && wordOffset < minStoreLoadOffset) ||
          (llabs(maxAddrOffset - wordOffset) < minStoreLoadOffset))) {
-        if (!isKnownReference) {
-            return false;
-        }
+        // An instruction that does nothing but use this address means it.
+        if (!isKnownReference || instr->getPcode().size() > 1) return false;
     }
-
-    Program* program = instr->getProgram();
-    if (program == nullptr) return false;
-
-    if (refType->isFlow() && !refType->isIndirect()) {
-        Memory* memory = program->getMemory();
-        if (memory && !memory->isExternalBlockAddress(address)) {
-            // Simplified - just return true for flow references
-            // Full implementation would disassemble at flow target
-        }
-    }
-
+    // Ghidra also defines undefined data of the size at the address, and disassembles there if it
+    // is the target of a flow. The listing here has no undefined data, and all code is disassembled.
     return true;
 }
 

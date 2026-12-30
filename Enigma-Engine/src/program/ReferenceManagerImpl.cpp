@@ -48,23 +48,40 @@ void ReferenceManagerImpl::moveAddressRange(const Address& fromAddr, const Addre
     // Stub: address range relocation not yet implemented
 }
 
-bool ReferenceManagerImpl::hasDuplicate(Address fromAddr, Address toAddr, int opIndex) const {
-    auto it = refsFrom_.find(fromAddr.toString());
-    if (it == refsFrom_.end()) return false;
-    for (auto* ref : it->second) {
-        if (ref->getOperandIndex() == opIndex && ref->getToAddress() == toAddr) {
-            return true;
-        }
-    }
-    return false;
+// What two uses of one address by one operand are together. As in Ghidra's ReferenceDBManager.
+static const RefType* combineReferenceTypes(const RefType* added, const RefType* old) {
+    if (added == old || !added || !old) return added ? added : old;
+    if (added->isFlow()) return added;
+    if (old->isFlow()) return old;
+    const auto either = [&](const RefType& a, const RefType& b) { return (added == &a && old == &b) || (added == &b && old == &a); };
+    if (added == &RefTypes::DATA && old->isData()) return old;
+    if (added == &RefTypes::DATA_IND && old->isIndirect()) return old;
+    if (either(RefTypes::READ, RefTypes::WRITE) ||
+        (old == &RefTypes::READ_WRITE && (added == &RefTypes::READ || added == &RefTypes::WRITE))) return &RefTypes::READ_WRITE;
+    if (either(RefTypes::READ_IND, RefTypes::WRITE_IND) ||
+        (old == &RefTypes::READ_WRITE_IND && (added == &RefTypes::READ_IND || added == &RefTypes::WRITE_IND))) return &RefTypes::READ_WRITE_IND;
+    return added;
+}
+
+// If the operand has a reference to the address already, that one takes on the use of the new one.
+bool ReferenceManagerImpl::mergeDuplicate(Address fromAddr, Address toAddr, int opIndex, const RefType* type) {
+    auto* known = dynamic_cast<MemReferenceImpl*>(getReference(fromAddr, toAddr, opIndex));
+    if (!known) return false;
+    known->setReferenceType(combineReferenceTypes(type, known->getReferenceType()));
+    ++duplicateCount_;
+    return true;
+}
+
+// An operand is on the stack or in memory, not both: the later finding holds.
+void ReferenceManagerImpl::removeReferencesFrom(Address fromAddr, int opIndex, bool onStack) {
+    for (Reference* reference : getReferencesFrom(fromAddr, opIndex))
+        if (reference->isStackReference() == onStack) deleteReference(reference);
 }
 
 Reference* ReferenceManagerImpl::addReference(Reference* reference) {
-    if (hasDuplicate(reference->getFromAddress(), reference->getToAddress(),
-                     reference->getOperandIndex())) {
-        ++duplicateCount_;
+    if (mergeDuplicate(reference->getFromAddress(), reference->getToAddress(), reference->getOperandIndex(),
+                       reference->getReferenceType()))
         return nullptr;
-    }
     long id = nextID_++;
     auto memRef = std::make_unique<MemReferenceImpl>(
         reference->getFromAddress(),
@@ -85,8 +102,14 @@ Reference* ReferenceManagerImpl::addReference(Reference* reference) {
 Reference* ReferenceManagerImpl::addStackReference(Address fromAddr, int opIndex,
                                                      int stackOffset, const RefType* type,
                                                      SourceType source) {
+    removeReferencesFrom(fromAddr, opIndex, false);
+    removeReferencesFrom(fromAddr, opIndex, true);
     long id = nextID_++;
-    auto ref = std::make_unique<StackReferenceImpl>(fromAddr, stackOffset, type, source, opIndex, true, id);
+    // The language brings the stack space along; a program without one still counts from its stack.
+    static GenericAddressSpace unknownStack("stack", 64, AddressSpace::TYPE_STACK, 0);
+    const AddressSpace* stack = program_ && program_->getLanguage() ? program_->getAddressFactory()->getStackSpace() : nullptr;
+    const Address stackAddr(stack ? const_cast<AddressSpace*>(stack) : &unknownStack, stackOffset);
+    auto ref = std::make_unique<StackReferenceImpl>(fromAddr, stackAddr, type, source, opIndex, true, id);
     Reference* raw = ref.get();
     references_[id] = std::move(ref);
     refsFrom_[fromAddr.toString()].push_back(raw);
@@ -108,10 +131,8 @@ Reference* ReferenceManagerImpl::addRegisterReference(Address fromAddr, int opIn
 Reference* ReferenceManagerImpl::addMemoryReference(Address fromAddr, Address toAddr,
                                                      const RefType* type, SourceType source,
                                                      int opIndex) {
-    if (hasDuplicate(fromAddr, toAddr, opIndex)) {
-        ++duplicateCount_;
-        return nullptr;
-    }
+    removeReferencesFrom(fromAddr, opIndex, true);
+    if (mergeDuplicate(fromAddr, toAddr, opIndex, type)) return nullptr;
     long id = nextID_++;
     auto ref = std::make_unique<MemReferenceImpl>(fromAddr, toAddr, type, source, opIndex, true, id);
     Reference* raw = ref.get();
@@ -175,10 +196,7 @@ Reference* ReferenceManagerImpl::addExternalReference(Address fromAddr, int opIn
         return nullptr;
     }
     Address toAddr = location->getAddress();
-    if (hasDuplicate(fromAddr, toAddr, opIndex)) {
-        ++duplicateCount_;
-        return nullptr;
-    }
+    if (mergeDuplicate(fromAddr, toAddr, opIndex, type ? type : &RefTypes::DATA)) return nullptr;
     long id = nextID_++;
     auto ref = std::make_unique<MemReferenceImpl>(fromAddr, toAddr,
                                                   type ? type : &RefTypes::DATA, source,

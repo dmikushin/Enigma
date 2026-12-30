@@ -13,7 +13,6 @@
 #include <ghidra/ExternalEntryFunctionAnalyzer.h>
 #include <ghidra/SharedReturnAnalyzer.h>
 #include <ghidra/StackVariableAnalyzer.h>
-#include <ghidra/StackReferenceAnalyzer.h>
 #include <ghidra/NoReturnFunctionAnalyzer.h>
 #include <ghidra/FindNoReturnFunctionsAnalyzer.h>
 #include <ghidra/EntryPointAnalyzer.h>
@@ -241,7 +240,6 @@ void AutoAnalysisManager::initializeDefaultAnalyzers() {
     registerAnalyzer(std::make_unique<ExternalEntryFunctionAnalyzer>());
     registerAnalyzer(std::make_unique<SharedReturnAnalyzer>());
     registerAnalyzer(std::make_unique<StackVariableAnalyzer>());
-    registerAnalyzer(std::make_unique<StackReferenceAnalyzer>());
     registerAnalyzer(std::make_unique<NoReturnFunctionAnalyzer>());
     registerAnalyzer(std::make_unique<FindNoReturnFunctionsAnalyzer>());
     registerAnalyzer(std::make_unique<EntryPointAnalyzer>());

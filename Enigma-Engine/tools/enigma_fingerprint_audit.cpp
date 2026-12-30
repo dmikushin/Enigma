@@ -35,7 +35,6 @@
 #include <ghidra/OperandReferenceAnalyzer.h>
 #include <ghidra/DataOperandReferenceAnalyzer.h>
 #include <ghidra/ConstantPropagationAnalyzer.h>
-#include <ghidra/StackReferenceAnalyzer.h>
 #include <ghidra/StackVariableAnalyzer.h>
 #include <ghidra/TaskMonitor.h>
 #include <ghidra/LanguageID.h>
@@ -212,7 +211,6 @@ std::unique_ptr<ProgramDB> loadBinary(const std::string& path, const std::string
     analysisMgr->registerAnalyzer(std::make_unique<OperandReferenceAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<DataOperandReferenceAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<ConstantPropagationAnalyzer>());
-    analysisMgr->registerAnalyzer(std::make_unique<StackReferenceAnalyzer>());
     analysisMgr->registerAnalyzer(std::make_unique<StackVariableAnalyzer>());
     analysisMgr->analyze(&ghidra::getDummyMonitor());
 

@@ -43,6 +43,8 @@
 
 namespace ghidra {
 
+class ProgramSpecification;
+
 class ProgramDB : public Program {
 public:
     static constexpr int DB_VERSION = 33;
@@ -83,7 +85,9 @@ public:
         name_ = name;
     }
 
-    Language* getLanguage() const override { return language_; }
+    /// Unless somebody has set one, the language and the compiler spec that the two IDs name are
+    /// loaded when they are first asked for. Null if there are none.
+    Language* getLanguage() const override;
     void setLanguage(Language* lang) {
         Program::setLanguage(lang);
         language_ = lang;
@@ -95,7 +99,7 @@ public:
         updateTarget();
     }
 
-    CompilerSpec* getCompilerSpec() const override { return compilerSpec_; }
+    CompilerSpec* getCompilerSpec() const override;
     void setCompilerSpec(CompilerSpec* spec) {
         Program::setCompilerSpec(spec);
         compilerSpec_ = spec;
@@ -215,7 +219,11 @@ private:
     /// Gives the memory the byte order, and the program the pointer size, of the language and
     /// the compiler spec. Most programs have only the IDs of the two, not the objects.
     void updateTarget();
+    const ProgramSpecification* specification() const;
 
+    // Before everything that refers to its registers, spaces and conventions
+    mutable std::shared_ptr<ProgramSpecification> specification_;
+    mutable std::string specificationId_; // what it was opened, or refused, for
     std::string name_;
     Language* language_ = nullptr;
     CompilerSpec* compilerSpec_ = nullptr;

@@ -94,9 +94,7 @@ public:
                     Address gpRefAddr(iSpace, static_cast<int64_t>(unsignedValue));
                     analyzer_->setGPSymbol(program_, gpRefAddr);
 
-                    AddressSpace* gpSpace = const_cast<AddressSpace*>(analyzer_->gp->getAddressSpace());
-                    Address gpValueAddr(gpSpace, static_cast<int64_t>(unsignedValue));
-                    Address lastSetAddr = context->getLastSetLocation(analyzer_->gp, gpValueAddr);
+                    Address lastSetAddr = context->getLastSetLocation(analyzer_->gp, static_cast<int64_t>(unsignedValue));
                     Instruction* lastSetInstr = instr;
                     if (lastSetAddr.isValid()) {
                         Instruction* instructionAt = program_->getListing()->getInstructionContaining(lastSetAddr);
@@ -105,9 +103,7 @@ public:
                         }
                     }
                     if (lastSetAddr.isValid()) {
-                        int64_t spaceId = static_cast<int64_t>(
-                            reinterpret_cast<intptr_t>(
-                                const_cast<AddressSpace*>(instr->getMinAddress().getAddressSpace())));
+                        int64_t spaceId = instr->getMinAddress().getAddressSpace()->getSpaceID();
                         symEval_->makeReference(context, lastSetInstr, -1, spaceId,
                             unsignedValue, 1, nullptr, &RefTypes::DATA,
                             PcodeOp::UNIMPLEMENTED, true, false, taskMonitor);
