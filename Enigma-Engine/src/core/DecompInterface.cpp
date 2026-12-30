@@ -398,6 +398,7 @@ private:
 
 struct DecompInterface::Impl {
     UndefinedData undefinedData;
+    ghidra_decompiler::Funcdata* decompiled = nullptr; // the last one; belongs to arch
     Program* program;
     LoadImageFromProgram* loader;  // NOT owned — ownership transfers to Architecture
     std::unique_ptr<ProgramArch> arch;
@@ -429,6 +430,7 @@ struct DecompInterface::Impl {
 
         auto* rawLoader = new LoadImageFromProgram(program->getName(), mem, gSpace);
         loader = rawLoader;
+        decompiled = nullptr;
         arch = std::make_unique<ProgramArch>(
             program->getName(), langId, &std::cerr, rawLoader);
 
@@ -630,6 +632,10 @@ struct DecompInterface::Impl {
         try {
             fd->getOverride().clearProtoOverrides(); // of an earlier decompilation, see declareLostArguments()
             arch->clearAnalysis(fd);
+            if (decompiled && decompiled != fd) AnalysisBridge::unlockDefaultNames(decompiled->getFuncProto());
+            decompiled = fd;
+            for (ghidra_decompiler::int4 i = 0; i < fd->getFuncProto().numParams(); ++i)
+                fd->getFuncProto().getParam(i)->setNameLock(true);
             undefinedData.restore();
             const auto perform = [&] {
                 undefinedData.remember(arch->symboltab->getGlobalScope());
@@ -805,6 +811,7 @@ std::exception_ptr DecompInterface::openFailure() const {
 }
 
 void DecompInterface::closeProgram() {
+    impl->decompiled = nullptr;
     impl->arch.reset();    // Architecture destructor deletes the loader
     impl->loader = nullptr;
     impl->program = nullptr;

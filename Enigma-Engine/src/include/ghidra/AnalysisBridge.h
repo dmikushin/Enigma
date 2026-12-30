@@ -22,6 +22,7 @@
 
 namespace ghidra_decompiler {
 class FunctionSymbol;
+class FuncProto;
 struct PrototypePieces;
 class Architecture;
 class AddrSpace;
@@ -72,6 +73,10 @@ public:
 
     /// Register strings and named data as symbols of the decompiler's global scope
     void bridgeData();
+
+    /// Make parameter names like param_1 a proposal, as Ghidra does for every function but the
+    /// one that is decompiled
+    static void unlockDefaultNames(ghidra_decompiler::FuncProto& prototype);
 
     /// The type of data at `at` that instructions read or write with `size` bytes, 0 if only
     /// its address is taken: a pointer if it holds one, else undefined.

@@ -787,7 +787,7 @@ void AnalysisBridge::setConvention(ghidra_decompiler::Funcdata& fd, const std::s
 
 // Names made up for want of a better one are no more than a proposal (Ghidra:
 // LocalSymbolMap.isUserDefinedName).
-static void unlockDefaultNames(ghidra_decompiler::FuncProto& prototype) {
+void AnalysisBridge::unlockDefaultNames(ghidra_decompiler::FuncProto& prototype) {
     for (int i = 0; i < prototype.numParams(); ++i)
         if (prototype.getParam(i)->getName().compare(0, 6, "param_") == 0) prototype.getParam(i)->setNameLock(false);
 }
@@ -818,7 +818,8 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
                 bool returns = false;
                 if (prototypeOf(func, members, known, returns)) {
                     fd->getFuncProto().setPieces(known);
-                    fd->getFuncProto().setInputLock(false);
+                    fd->getFuncProto().setInputLock(false); // takes the locks of the names with it
+                    for (int i = 0; i < fd->getFuncProto().numParams(); ++i) fd->getFuncProto().getParam(i)->setNameLock(true);
                     if (!returns) fd->getFuncProto().setOutputLock(false);
                     unlockDefaultNames(fd->getFuncProto());
                 }
