@@ -815,6 +815,18 @@ struct AsmEmit : ghidra_decompiler::AssemblyEmit {
     }
 };
 
+std::string DecompInterface::encodeState() const {
+    if (!impl || !impl->arch) return "";
+    std::ostringstream out;
+    ghidra_decompiler::XmlEncode encoder(out);
+    impl->arch->encode(encoder);
+    // RawBinaryArchitecture wraps the state in an element of its own.
+    const std::string text = out.str();
+    const std::string end = "</save_state>";
+    const size_t begin = text.find("<save_state"), stop = text.rfind(end);
+    return begin == std::string::npos || stop == std::string::npos ? "" : text.substr(begin, stop + end.size() - begin);
+}
+
 std::string DecompInterface::disassembleAt(const Address& addr, int numInstructions) {
     return disassembleAt(addr, numInstructions, 0);
 }

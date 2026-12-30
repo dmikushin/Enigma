@@ -72,6 +72,10 @@ public:
     DecompileResults decompileFunction(const Address& entryPoint, TaskMonitor* monitor);
     DecompileResults decompileFunction(Function* function, TaskMonitor* monitor);
 
+    /// What the decompiler knows of the program: scopes, symbols, prototypes, properties,
+    /// types and overrides, as its <save_state> element. Empty if no program is open.
+    std::string encodeState() const;
+
     /// Disassemble N instructions at address, return assembly text (one line per instruction)
     std::string disassembleAt(const Address& addr, int numInstructions);
 

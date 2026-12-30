@@ -586,6 +586,10 @@ target_include_directories(enigma_pipeline_audit SYSTEM PRIVATE ${CMAKE_SOURCE_D
 target_compile_definitions(enigma_pipeline_audit PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
 enigma_apply_warning_policy(enigma_pipeline_audit)
 
+add_executable(enigma_model_dump tools/facts/enigma_model_dump.cpp)
+target_link_libraries(enigma_model_dump PRIVATE enigma_engine)
+target_compile_definitions(enigma_model_dump PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
+
 add_executable(enigma_dump_functions tools/enigma_dump_functions.cpp)
 target_link_libraries(enigma_dump_functions PRIVATE enigma_engine)
 target_include_directories(enigma_dump_functions SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/src/decompiler)
