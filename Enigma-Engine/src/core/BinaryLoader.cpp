@@ -28,6 +28,8 @@
 #include "ghidra/CompilerSpecID.h"
 
 #include <algorithm>
+#include <cxxabi.h>
+#include <cstdlib>
 #include <unordered_map>
 #include <unordered_set>
 #include <fstream>
@@ -1011,10 +1013,10 @@ private:
         for (const auto& e : elfExternals_) {
             const std::string name = symbolName(e.name);
             const Address at(space, static_cast<int64_t>(e.address));
-            // STT_FUNC, STT_GNU_IFUNC, and a mangled STT_NOTYPE symbol: Ghidra's Demangler GNU gives the
-            // last one an external and an EXTERNAL-block function too (119 on vcs1, the _Z NOTYPE symbols).
-            const bool isFunction = e.type == 2 || e.type == 10 ||
-                                    (e.type == 0 && e.name.compare(0, 2, "_Z") == 0);
+            // STT_FUNC, STT_GNU_IFUNC, and a function-like mangled STT_NOTYPE symbol: Ghidra's Demangler
+            // GNU gives the last one an external and an EXTERNAL-block function too (119 on vcs1, the
+            // _Z NOTYPE symbols), while a data mangled name (vtable, typeinfo, static data) stays a variable.
+            const bool isFunction = e.type == 2 || e.type == 10 || (e.type == 0 && mangledFunction(e.name));
             Symbol* symbol = symbols->createLabel(at, name, ns, SourceType::IMPORTED);
             symbol->setExternal(true);
             symbol->setSymbolType(isFunction ? SymbolType::FUNCTION : SymbolType::GLOBAL_VARIABLE);
@@ -1059,6 +1061,22 @@ private:
                 label->setSymbolType(SymbolType::GLOBAL_VARIABLE);
             }
         }
+    }
+
+    // A mangled STT_NOTYPE symbol is the function Ghidra's Demangler GNU makes of it only when what it
+    // demangles to is a function (a parameter list), not a vtable, typeinfo or static data object.
+    static bool mangledFunction(const std::string& name) {
+        if (name.compare(0, 2, "_Z") != 0) return false;
+        int status = 0;
+        char* raw = abi::__cxa_demangle(name.c_str(), nullptr, nullptr, &status);
+        if (status != 0 || !raw) return false;
+        const std::string text(raw);
+        std::free(raw);
+        if (text.find('(') == std::string::npos) return false;
+        for (const char* data : {"vtable for ", "construction vtable for ", "typeinfo for ",
+                                 "typeinfo name for ", "VTT for ", "guard variable for "})
+            if (text.compare(0, std::char_traits<char>::length(data), data) == 0) return false;
+        return true;
     }
 
     // A name as the symbol table accepts it; Ghidra's replacement for the rest.
