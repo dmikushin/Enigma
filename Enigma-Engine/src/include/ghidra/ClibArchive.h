@@ -7,6 +7,9 @@
 
 namespace ghidra {
 
+class DataType;
+class DataTypeManager;
+
 // The prototypes and types Ghidra's generic_clib_64 archive states for the C library of a
 // 64-bit Unix. Types are spelled as in the archive: a name, then " *" for each pointer and
 // " [N]" for an array.
@@ -33,6 +36,20 @@ public:
     const Prototype* prototype(const std::string& function) const;
     const Type* type(const std::string& name) const;
     const std::unordered_map<std::string, Type>& types() const { return types_; }
+    const std::unordered_map<std::string, Prototype>& prototypes() const { return prototypes_; }
+
+    /// A name the archive defines more than once with non-equivalent signatures. Ghidra's
+    /// Apply Data Archives applies no prototype of such a name (ApplyFunctionDataTypesCmd
+    /// marks it null); GenericClib64.inc keeps one of the definitions.
+    bool ambiguous(const std::string& function) const;
+
+    /// The program's model type for an archive type expression ("char *", "timeval [2]"),
+    /// created in `dtm` when absent. A function parameter of array type (also through a
+    /// typedef) is the pointer to its element, as C passes it and as Ghidra's
+    /// ApplyFunctionSignatureCmd settles it (settleCDataType). null if the archive does not
+    /// define every type in the expression.
+    DataType* dataType(DataTypeManager* dtm, const std::string& text, int pointerSize,
+                       bool parameter) const;
 
 private:
     ClibArchive();

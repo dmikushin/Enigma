@@ -10,7 +10,10 @@ The checks are the record kinds:
     external-block      the function in the memory block EXTERNAL: body, thunked, library, name, flags
     plt-stub            the PLT stub function: thunked to the block function (or the external function
                         when the undefined symbol has the PLT entry as its value), library, name, flags
-With no CHECK all three run.
+    prototype-<field>   the library prototype of an imported record whose Ghidra signature source is
+                        IMPORTED, for field in params (parameter count and types), return, varargs,
+                        source, storage
+With no CHECK all checks run.
 """
 import json
 import os
@@ -163,11 +166,53 @@ def check_plt_stub(g, e, shift, wrong):
             wrong.append(f"{name}: thunked Ghidra {target!r}, Enigma {en['thunked']!r}, want {want!r}")
 
 
+def import_pairs(g, e, shift):
+    """(label, Ghidra record, Enigma record) for imported functions Ghidra gives a library
+    prototype (signature source IMPORTED): the external function, its EXTERNAL-block function and
+    its PLT stub."""
+    enigma = {f["entry"]: f for f in e["functions"]}
+    gb, gf = block_functions(g)
+    _, ef = block_functions(e)
+    gbase = hexint(gb["start"]) if gb else None
+    for f in g["functions"]:
+        if f["entry"].startswith("external ") and f.get("src") == "IMPORTED":
+            yield f["entry"], f, enigma.get(f["entry"])
+    for off, f in sorted(gf.items()):
+        if f.get("src") == "IMPORTED":
+            yield f"EXTERNAL+{off:#x}", f, ef.get(off)
+    for f in g["functions"]:
+        if not f["thunk"] or f["external"] or f.get("src") != "IMPORTED":
+            continue
+        entry = hexint(f["entry"])
+        if gbase is not None and entry is not None and gbase <= entry <= hexint(gb["end"]):
+            continue  # the function in the EXTERNAL block itself
+        target = f["thunked"]
+        is_import = target.startswith("external ") or (
+            gbase is not None and hexint(target) is not None and gbase <= hexint(target) <= hexint(gb["end"]))
+        if is_import:
+            yield f["entry"], f, enigma.get(shift_addr(f["entry"], shift))
+
+
+def check_prototype_field(g, e, shift, wrong, fields):
+    for label, gf, ef in import_pairs(g, e, shift):
+        if ef is None:
+            wrong.append(f"{label}: no Enigma function record ({gf['name']})")
+            continue
+        for field in fields:
+            if gf.get(field) != ef.get(field):
+                wrong.append(f"{label} ({gf['name']}): {field} Ghidra {gf.get(field)!r}, Enigma {ef.get(field)!r}")
+
+
+def check_prototype_params(g, e, shift, wrong):
+    check_prototype_field(g, e, shift, wrong, ("nparams", "params"))
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     tool, work, checks = sys.argv[1], sys.argv[2], (sys.argv[3:] or
-                                                    ["external-location", "external-block", "plt-stub"])
+                                                    ["external-location", "external-block", "plt-stub",
+                                                     "prototype-params"])
     os.makedirs(work, exist_ok=True)
     failed = compared = 0
     for elf, ghidra, shift in FIXTURES:
