@@ -32,7 +32,7 @@ namespace {
 constexpr int64_t maxParameterOffset = 2048, maxLocalOffset = -(64 * 1024); // as in Ghidra
 
 struct Known {
-    enum : int64_t { Constant = -1, Stack = -2 }; // else the offset of a register nothing is known of
+    enum : int64_t { Constant = -1, Stack = -2, Unknown = -3 }; // else the offset of a register nothing is known of
     int64_t base = Constant;                      // what value is relative to; Stack: the stack pointer at the entry
     uint64_t value = 0;
     bool constant() const { return base == Constant; }
@@ -257,16 +257,21 @@ FunctionTrace traceFunction(const dec::Funcdata& fd, Program& program) {
                 conditional |= op.code == dec::CPUI_CBRANCH && op.inputs[0].space->getType() == dec::IPTR_CONSTANT;
                 std::vector<Known> in(op.inputs.size());
                 bool known = true;
+                size_t unknown = 0;
                 for (size_t i = 0; i < in.size(); ++i) {
+                    bool have = false;
                     const dec::VarnodeData& input = op.inputs[i];
                     if (input.space == data && op.code != dec::CPUI_CALL && op.code != dec::CPUI_BRANCH && op.code != dec::CPUI_CBRANCH) {
                         // The instruction states the address. Ghidra creates data for these reads only.
                         const bool creates = op.code == dec::CPUI_COPY || op.code == dec::CPUI_INT_ZEXT || op.code == dec::CPUI_INT_SEXT;
                         trace.data.push_back({input.offset, creates ? static_cast<int>(input.size) : 0});
-                        known &= load(state, input.offset, input.size, in[i]);
+                        have = load(state, input.offset, input.size, in[i]);
                     } else {
-                        known &= state.read(input, in[i]);
+                        have = state.read(input, in[i]);
                     }
+                    if (!have) in[i] = {Known::Unknown, 0};
+                    unknown += !have;
+                    known &= have;
                 }
                 if (op.hasOutput && op.output.space == data) trace.data.push_back({op.output.offset, 0});
                 Known address, now, result;
@@ -299,6 +304,8 @@ FunctionTrace traceFunction(const dec::Funcdata& fd, Program& program) {
                     continue;
                 }
                 if (!op.hasOutput) continue;
+                // A table is a constant and an index nobody knows.
+                known |= op.code == dec::CPUI_INT_ADD && unknown == 1 && (in[0].constant() || in[1].constant());
                 const bool found = known && !conditional && !in.empty() && evaluate(op, in, op.output.size, result);
                 if (op.output.space == data) {
                     if (found && result.constant() && op.output.size == pointerSize)
