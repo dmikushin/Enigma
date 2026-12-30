@@ -812,8 +812,11 @@ void AnalysisBridge::setConvention(ghidra_decompiler::Funcdata& fd, const std::s
     const std::vector<std::string> path = demangledPath(name);
     // A mangled name states a signature even if a class passed by value keeps us from using it;
     // only "v" stands for no parameters.
-    bool known = prototype.hasThisPointer() || path.size() > 1 || (!path.empty() && !prototype.isInputLocked());
-    for (int i = 0; !known && prototype.isInputLocked() && i < prototype.numParams(); ++i)
+    // Directly in std there are functions and no classes: Ghidra's demangler does not ask for `this`
+    // there, and leaves the convention open.
+    const bool standard = path.size() == 2 && path[0] == "std";
+    bool known = prototype.hasThisPointer() || (path.size() > 1 && !standard) || (!path.empty() && !prototype.isInputLocked());
+    for (int i = 0; !known && !standard && prototype.isInputLocked() && i < prototype.numParams(); ++i)
         known = prototype.getParam(i)->getType()->getMetatype() != ghidra_decompiler::TYPE_UNKNOWN;
     if (!known) {
         static const std::string unknown = "unknown";
@@ -847,7 +850,10 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
             getCodeSpace(), mapAddress(static_cast<uint64_t>(func->getEntryPoint().getOffset()))));
         if (!fd) continue;
         if (!isDeclaredSignature(source) && source != SignatureSource::IMPORT_HEURISTIC) {
-            if (fd->getFuncProto().isInputLocked()) continue;
+            if (fd->getFuncProto().isInputLocked()) { // from the C library
+                setConvention(*fd, func->getName());
+                continue;
+            }
             // Ghidra's client sends the parameters up to one whose storage is unknown, a class by
             // value, and locks none of them. prototypeOf() adds the `this` of listed members.
             if (func->getParameters().empty() && !func->getReturnType() &&
