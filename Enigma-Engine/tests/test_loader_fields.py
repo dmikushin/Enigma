@@ -244,8 +244,8 @@ def relocations(p):
     for a, kind, symbol, addend in p.g["ereloc"]: addends[(number(a) + p.shift, kind, symbol)].append(addend)
     ghidra, enigma = collections.Counter(), collections.Counter()
     for a, kind, symbol, name, status, *_ in p.g["preloc"]:
-        if status == "APPLIED_OTHER": continue      # not in the file: Ghidra moves the address of _DYNAMIC in GOT[0]
-        addend = addends[(number(a), kind, symbol)].pop(0)
+        # A word without an entry in the file, GOT[0], has a record of its own and no addend.
+        addend = "-" if status == "APPLIED_OTHER" else addends[(number(a), kind, symbol)].pop(0)
         size = 8 if p.elf[4] == 2 else 4
         if addend == "implicit": addend = hex(p.file_word(number(a), size))
         ghidra[(number(a), kind, symbol, name, addend)] += 1
@@ -264,10 +264,9 @@ def initialized(p):
 def words(p):
     """The value at every relocated address, and which records say that the loader wrote it."""
     ghidra, enigma = {}, {}
-    state = lambda side: {(number(a), "status"): (status, length) for a, _, _, _, status, length, *_ in p.__dict__[side]["preloc"]
-                          if status != "APPLIED_OTHER"}
+    state = lambda side: {(number(a), "status"): (status, length) for a, _, _, _, status, length, *_ in p.__dict__[side]["preloc"]}
     for a, kind, _, name, status, length, word in p.g["preloc"]:
-        if status != "APPLIED": continue
+        if status not in ("APPLIED", "APPLIED_OTHER"): continue
         ghidra[number(a)] = p.in_block(p.external, number(word))
         have = p.memory(number(a), int(length))
         enigma[number(a)] = p.in_block(p.eexternal, int.from_bytes(have, "little")) if isinstance(have, bytes) else have

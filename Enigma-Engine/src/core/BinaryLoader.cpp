@@ -34,6 +34,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 
 namespace ghidra {
@@ -786,6 +787,11 @@ private:
                                  static_cast<int>(r.type), {static_cast<int64_t>(r.symbolIndex), r.addend}, bytes,
                                  symbolName(r.symbolName));
         }
+        for (const uint64_t at : elfGotHeads_) {
+            const auto first = rawData_.begin() + static_cast<std::ptrdiff_t>(phdrVaToFileOffset(at));
+            table->addRelocation(Address(ramSpace, static_cast<int64_t>(at)), Relocation::Status::APPLIED_OTHER, 0, {},
+                                 std::vector<uint8_t>(first, first + static_cast<std::ptrdiff_t>(ptr)), "");
+        }
     }
 
     void populateFunction(ProgramDB* program, DefaultMemory* mem, AddressSpace* ramSpace, const SymbolInfo& sym) {
@@ -1042,6 +1048,7 @@ private:
         elfPltHeader_ = 0;
         elfReadOnly_.clear();
         elfEntries_.clear();
+        elfGotHeads_.clear();
         elfRelocated_.clear();
         elfFromSegments_ = false;
         elfPrimaryNames_.clear();
@@ -1508,6 +1515,33 @@ private:
         addArray("_FINI_", 26, 28);
     }
 
+    // The first word of a global offset table holds the link-time address of _DYNAMIC, and no relocation says
+    // so. As Ghidra does (ElfDefaultGotPltMarkup.processGOT), move it with the image. ld.so leaves it alone.
+    void moveELFGotHeads() {
+        elfGotHeads_.clear();
+        if (elfLoadBias_ == 0) return;
+        uint64_t dynamic = 0;
+        for (const auto& p : phdrs_)
+            if (p.type == 2 && dynamic == 0) dynamic = p.vaddr; // PT_DYNAMIC
+        if (dynamic == 0) return;
+        std::set<uint64_t> tables;
+        if (elfFromSegments_) {
+            auto dyn = readELFDynamic();
+            if (dyn.count(3) && dyn.count(23)) tables.insert(dyn[3] + elfLoadBias_); // DT_PLTGOT, DT_JMPREL
+        } else {
+            for (const auto& s : sections_)
+                if (s.isAllocated && s.type != 8 && s.virtualSize != 0 && s.name.compare(0, 4, ".got") == 0)
+                    tables.insert(s.virtualAddress);
+        }
+        for (const uint64_t table : tables) {
+            const uint64_t at = phdrVaToFileOffset(table);
+            if (at == INVALID_FILE_OFFSET || rawData_.size() - at < static_cast<uint64_t>(bitness_ / 8) ||
+                (bitness_ == 64 ? elf64(at) : elf32(at)) != dynamic - elfLoadBias_) continue;
+            elfPointers_.emplace_back(table, dynamic);
+            elfGotHeads_.push_back(table);
+        }
+    }
+
     // Compute the pointers that ld.so would write for this load address from
     // the PT_DYNAMIC tables (DT_RELA, DT_REL, DT_RELR, DT_JMPREL). They are
     // kept beside rawData_, which stays the unmodified file, and getBytes()
@@ -1517,6 +1551,7 @@ private:
     void applyELFRelocations() {
         elfPointers_.clear();
         elfPltHeader_ = 0;
+        moveELFGotHeads();
         ElfPointerRelocs kinds{};
         if (!elfPointerRelocs(kinds)) return;
 
@@ -4593,6 +4628,7 @@ private:
     uint64_t elfPltHeader_ = 0; // address of PLT0, 0 if unknown
     std::vector<std::pair<uint64_t, uint64_t>> elfReadOnly_; // see findELFReadOnly()
     std::unordered_map<uint64_t, std::string> elfPrimaryNames_; // by address, see chooseELFSymbols()
+    std::vector<uint64_t> elfGotHeads_;  // see moveELFGotHeads()
     std::vector<uint64_t> elfEntries_;   // see addELFEntryFunctions()
     std::vector<uint64_t> elfRelocated_; // the addresses of relocations_, sorted
     bool elfFromSegments_ = false;       // sections_ are the segments of a file without section headers
