@@ -53,29 +53,13 @@ bool GnuDemanglerAnalyzer::added(Program* program, const AddressSetView& set, Ta
     auto* symTable = program->getSymbolTable();
     if (!symTable) return false;
 
-    NamingService naming(program);
-    auto it = symTable->getAllProgramSymbols(false);
-    int count = 0;
-    while (it.hasNext()) {
-        Symbol* sym = it.next();
-        if (monitor && monitor->isCancelled()) break;
-        std::string name = sym->getName();
-        if (name.size() >= 3 && name[0] == '_' && name[1] == 'Z') {
-            std::string demangled = demangleGnu(name);
-            if (!demangled.empty()) {
-                naming.assignAlias(sym->getAddress().getOffset(), demangled, SourceType::ANALYSIS);
-                ++count;
-            }
-        }
-    }
-
-    Msg::info(getName(), "Demangled " + std::to_string(count) + " GNU C++ symbols using __cxa_demangle.");
-
     // Ghidra's Demangler GNU renames the function itself to the last component of the demangled
     // path (its namespace is separate); Enigma kept the mangled name in the function, which is the
     // name of its model record: external NAME, the EXTERNAL-block function and the PLT stub all
     // read "_Z..." instead of Ghidra's simple name (466 external records paired by demangled name,
-    // 412 PLT stubs on vcs1).
+    // 412 PLT stubs on vcs1). This runs before the symbol alias pass below, which the windows stop
+    // with an exception when a full demangled name contains spaces (a pre-existing defect of that
+    // alias pass: a full demangled signature is not a symbol name).
     FunctionManager* funcMgr = program->getFunctionManager();
     int renamed = 0;
     if (funcMgr) {
@@ -98,6 +82,24 @@ bool GnuDemanglerAnalyzer::added(Program* program, const AddressSetView& set, Ta
         }
     }
     Msg::info(getName(), "Renamed " + std::to_string(renamed) + " functions to their Ghidra demangled name.");
+
+    NamingService naming(program);
+    auto it = symTable->getAllProgramSymbols(false);
+    int count = 0;
+    while (it.hasNext()) {
+        Symbol* sym = it.next();
+        if (monitor && monitor->isCancelled()) break;
+        std::string name = sym->getName();
+        if (name.size() >= 3 && name[0] == '_' && name[1] == 'Z') {
+            std::string demangled = demangleGnu(name);
+            if (!demangled.empty()) {
+                naming.assignAlias(sym->getAddress().getOffset(), demangled, SourceType::ANALYSIS);
+                ++count;
+            }
+        }
+    }
+
+    Msg::info(getName(), "Demangled " + std::to_string(count) + " GNU C++ symbols using __cxa_demangle.");
     return true;
 }
 

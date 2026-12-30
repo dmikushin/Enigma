@@ -116,9 +116,10 @@ void FunctionDiscoveryAnalyzer::analyzeLoader(const BinaryLoader& loader) {
             candidate.name = imp.functionName.empty() ? defaultFunctionName(imp.address) : imp.functionName;
             candidate.kind = FunctionCandidateKind::IMPORT;
             candidate.source = SourceType::IMPORTED;
-            // The stub is a function of the program's memory, as Ghidra's is not an external function;
-            // its thunk target is the function in the EXTERNAL block (or the external function).
-            candidate.external = false;
+            // A stub whose undefined symbol lies in the EXTERNAL block is a function of the
+            // program's memory, as Ghidra's is not an external function; an import without a
+            // block target keeps the loader's external marking as before.
+            candidate.external = imp.thunkTarget == 0;
             candidate.thunk = true;
             candidate.thunkTarget = imp.thunkTarget;
             candidate.libraryName = imp.libraryName;

@@ -150,6 +150,11 @@ Function* FunctionManager::createFunction(const std::string& name, Namespace* na
 
 bool FunctionManager::removeFunction(Address entryPoint) {
     auto it = functions_.find(entryPoint);
+    if (it == functions_.end() && !entryPoint.getAddressSpace()) {
+        // An address without a space names any space with that offset (callers without a program).
+        for (auto scan = functions_.begin(); scan != functions_.end(); ++scan)
+            if (scan->first.getOffset() == entryPoint.getOffset()) { it = scan; break; }
+    }
     if (it == functions_.end()) return false;
     AddressSet body = it->second->getBody();
     if (!body.isEmpty()) {
@@ -165,7 +170,13 @@ bool FunctionManager::removeFunction(Address entryPoint) {
 Function* FunctionManager::getFunctionAt(Address entryPoint) const {
     perfCounters_.getFunctionAt_calls++;
     auto it = functions_.find(entryPoint);
-    return (it != functions_.end()) ? it->second.get() : nullptr;
+    if (it != functions_.end()) return it->second.get();
+    if (!entryPoint.getAddressSpace()) {
+        // An address without a space names any space with that offset (callers without a program).
+        for (const auto& pair : functions_)
+            if (pair.first.getOffset() == entryPoint.getOffset()) return pair.second.get();
+    }
+    return nullptr;
 }
 
 void FunctionManager::rebuildSortedFunctions() const {
