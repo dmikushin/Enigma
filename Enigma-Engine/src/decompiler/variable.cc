@@ -26,8 +26,6 @@ AttributeId ATTRIB_SYMREF = AttributeId("symref",68);
 
 ElementId ELEM_HIGH = ElementId("high",82);
 
-thread_local int4 HighVariable::nextCreateIndex = 0;	///< Initialize global create index counter
-
 /// Compare by offset within the group, then by size.
 /// \param a is the first piece to compare
 /// \param b is the other piece to compare
@@ -222,7 +220,6 @@ void VariablePiece::mergeGroups(VariablePiece *op2,vector<HighVariable *> &merge
 HighVariable::HighVariable(Varnode *vn)
 
 {
-  createIndex = nextCreateIndex++;
   numMergeClasses = 1;
   highflags = flagsdirty | namerepdirty | typedirty | coverdirty;
   flags = 0;
@@ -392,7 +389,7 @@ Varnode *HighVariable::getTypeRepresentative(void) const
       if (vn->isTypeLock())
 	rep = vn;
     }
-    else if (0>vn->getType()->typeOrderFormal(*rep->getType()))
+    else if (0>vn->getType()->typeOrderBool(*rep->getType()))
       rep = vn;
   }
   return rep;

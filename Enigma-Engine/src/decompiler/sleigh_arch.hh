@@ -100,6 +100,24 @@ public:
   const TruncationTag &getTruncation(int4 i) const { return truncations[i]; }	///< Get the i-th truncation record
 };
 
+/// \brief A Sleigh that can report absent memory the way Ghidra's client does (not in Ghidra)
+///
+/// Ghidra's decompiler process gets its instructions from the Java client, and GhidraTranslate throws
+/// BadDataError where the client has no instruction: the flow ends there in halt_baddata(). The standalone
+/// Sleigh lets the DataUnavailError of its LoadImage escape, which aborts the whole function. With an image
+/// set, \b this throws BadDataError for an instruction whose first or last byte the image does not have.
+/// Without one, \b this is Ghidra's Sleigh.
+class ImageSleigh : public Sleigh {
+  LoadImage *image;					///< Image to check instructions against, or null
+  int4 checkedLength(const Address &baseaddr) const;	///< Get the length of an instruction that exists completely
+public:
+  ImageSleigh(LoadImage *ld,ContextDatabase *c_db) : Sleigh(ld,c_db) { image = (LoadImage *)0; }	///< Constructor
+  void setImage(LoadImage *ld) { image = ld; }		///< Set the image to check against, null for no check
+  virtual int4 instructionLength(const Address &baseaddr) const;
+  virtual int4 oneInstruction(PcodeEmit &emit,const Address &baseaddr) const;
+  virtual int4 printAssembly(AssemblyEmit &emit,const Address &baseaddr) const;
+};
+
 /// \brief An Architecture that uses the decompiler's native SLEIGH translation engine
 ///
 /// Any Architecture derived from \b this knows how to natively read in:
@@ -110,9 +128,9 @@ public:
 /// Generally a \e language \e id (i.e. x86:LE:64:default) is provided, then this
 /// object is able to automatically load in configuration and construct the Translate object.
 class SleighArchitecture : public Architecture {
-  static std::multimap<int4,std::unique_ptr<Sleigh> > idleTranslators;	///< Translators no Architecture uses, by language index
+  static std::multimap<int4,std::unique_ptr<ImageSleigh> > idleTranslators;	///< Translators no Architecture uses, by language index
   static std::mutex translatorLock;			///< Guards \b idleTranslators
-  std::unique_ptr<Sleigh> reusedTranslator;			///< Idle translator taken for \b this, until buildTranslator()
+  std::unique_ptr<ImageSleigh> reusedTranslator;			///< Idle translator taken for \b this, until buildTranslator()
   static vector<LanguageDescription> description;	///< List of languages we know about
   static FileManage specpaths;				///< Known directories that contain .ldefs files.
   static std::mutex specLock;				///< Guards \b description (constant once filled) and \b specpaths
@@ -121,11 +139,12 @@ class SleighArchitecture : public Architecture {
   string target;					///< The \e language \e id of the active load-image
   static void loadLanguageDescription(const string &specfile,ostream &errs);
   bool isTranslateReused(void);				///< Try to take an idle Translate object for this language
-  void releaseTranslator(std::unique_ptr<Sleigh> trans);	///< Keep a Translate object for the next Architecture
+  void releaseTranslator(std::unique_ptr<ImageSleigh> trans);	///< Keep a Translate object for the next Architecture
 protected:
   ostream *errorstream;					///< Error stream associated with \b this SleighArchitecture
   // buildLoader must be filled in by derived class
   static void collectSpecFiles(ostream &errs);		///< Gather specification files in normal locations
+  virtual bool isAbsentMemoryBadData(void) const { return false; }	///< Should flow into absent memory end in halt_baddata()
   virtual Translate *buildTranslator(DocumentStorage &store);
   virtual PcodeInjectLibrary *buildPcodeInjectLibrary(void);
   virtual void buildTypegrp(DocumentStorage &store);

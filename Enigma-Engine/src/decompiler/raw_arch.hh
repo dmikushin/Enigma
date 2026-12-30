@@ -41,6 +41,7 @@ public:
 /// \brief Architecture that reads its binary as a raw file
 class RawBinaryArchitecture : public SleighArchitecture {
   long adjustvma;					///< What address byte 0 of the raw file gets treated as
+  virtual bool isAbsentMemoryBadData(void) const { return true; }	///< As in Ghidra's client (the base of the engine's Architectures)
   virtual void buildLoader(DocumentStorage &store);
   virtual void resolveArchitecture(void);
   virtual void postSpecFile(void);

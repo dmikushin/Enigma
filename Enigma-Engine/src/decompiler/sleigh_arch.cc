@@ -33,7 +33,7 @@ ElementId ELEM_DESCRIPTION = ElementId("description",233);
 ElementId ELEM_LANGUAGE = ElementId("language",234);
 ElementId ELEM_LANGUAGE_DEFINITIONS = ElementId("language_definitions",235);
 
-std::multimap<int4,std::unique_ptr<Sleigh> > SleighArchitecture::idleTranslators;
+std::multimap<int4,std::unique_ptr<ImageSleigh> > SleighArchitecture::idleTranslators;
 std::mutex SleighArchitecture::translatorLock;
 vector<LanguageDescription> SleighArchitecture::description;
 
@@ -151,18 +151,65 @@ void SleighArchitecture::loadLanguageDescription(const string &specfile,ostream 
   decoder.closeElement(elemId);
 }
 
+/// A LoadImage pads a read that begins at an existing byte, so an instruction that is cut off
+/// by the end of memory is completed with zeros: its last byte must exist as well.
+/// \param baseaddr is the address of the instruction
+/// \return the length of the instruction in bytes
+int4 ImageSleigh::checkedLength(const Address &baseaddr) const
+
+{
+  try {
+    int4 length = Sleigh::instructionLength(baseaddr);
+    if (length > 1) {
+      uint1 last;
+      image->loadFill(&last,1,baseaddr + (length-1));
+    }
+    return length;
+  } catch(DataUnavailError &err) {
+    throw BadDataError(err.explain);
+  }
+}
+
+int4 ImageSleigh::instructionLength(const Address &baseaddr) const
+
+{
+  return (image == (LoadImage *)0) ? Sleigh::instructionLength(baseaddr) : checkedLength(baseaddr);
+}
+
+int4 ImageSleigh::oneInstruction(PcodeEmit &emit,const Address &baseaddr) const
+
+{
+  if (image == (LoadImage *)0)
+    return Sleigh::oneInstruction(emit,baseaddr);
+  if (baseaddr.getOffset() % getAlignment() == 0)	// Otherwise Sleigh reports the alignment
+    checkedLength(baseaddr);
+  try {
+    return Sleigh::oneInstruction(emit,baseaddr);
+  } catch(DataUnavailError &err) {	// An instruction in a delay slot
+    throw BadDataError(err.explain);
+  }
+}
+
+int4 ImageSleigh::printAssembly(AssemblyEmit &emit,const Address &baseaddr) const
+
+{
+  if (image != (LoadImage *)0)
+    checkedLength(baseaddr);
+  return Sleigh::printAssembly(emit,baseaddr);
+}
+
 SleighArchitecture::~SleighArchitecture(void)
 
 {
   // A translator refers to the loader and context of one Architecture, so it is
   // handed on only when that Architecture ends.
-  releaseTranslator(std::unique_ptr<Sleigh>(static_cast<Sleigh *>(const_cast<Translate *>(translate))));
+  releaseTranslator(std::unique_ptr<ImageSleigh>(static_cast<ImageSleigh *>(const_cast<Translate *>(translate))));
   releaseTranslator(std::move(reusedTranslator));
   translate = (const Translate *)0;
 }
 
 /// \param trans is the translator to keep, which is dropped if it holds no specification
-void SleighArchitecture::releaseTranslator(std::unique_ptr<Sleigh> trans)
+void SleighArchitecture::releaseTranslator(std::unique_ptr<ImageSleigh> trans)
 
 {
   if (!trans || !trans->isInitialized()) return;
@@ -184,7 +231,7 @@ bool SleighArchitecture::isTranslateReused(void)
 {
   if (!reusedTranslator) {
     std::lock_guard<std::mutex> lock(translatorLock);
-    std::multimap<int4,std::unique_ptr<Sleigh> >::iterator iter = idleTranslators.find(languageindex);
+    std::multimap<int4,std::unique_ptr<ImageSleigh> >::iterator iter = idleTranslators.find(languageindex);
     if (iter != idleTranslators.end()) {
       reusedTranslator = std::move(iter->second);
       idleTranslators.erase(iter);
@@ -197,8 +244,10 @@ Translate *SleighArchitecture::buildTranslator(DocumentStorage &store)
 
 {				// Build a sleigh translator
   if (!reusedTranslator)
-    return new Sleigh(loader,context);
-  reusedTranslator->reset(loader, context);
+    reusedTranslator.reset(new ImageSleigh(loader,context));
+  else
+    reusedTranslator->reset(loader, context);
+  reusedTranslator->setImage(isAbsentMemoryBadData() ? loader : (LoadImage *)0);
   return reusedTranslator.release();
 }
 

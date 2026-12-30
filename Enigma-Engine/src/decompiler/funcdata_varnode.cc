@@ -1656,40 +1656,15 @@ void Funcdata::coverVarnodes(SymbolEntry *entry,vector<Varnode *> &list)
 bool Funcdata::applyUnionFacet(SymbolEntry *entry,DynamicHash &dhash)
 
 {
-  UnionFacetSymbol *sym = (UnionFacetSymbol *)entry->getSymbol();
-  if (sym->isAddrBased()) {
-    ResolvedUnion resolve(sym->getType(), sym->getFieldNumber(), *glb->types);
-    resolve.setLock(true);
-    int4 slot = DynamicHash::getSlotFromHash(entry->getHash());
-    return setAddressBasedUnionField(sym->getType(), entry->getFirstUseAddress(), slot, resolve);
-  }
+  Symbol *sym = entry->getSymbol();
   PcodeOp *op = dhash.findOp(this, entry->getFirstUseAddress(), entry->getHash());
   if (op == (PcodeOp *)0)
     return false;
   int4 slot = DynamicHash::getSlotFromHash(entry->getHash());
-  const ResolvedUnion *res = getUnionResolution(sym->getType(), op, slot);
-  if (res != (const ResolvedUnion *)0 && res->getFieldNum() == sym->getFieldNumber())
-    return false;
-  Varnode *vn = (slot < 0) ? op->getOut() : op->getIn(slot);
-  Datatype *unresType = sym->getType();
-  Datatype *dt = vn->getType();
-  if (dt->getMetatype() == TYPE_PTR) {
-    if (((TypePointer *)dt)->getPtrTo() == unresType) {
-      unresType = dt;
-    }
-  }
-  else if (dt->getMetatype() == TYPE_PARTIALSTRUCT) {
-    if (((TypePartialStruct *)dt)->getParent() == unresType)
-      unresType = dt;
-  }
-  else if (dt->getMetatype() == TYPE_PARTIALUNION) {
-    if (((TypePartialUnion *)dt)->getParentUnion() == unresType)
-      unresType = dt;
-  }
-  ResolvedUnion resolve(unresType,sym->getFieldNumber(), *glb->types);
+  int4 fldNum = ((UnionFacetSymbol *)sym)->getFieldNumber();
+  ResolvedUnion resolve(sym->getType(), fldNum, *glb->types);
   resolve.setLock(true);
-  setUnionField(unresType,op,slot,resolve);
-  return true;
+  return setUnionField(sym->getType(),op,slot,resolve);
 }
 
 /// Search for \e addrtied Varnodes whose storage falls in the global Scope, then

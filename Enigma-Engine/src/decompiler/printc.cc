@@ -125,6 +125,8 @@ PrintC::PrintC(Architecture *g,const string &nm) : PrintLanguage(g,nm)
 {
   nullToken = "NULL";
   
+  // Not in Ghidra: the flip tokens are linked in their initializers above, because
+  // engine threads that construct a PrintC at the same time must not write them.
 
   castStrategy = new CastStrategyC();
   resetDefaultsPrintC();
@@ -875,7 +877,7 @@ void PrintC::opSubpiece(const PcodeOp *op)
       if (field != (const TypeField*)0 && offset == 0) {		// A formal structure field
 	pushOp(&object_member,op);
 	pushVn(vn,op,mods);
-	pushAtom(Atom(field->name,fieldtoken,EmitMarkup::var_color,ct,field->ident,op));
+	pushAtom(Atom(field->name,fieldtoken,EmitMarkup::no_color,ct,field->ident,op));
 	return;
       }
       // Fall thru to functional printing
@@ -1034,7 +1036,7 @@ void PrintC::opPtrsub(const PcodeOp *op)
 	if (ptrel != (TypePointerRel *)0)
 	  pushTypePointerRel(op);
 	pushVn(in0,op,m | print_load_value);
-	pushAtom(Atom(fieldname,fieldtoken,EmitMarkup::var_color,ct,fieldid,op));
+	pushAtom(Atom(fieldname,fieldtoken,EmitMarkup::no_color,ct,fieldid,op));
       }
       else {			// EMIT  &( )->name
 	pushOp(&addressof,op);
@@ -1042,7 +1044,7 @@ void PrintC::opPtrsub(const PcodeOp *op)
 	if (ptrel != (TypePointerRel *)0)
 	  pushTypePointerRel(op);
 	pushVn(in0,op,m);
-	pushAtom(Atom(fieldname,fieldtoken,EmitMarkup::var_color,ct,fieldid,op));
+	pushAtom(Atom(fieldname,fieldtoken,EmitMarkup::no_color,ct,fieldid,op));
       }
     }
     else {			// Not printing an ampersand
@@ -1053,14 +1055,14 @@ void PrintC::opPtrsub(const PcodeOp *op)
 	if (ptrel != (TypePointerRel *)0)
 	  pushTypePointerRel(op);
 	pushVn(in0,op,m | print_load_value);
-	pushAtom(Atom(fieldname,fieldtoken,EmitMarkup::var_color,ct,fieldid,op));
+	pushAtom(Atom(fieldname,fieldtoken,EmitMarkup::no_color,ct,fieldid,op));
       }
       else {			// EMIT  ( )->name
 	pushOp(&pointer_member,op);
 	if (ptrel != (TypePointerRel *)0)
 	  pushTypePointerRel(op);
 	pushVn(in0,op,m);
-	pushAtom(Atom(fieldname,fieldtoken,EmitMarkup::var_color,ct,fieldid,op));
+	pushAtom(Atom(fieldname,fieldtoken,EmitMarkup::no_color,ct,fieldid,op));
       }
       if (arrayvalue)
 	push_integer(0,4,false,syntax,(Varnode *)0,op,0);
@@ -1296,12 +1298,12 @@ void PrintC::opZpullOp(const PcodeOp *op)
     else
       pushOp(&pointer_member,op);
     pushVn(expr.structPtr,expr.loadOp,m);
-    pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::var_color,expr.theStruct,expr.bitfield->ident,op));
+    pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::no_color,expr.theStruct,expr.bitfield->ident,op));
   }
   else {
     pushOp(&object_member,op);
     pushSymbolDetail(op->getIn(0),op,true);
-    pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::var_color,expr.theStruct,expr.bitfield->ident,op));
+    pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::no_color,expr.theStruct,expr.bitfield->ident,op));
   }
 }
 
@@ -1322,12 +1324,12 @@ void PrintC::opSpullOp(const PcodeOp *op)
     else
       pushOp(&pointer_member,op);
     pushVn(expr.structPtr,expr.loadOp,m);
-    pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::var_color,expr.theStruct,expr.bitfield->ident,op));
+    pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::no_color,expr.theStruct,expr.bitfield->ident,op));
   }
   else {
     pushOp(&object_member,op);
     pushSymbolDetail(op->getIn(0),op,true);
-    pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::var_color,expr.theStruct,expr.bitfield->ident,op));
+    pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::no_color,expr.theStruct,expr.bitfield->ident,op));
   }
 }
 
@@ -2171,7 +2173,7 @@ void PrintC::pushImpliedField(const Varnode *vn,const PcodeOp *op)
   }
   pushOp(&object_member,op);
   defOp->getOpcode()->push(this,defOp,op);
-  pushAtom(Atom(field->name,fieldtoken,EmitMarkup::var_color,parent,field->ident,op));
+  pushAtom(Atom(field->name,fieldtoken,EmitMarkup::no_color,parent,field->ident,op));
 }
 
 /// Print all the components making up the data-type, using the \b struct keyword
@@ -2595,7 +2597,7 @@ void PrintC::emitBitFieldStore(const PcodeOp *op)
   else
     pushOp(&pointer_member,expr.insertOp);
   pushVn(expr.structPtr,op,m);
-  pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::var_color,expr.theStruct,expr.bitfield->ident,op));
+  pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::no_color,expr.theStruct,expr.bitfield->ident,op));
   // implied vn's pushed on in reverse order for efficiency
   // see PrintLanguage::pushVnImplied
   pushVn(expr.insertOp->getIn(1),op,mods);
@@ -2614,7 +2616,7 @@ void PrintC::emitBitFieldExpression(const PcodeOp *op)
   pushOp(&assignment,op);	// This is an assignment
   pushOp(&object_member,expr.insertOp);
   pushPartialSymbol(expr.symbol, expr.offsetToBitStruct, expr.theStruct->getSize(), op->getOut(), op, -1, false);
-  pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::var_color,expr.theStruct,expr.bitfield->ident,op));
+  pushAtom(Atom(expr.bitfield->name,bitfieldtoken,EmitMarkup::no_color,expr.theStruct,expr.bitfield->ident,op));
   pushVn(op->getIn(1),op,mods);
   recurse();
 }
