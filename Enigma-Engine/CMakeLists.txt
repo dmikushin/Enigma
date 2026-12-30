@@ -349,7 +349,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(enigma_test_elf_ub PRIVATE
         -fsanitize=alignment,signed-integer-overflow -fsanitize-undefined-trap-on-error)
     target_link_libraries(enigma_test_elf_ub PRIVATE enigma_engine)
-    add_test(NAME enigma_test_elf_ub COMMAND enigma_test_elf_ub)
+    # Mutated files in which e_shstrndx * e_shentsize does not fit into an int
+    file(GLOB elf_overflows ${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/loader/overflow/*.elf)
+    add_test(NAME enigma_test_elf_ub COMMAND enigma_test_elf_ub ${elf_overflows})
 endif()
 
 # The Mach-O, COFF and firmware loaders on malformed files, with the same traps

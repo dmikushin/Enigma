@@ -34,6 +34,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 
 namespace ghidra {
@@ -786,6 +787,11 @@ private:
                                  static_cast<int>(r.type), {static_cast<int64_t>(r.symbolIndex), r.addend}, bytes,
                                  symbolName(r.symbolName));
         }
+        for (const uint64_t at : elfGotHeads_) {
+            const auto first = rawData_.begin() + static_cast<std::ptrdiff_t>(phdrVaToFileOffset(at));
+            table->addRelocation(Address(ramSpace, static_cast<int64_t>(at)), Relocation::Status::APPLIED_OTHER, 0, {},
+                                 std::vector<uint8_t>(first, first + static_cast<std::ptrdiff_t>(ptr)), "");
+        }
     }
 
     void populateFunction(ProgramDB* program, DefaultMemory* mem, AddressSpace* ramSpace, const SymbolInfo& sym) {
@@ -981,13 +987,15 @@ private:
         for (const auto& imp : imports_)
             if (imp.functionName == "(dynamic)" && !imp.libraryName.empty())
                 externals->addExternalLibrary(symbolName(imp.libraryName), "");
-        if (elfExternalSize_ == 0) return;
+        if (elfExternalBase_ == 0) return;
 
-        auto* block = mem->createUninitializedBlock(MemoryBlock::EXTERNAL_BLOCK_NAME,
-            Address(ramSpace, static_cast<int64_t>(elfExternalBase_)), static_cast<long long>(elfExternalSize_), false);
-        block->setPermissions(true, true, false);
-        block->setArtificial(true);
-        block->setComment("NOTE: This block is artificial and allows ELF Relocations to work correctly");
+        if (elfExternalSize_ != 0) {
+            auto* block = mem->createUninitializedBlock(MemoryBlock::EXTERNAL_BLOCK_NAME,
+                Address(ramSpace, static_cast<int64_t>(elfExternalBase_)), static_cast<long long>(elfExternalSize_), false);
+            block->setPermissions(true, true, false);
+            block->setArtificial(true);
+            block->setComment("NOTE: This block is artificial and allows ELF Relocations to work correctly");
+        }
 
         auto& spaces = dynamic_cast<ProgramAddressFactory&>(*program->getAddressFactory());
         auto* space = const_cast<AddressSpace*>(spaces.getAddressSpace("EXTERNAL"));
@@ -1012,7 +1020,7 @@ private:
                 Function* f = program->getFunctionManager()->createFunction(name, nullptr, at, AddressSet(at, at),
                                                                             SourceType::IMPORTED);
                 if (f) f->setExternal(true);
-            } else {
+            } else if (e.entry == 0) {
                 Symbol* label = symbols->createLabel(Address(ramSpace, static_cast<int64_t>(e.address)), name,
                                                      SourceType::IMPORTED);
                 label->setSymbolType(SymbolType::GLOBAL_VARIABLE);
@@ -1040,6 +1048,7 @@ private:
         elfPltHeader_ = 0;
         elfReadOnly_.clear();
         elfEntries_.clear();
+        elfGotHeads_.clear();
         elfRelocated_.clear();
         elfFromSegments_ = false;
         elfPrimaryNames_.clear();
@@ -1218,6 +1227,13 @@ private:
     }
 
     int64_t elfs64(size_t off) const { return static_cast<int64_t>(elf64(off)); }
+
+    // The offset of header `index` of a table. All three numbers come from the file: one that they put beyond
+    // any file becomes an offset that no reader accepts, also when it adds the offset of a field.
+    static uint64_t elfHeaderAt(uint64_t table, uint32_t index, uint16_t size) {
+        const uint64_t limit = UINT64_MAX / 2, at = uint64_t{index} * size; // less than 2^48
+        return table > limit ? limit : table + at;
+    }
 
     // Bounded little-endian readers for PE, COFF and Mach-O.
     uint16_t coff16(uint64_t off) const {
@@ -1405,10 +1421,10 @@ private:
         const uint64_t shoff = is64 ? elf64(40) : elf32(32);
         const uint16_t shentsize = elf16(is64 ? 58 : 46), shnum = elf16(is64 ? 60 : 48);
         // The fields of section header i at the offsets for ELF64 and ELF32.
-        auto header = [&](uint64_t i, uint64_t at64, uint64_t at32) { return word(shoff + i * shentsize + (is64 ? at64 : at32)); };
+        auto header = [&](uint64_t i, uint64_t at64, uint64_t at32) { return word(elfHeaderAt(shoff, i, shentsize) + (is64 ? at64 : at32)); };
         bool found = false;
         for (uint64_t i = 0; shoff != 0 && i < shnum; ++i) {
-            const uint32_t type = elf32(shoff + i * shentsize + 4);
+            const uint32_t type = elf32(elfHeaderAt(shoff, i, shentsize) + 4);
             if (type != 4 && type != 9 && type != 19) continue; // SHT_RELA, SHT_REL, SHT_RELR
             found = true;
             const uint64_t off = header(i, 24, 16), size = header(i, 32, 20);
@@ -1416,10 +1432,10 @@ private:
                 packed(off, size);
                 continue;
             }
-            const uint32_t symbols = elf32(shoff + i * shentsize + (is64 ? 40 : 24)); // sh_link
-            const uint32_t strings = elf32(shoff + uint64_t{symbols} * shentsize + (is64 ? 40 : 24));
+            const uint32_t symbols = elf32(elfHeaderAt(shoff, i, shentsize) + (is64 ? 40 : 24)); // sh_link
+            const uint32_t strings = elf32(elfHeaderAt(shoff, symbols, shentsize) + (is64 ? 40 : 24));
             // In an object file an address is an offset into the section sh_info.
-            const uint64_t base = elf16(16) == 1 ? header(elf32(shoff + i * shentsize + (is64 ? 44 : 28)), 16, 12) : 0;
+            const uint64_t base = elf16(16) == 1 ? header(elf32(elfHeaderAt(shoff, i, shentsize) + (is64 ? 44 : 28)), 16, 12) : 0;
             table(off, size, type == 4, base, symbols != 0 ? header(symbols, 24, 16) : INVALID_FILE_OFFSET,
                   header(strings, 24, 16));
         }
@@ -1499,6 +1515,33 @@ private:
         addArray("_FINI_", 26, 28);
     }
 
+    // The first word of a global offset table holds the link-time address of _DYNAMIC, and no relocation says
+    // so. As Ghidra does (ElfDefaultGotPltMarkup.processGOT), move it with the image. ld.so leaves it alone.
+    void moveELFGotHeads() {
+        elfGotHeads_.clear();
+        if (elfLoadBias_ == 0) return;
+        uint64_t dynamic = 0;
+        for (const auto& p : phdrs_)
+            if (p.type == 2 && dynamic == 0) dynamic = p.vaddr; // PT_DYNAMIC
+        if (dynamic == 0) return;
+        std::set<uint64_t> tables;
+        if (elfFromSegments_) {
+            auto dyn = readELFDynamic();
+            if (dyn.count(3) && dyn.count(23)) tables.insert(dyn[3] + elfLoadBias_); // DT_PLTGOT, DT_JMPREL
+        } else {
+            for (const auto& s : sections_)
+                if (s.isAllocated && s.type != 8 && s.virtualSize != 0 && s.name.compare(0, 4, ".got") == 0)
+                    tables.insert(s.virtualAddress);
+        }
+        for (const uint64_t table : tables) {
+            const uint64_t at = phdrVaToFileOffset(table);
+            if (at == INVALID_FILE_OFFSET || rawData_.size() - at < static_cast<uint64_t>(bitness_ / 8) ||
+                (bitness_ == 64 ? elf64(at) : elf32(at)) != dynamic - elfLoadBias_) continue;
+            elfPointers_.emplace_back(table, dynamic);
+            elfGotHeads_.push_back(table);
+        }
+    }
+
     // Compute the pointers that ld.so would write for this load address from
     // the PT_DYNAMIC tables (DT_RELA, DT_REL, DT_RELR, DT_JMPREL). They are
     // kept beside rawData_, which stays the unmodified file, and getBytes()
@@ -1508,6 +1551,7 @@ private:
     void applyELFRelocations() {
         elfPointers_.clear();
         elfPltHeader_ = 0;
+        moveELFGotHeads();
         ElfPointerRelocs kinds{};
         if (!elfPointerRelocs(kinds)) return;
 
@@ -1568,7 +1612,9 @@ private:
                 if (entry + (is64 ? 24 : 16) > rawData_.size()) continue;
                 const uint16_t shndx = elf16(entry + (is64 ? 6 : 14));
                 uint64_t value = word(entry + (is64 ? 8 : 4));
-                if (shndx == 0 && (value <= 1 || type == kinds.jumpSlot)) { // SHN_UNDEF: another module provides it
+                // SHN_UNDEF: another module provides it. If it has a value all the same, that is its PLT entry in
+                // this file, and the address of the function here.
+                if (shndx == 0 && value <= 1) {
                     if (const uint64_t external = externalOf(sym, entry)) {
                         elfPointers_.emplace_back(where + elfLoadBias_, external + (slot ? 0 : addend));
                     }
@@ -1915,7 +1961,7 @@ private:
         std::vector<uint32_t> sectionNames(shnum);
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint32_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 40 > rawData_.size()) break;
 
             SectionInfo section{};
@@ -1938,7 +1984,7 @@ private:
         }
 
         if (shstrndx < shnum) {
-            uint32_t strSecOffset = shoff + shstrndx * shentsize;
+            uint64_t strSecOffset = elfHeaderAt(shoff, shstrndx, shentsize);
             uint32_t strOffset = elf32(strSecOffset + 16);
 
             for (size_t i = 0; i < sections_.size(); i++) {
@@ -1963,7 +2009,7 @@ private:
         std::vector<uint32_t> sectionNames(shnum);
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint64_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 64 > rawData_.size()) break;
 
             SectionInfo section{};
@@ -1986,7 +2032,7 @@ private:
         }
 
         if (shstrndx < shnum) {
-            uint64_t strSecOffset = shoff + shstrndx * shentsize;
+            uint64_t strSecOffset = elfHeaderAt(shoff, shstrndx, shentsize);
             uint64_t strOffset = elf64(strSecOffset + 24);
 
             for (size_t i = 0; i < sections_.size(); i++) {
@@ -2015,9 +2061,9 @@ private:
         if ((shndx == 0 || shndx == 0xFFF2) && type != 3 && type != 4 && type != 6) { // SHN_UNDEF, SHN_COMMON
             // An undefined function with a value: the value is its PLT entry in this file, and the
             // address of the function for comparisons. The function itself is elsewhere all the same.
-            const bool hasEntry = shndx == 0 && value > 1;
-            addELFExternal(name, type == 1 ? size : 0, type, hasEntry);
-            if (!hasEntry) return;
+            const uint64_t entry = shndx == 0 && value > 1 ? value : 0;
+            addELFExternal(name, type == 1 ? size : 0, type, entry);
+            if (entry == 0) return;
         }
         if (value == 0) return;
         SymbolInfo sym{};
@@ -2037,12 +2083,12 @@ private:
         symbols_.push_back(sym);
     }
 
-    void addELFExternal(const std::string& name, uint64_t size, uint8_t type, bool hasEntry) {
+    void addELFExternal(const std::string& name, uint64_t size, uint8_t type, uint64_t entry) {
         // .dynsym has the name, .symtab the name with its version. Ghidra takes them for one symbol too.
         const size_t version = name.find('@');
         if (version != 0 && version != std::string::npos && elfExternalIndex_.count(name.substr(0, version))) return;
         if (!elfExternalIndex_.emplace(name, elfExternals_.size()).second) return;
-        elfExternals_.push_back({name, size, type, hasEntry, 0});
+        elfExternals_.push_back({name, size, type, entry, 0});
     }
 
     // Linkers write many functions as STT_NOTYPE when they are undefined; a PLT entry shows that it is one.
@@ -2076,23 +2122,26 @@ private:
         auto room = [&](const ElfExternal& e) {
             return e.size == 0 || e.size >= INT32_MAX ? ptr : (e.size + ptr - 1) / ptr * ptr;
         };
-        for (const auto& e : elfExternals_) elfExternalSize_ += room(e);
-        if (end <= top - page && elfExternalSize_ <= top - page - end) {
+        uint64_t size = 0;
+        for (const auto& e : elfExternals_) size += room(e);
+        if (end <= top - page && size <= top - page - end) {
             elfExternalBase_ = std::max(page, (end + page - 1) / page * page);
-        } else if (elfExternalSize_ <= low && (low - elfExternalSize_) / page != 0) {
-            elfExternalBase_ = (low - elfExternalSize_) / page * page;
+        } else if (size <= low && (low - size) / page != 0) {
+            elfExternalBase_ = (low - size) / page * page;
         } else {
             Msg::warn("BinaryLoader", "The address space has no room for the undefined symbols of this ELF; they are dropped");
-            elfExternalSize_ = 0;
+            for (auto& e : elfExternals_) e.address = 0;
             return;
         }
-        // Those with a PLT entry come last: Ghidra places them at that entry only.
+        // Those with a PLT entry come last and are not in the block, because no word points to them; as
+        // functions of the library they need an address all the same.
         uint64_t next = elfExternalBase_;
         for (const bool hasEntry : {false, true})
             for (auto& e : elfExternals_) {
-                if (e.hasEntry != hasEntry) continue;
+                if ((e.entry != 0) != hasEntry) continue;
                 e.address = next;
                 next += room(e);
+                if (!hasEntry) elfExternalSize_ += room(e);
             }
     }
 
@@ -2102,7 +2151,7 @@ private:
         uint16_t shentsize = elf16(46);
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint32_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 40 > rawData_.size()) break;
 
             uint32_t type = elf32(secOffset + 4);
@@ -2116,7 +2165,7 @@ private:
 
             uint32_t strTabOffset = 0;
             if (linkIdx < shnum) {
-                uint32_t linkOffset = shoff + linkIdx * shentsize;
+                uint64_t linkOffset = elfHeaderAt(shoff, linkIdx, shentsize);
                 strTabOffset = elf32(linkOffset + 16);
             }
 
@@ -2144,7 +2193,7 @@ private:
         uint16_t shentsize = elf16(58);
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint64_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 64 > rawData_.size()) break;
 
             uint32_t type = elf32(secOffset + 4);
@@ -2158,7 +2207,7 @@ private:
 
             uint64_t strTabOffset = 0;
             if (linkIdx < shnum) {
-                uint64_t linkOffset = shoff + linkIdx * shentsize;
+                uint64_t linkOffset = elfHeaderAt(shoff, linkIdx, shentsize);
                 strTabOffset = elf64(linkOffset + 24);
             }
 
@@ -2195,13 +2244,13 @@ private:
 
         uint32_t dynOffset = 0, dynSize = 0, strTabOffset = 0;
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint32_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 40 > rawData_.size()) break;
             uint32_t type = elf32(secOffset + 4);
             if (type == 6) {
                 dynOffset = elf32(secOffset + 16);
                 dynSize = elf32(secOffset + 20);
-                strTabOffset = elf32(shoff + elf32(secOffset + 24) * shentsize + 16); // sh_link
+                strTabOffset = elf32(elfHeaderAt(shoff, elf32(secOffset + 24), shentsize) + 16); // sh_link
             }
         }
 
@@ -2236,13 +2285,13 @@ private:
 
         uint64_t dynOffset = 0, dynSize = 0, strTabOffset = 0;
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint64_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 64 > rawData_.size()) break;
             uint32_t type = elf32(secOffset + 4);
             if (type == 6) {
                 dynOffset = elf64(secOffset + 24);
                 dynSize = elf64(secOffset + 32);
-                strTabOffset = elf64(shoff + uint64_t{elf32(secOffset + 40)} * shentsize + 24); // sh_link
+                strTabOffset = elf64(elfHeaderAt(shoff, elf32(secOffset + 40), shentsize) + 24); // sh_link
             }
         }
 
@@ -2303,7 +2352,7 @@ private:
         uint64_t dynsymOff = 0, dynsymSize = 0, dynsymEntSize = 0;
         uint32_t dynsymLink = 0;
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint64_t so = shoff + static_cast<uint64_t>(i) * shentsize;
+            uint64_t so = elfHeaderAt(shoff, i, shentsize);
             if (so + (is32 ? 40u : 64u) > rawData_.size()) break;
             uint32_t type = elf32(so + 4);
             if (type == 6) { // SHT_DYNAMIC
@@ -2322,7 +2371,7 @@ private:
 
         uint64_t strOff = 0;
         if (dynsymLink < shnum) {
-            uint64_t so = shoff + static_cast<uint64_t>(dynsymLink) * shentsize;
+            uint64_t so = elfHeaderAt(shoff, dynsymLink, shentsize);
             if (so + (is32 ? 40u : 64u) <= rawData_.size())
                 strOff = is32 ? elf32(so + 16) : elf64(so + 24);
         }
@@ -2442,7 +2491,7 @@ private:
         uint64_t stubIdx = 0;
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint64_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 64 > rawData_.size()) break;
             uint32_t type = elf32(secOffset + 4);
             // SHT_RELA = 4, SHT_REL = 9
@@ -2457,10 +2506,10 @@ private:
             // Symbol table's linked string table
             uint64_t strTabOffset = 0;
             if (linkIdx < shnum) {
-                uint64_t lso = shoff + linkIdx * shentsize;
+                uint64_t lso = elfHeaderAt(shoff, linkIdx, shentsize);
                 uint32_t strIdx = elf32(lso + 40);
                 if (strIdx < shnum) {
-                    uint64_t strso = shoff + strIdx * shentsize;
+                    uint64_t strso = elfHeaderAt(shoff, strIdx, shentsize);
                     strTabOffset = elf64(strso + 24);
                 }
             }
@@ -2475,7 +2524,7 @@ private:
 
                 std::string symName;
                 if (strTabOffset != 0 && linkIdx < shnum) {
-                    uint64_t lso = shoff + linkIdx * shentsize;
+                    uint64_t lso = elfHeaderAt(shoff, linkIdx, shentsize);
                     uint64_t symTabOff = elf64(lso + 24);
                     uint64_t symEnt = elf64(lso + 56);
                     if (symEnt == 0) symEnt = 24;
@@ -2539,7 +2588,7 @@ private:
         uint64_t stubIdx = 0;
 
         for (uint16_t i = 0; i < shnum; ++i) {
-            uint32_t secOffset = shoff + i * shentsize;
+            uint64_t secOffset = elfHeaderAt(shoff, i, shentsize);
             if (secOffset + 40 > rawData_.size()) break;
             uint32_t type = elf32(secOffset + 4);
             if (type != 4 && type != 9) continue;
@@ -2552,10 +2601,10 @@ private:
 
             uint32_t strTabOffset = 0;
             if (linkIdx < shnum) {
-                uint32_t lso = shoff + linkIdx * shentsize;
+                uint64_t lso = elfHeaderAt(shoff, linkIdx, shentsize);
                 uint32_t strIdx = elf32(lso + 24);
                 if (strIdx < shnum) {
-                    uint32_t strso = shoff + strIdx * shentsize;
+                    uint64_t strso = elfHeaderAt(shoff, strIdx, shentsize);
                     strTabOffset = elf32(strso + 16);
                 }
             }
@@ -2570,7 +2619,7 @@ private:
 
                 std::string symName;
                 if (strTabOffset != 0 && linkIdx < shnum) {
-                    uint32_t lso = shoff + linkIdx * shentsize;
+                    uint64_t lso = elfHeaderAt(shoff, linkIdx, shentsize);
                     uint32_t symTabOff = elf32(lso + 16);
                     uint32_t symEnt = elf32(lso + 36);
                     if (symEnt == 0) symEnt = 16;
@@ -2636,7 +2685,7 @@ private:
             uint16_t phentsize = elf16(42);
             if (phentsize == 0) phentsize = 32;
             for (uint16_t i = 0; i < phnum; ++i) {
-                uint32_t o = phoff + i * phentsize;
+                uint64_t o = elfHeaderAt(phoff, i, phentsize);
                 if (o + 32 > rawData_.size()) break;
                 ElfPhdr p{};
                 p.type = elf32(o);
@@ -2653,7 +2702,7 @@ private:
             uint16_t phentsize = elf16(54);
             if (phentsize == 0) phentsize = 56;
             for (uint16_t i = 0; i < phnum; ++i) {
-                uint64_t o = phoff + i * phentsize;
+                uint64_t o = elfHeaderAt(phoff, i, phentsize);
                 if (o + 56 > rawData_.size()) break;
                 ElfPhdr p{};
                 p.type = elf32(o);
@@ -4579,6 +4628,7 @@ private:
     uint64_t elfPltHeader_ = 0; // address of PLT0, 0 if unknown
     std::vector<std::pair<uint64_t, uint64_t>> elfReadOnly_; // see findELFReadOnly()
     std::unordered_map<uint64_t, std::string> elfPrimaryNames_; // by address, see chooseELFSymbols()
+    std::vector<uint64_t> elfGotHeads_;  // see moveELFGotHeads()
     std::vector<uint64_t> elfEntries_;   // see addELFEntryFunctions()
     std::vector<uint64_t> elfRelocated_; // the addresses of relocations_, sorted
     bool elfFromSegments_ = false;       // sections_ are the segments of a file without section headers
@@ -4587,7 +4637,7 @@ private:
         std::string name;
         uint64_t size;     // of a variable, 0 if unknown
         uint8_t type;      // STT_*
-        bool hasEntry;     // symbols_ has its PLT entry
+        uint64_t entry;    // its PLT entry if the symbol states one, else 0; symbols_ has that, too
         uint64_t address;  // that stands for it, see placeELFExternals()
     };
     std::vector<ElfExternal> elfExternals_;

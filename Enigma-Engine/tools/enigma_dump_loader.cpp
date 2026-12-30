@@ -137,7 +137,8 @@ int main(int argc, char** argv) {
         const auto& values = r.getValues();
         out << "preloc\t" << hex(static_cast<uint64_t>(r.getAddress().getOffset())) << "\t" << r.getType() << "\t"
             << hex(values.empty() ? 0 : static_cast<uint64_t>(values[0])) << "\t" << escaped(r.getSymbolName()) << "\t"
-            << (r.getStatus() == Relocation::Status::APPLIED ? "APPLIED" : "UNSUPPORTED") << "\t" << r.getLength() << "\t"
+            << (r.getStatus() == Relocation::Status::APPLIED ? "APPLIED"
+                : r.getStatus() == Relocation::Status::APPLIED_OTHER ? "APPLIED_OTHER" : "UNSUPPORTED") << "\t" << r.getLength() << "\t"
             << (values.size() < 2 ? "-" : hex(static_cast<uint64_t>(values[1]))) << "\n";
     }
     for (const std::string& name : program.getExternalManager()->getExternalLibraryNames()) out << "library\t" << escaped(name) << "\n";

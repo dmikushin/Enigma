@@ -77,6 +77,15 @@ class Pair:
             if space == "ram" and number(a) not in self.eexternal and self.esymbols.get((number(a), name)) != "FUNCTION":
                 self.esymbols[(number(a), name)] = kind
 
+    def functions(self):
+        """The name of every function by address, for Ghidra and for Enigma."""
+        g, e = ({a: name for (a, name), kind in symbols.items() if kind == "FUNCTION"} for symbols in (self.gsymbols, self.esymbols))
+        # Ghidra's demangler, an analysis, makes the mangled function symbol of an address name the function. Enigma's
+        # loader does, because its analyzers look at the name of the function only.
+        for (a, name), kind in self.types.items():
+            if kind == STT_FUNC and name.startswith("_Z") and "@" not in name and a in g and not g[a].startswith("_Z"): g[a] = name
+        return g, e
+
     def memory(self, start, size):
         """Enigma's bytes from start on: None if a part is absent, "uninitialized" if none has bytes."""
         parts, at = [], start
@@ -110,9 +119,11 @@ def main():
         wrong, count = FIELDS[a.field](Pair(a.tool, elf, dump))
         compared += count
         failed += len(wrong)
-        print(f"[{'FAIL' if wrong else 'PASS'}] {Path(dump).name}: {a.field}: {count} compared, {len(wrong)} wrong")
+        print(f"[{'FAIL' if wrong else 'PASS' if count else 'NONE'}] {Path(dump).name}: {a.field}: {count} compared, {len(wrong)} wrong")
         for w in wrong[:20]: print("   ", w)
-    assert compared, "nothing was compared"
+    if not compared:
+        print(f"NOTHING COMPARED: no input has anything for the field {a.field}; this is no pass")
+        sys.exit(3)
     sys.exit(1 if failed else 0)
 
 def differences(ghidra, enigma):
@@ -135,27 +146,42 @@ def undefined(p):
         function = kind == "FUNCTION" or p.undefined[name][0] == STT_NOTYPE and name in slots
         ghidra[name] = ("function" if function else "label", p.in_block(p.external, number(a)))
     enigma = {name: ("function" if kind == "FUNCTION" else "label", p.in_block(p.eexternal, number(a))) for space, a, name, kind, *_ in p.e["psym"] if space == "EXTERNAL"}
-    # An undefined symbol with a value names a PLT entry; Ghidra has no place for it in the block.
+    # An undefined symbol with a value has no place in the block. The value is its PLT entry, where a function of
+    # that name is. The address in the library is a number of each program's own. Accepted difference: Ghidra's
+    # function at the entry is a thunk of the one in the library. Enigma's is not marked as one, because the
+    # bridge gives a thunk no prototype, and then a call of it loses its arguments.
     for name, (_, value) in p.undefined.items():
-        if value and name in enigma and name not in ghidra: del enigma[name]
+        if not value: continue
+        entries = lambda rows: sorted(r[1] for r in rows if r[0] == "ram" and r[2:4] == [name, "FUNCTION"])
+        library = lambda rows: "function" if any(r[0] == "EXTERNAL" and r[2:4] == [name, "FUNCTION"] for r in rows) else "none"
+        outside = lambda a: a if a.startswith("EXTERNAL+") else "outside the block"
+        ghidra[name] = (library(p.g["psym"]), "outside the block", "entry", entries(p.g["psym"]))
+        enigma[name] = (library(p.e["psym"]), outside(enigma[name][1]) if name in enigma else "none", "entry", entries(p.e["psym"]))
     wrong, count = differences(ghidra, enigma)
+    if len(p.external) != len(p.eexternal): wrong.append(f"size of the block: Ghidra {len(p.external):#x}, Enigma {len(p.eexternal):#x}")
     have = {name for name, in p.e["library"]}
     wrong += [f"needed library {n} is missing" for n in needed(p.elf) if n not in have]
     return wrong, count
 
 def needed(elf):
+    return [name for tag, name in dynamic_table(elf) if tag == 1]
+
+def dynamic_table(elf):
+    """(tag, value) of every entry; the value of DT_NEEDED is the name."""
     wide = elf[4] == 2
     word = lambda at: struct.unpack_from("<Q" if wide else "<I", elf, at)[0]
     shoff, size, step = word(40 if wide else 32), 64 if wide else 40, 8 if wide else 4
     count = struct.unpack_from("<H", elf, 60 if wide else 48)[0]
-    names = []
+    entries = []
     for i in range(count):
         at = shoff + i * size
         if struct.unpack_from("<I", elf, at + 4)[0] != 6: continue
         strings = word(shoff + size * struct.unpack_from("<I", elf, at + (40 if wide else 24))[0] + (24 if wide else 16))
         for d in range(word(at + (24 if wide else 16)), word(at + (24 if wide else 16)) + word(at + (32 if wide else 20)), 2 * step):
-            if word(d) == 1: names.append(elf[strings + word(d + step):].split(b"\0")[0].decode())
-    return names
+            tag, value = word(d), word(d + step)
+            if tag == 0: break
+            entries.append((tag, elf[strings + value:].split(b"\0")[0].decode() if tag == 1 else value))
+    return entries
 
 @field
 def segment_bytes(p):
@@ -189,12 +215,7 @@ def permissions(p):
 @field
 def function_names(p):
     """The name of each function, and every other STT_FUNC symbol as a label."""
-    names = lambda symbols: {a: name for (a, name), kind in symbols.items() if kind == "FUNCTION"}
-    g, e = names(p.gsymbols), names(p.esymbols)
-    # Ghidra's demangler, an analysis, makes the mangled function symbol of an address name the function. Enigma's
-    # loader does, because its analyzers look at the name of the function only.
-    for (a, name), kind in p.types.items():
-        if kind == STT_FUNC and name.startswith("_Z") and "@" not in name and a in g and not g[a].startswith("_Z"): g[a] = name
+    g, e = p.functions()
     wrong, count = differences({a: g[a] for a in g.keys() & e.keys()}, {a: e[a] for a in g.keys() & e.keys()})
     for key, kind in p.types.items():
         if kind != STT_FUNC or key not in p.gsymbols: continue
@@ -204,10 +225,17 @@ def function_names(p):
 
 @field
 def entry_functions(p):
-    """Functions that only the dynamic table names."""
-    ghidra = {key: kind for key, kind in p.gsymbols.items() if kind == "FUNCTION" and key not in p.types
-              and key[1].startswith(("_DT_", "_INIT_", "_FINI_", "_PREINIT_"))}
-    return differences(ghidra, {k: v for k, v in p.esymbols.items() if k in ghidra or k[1].startswith(("_DT_", "_INIT_", "_FINI_", "_PREINIT_"))})
+    """The function at every address the dynamic table names, and every function named after its place there."""
+    size, dynamic = 8 if p.elf[4] == 2 else 4, dict(dynamic_table(p.elf))
+    addresses = {dynamic[tag] + p.shift for tag in (12, 13) if tag in dynamic}                      # DT_INIT, DT_FINI
+    relocated = {number(a): number(w) for a, _, _, _, status, _, w in p.g["preloc"] if status == "APPLIED"}
+    for tag, length in ((25, 27), (26, 28), (32, 33)):                                              # DT_*_ARRAY
+        for at in range(dynamic.get(tag, 0) + p.shift, dynamic.get(tag, 0) + p.shift + dynamic.get(length, 0), size):
+            addresses.add(relocated[at] if at in relocated else p.file_word(at, size))
+    made = lambda name: name.startswith(("_DT_", "_INIT_", "_FINI_", "_PREINIT_"))
+    g, e = p.functions()
+    return differences({a: name for a, name in g.items() if a in addresses or made(name)},
+                       {a: name for a, name in e.items() if a in addresses or made(name)})
 
 @field
 def relocations(p):
@@ -216,8 +244,8 @@ def relocations(p):
     for a, kind, symbol, addend in p.g["ereloc"]: addends[(number(a) + p.shift, kind, symbol)].append(addend)
     ghidra, enigma = collections.Counter(), collections.Counter()
     for a, kind, symbol, name, status, *_ in p.g["preloc"]:
-        if status == "APPLIED_OTHER": continue      # not in the file: Ghidra moves the address of _DYNAMIC in GOT[0]
-        addend = addends[(number(a), kind, symbol)].pop(0)
+        # A word without an entry in the file, GOT[0], has a record of its own and no addend.
+        addend = "-" if status == "APPLIED_OTHER" else addends[(number(a), kind, symbol)].pop(0)
         size = 8 if p.elf[4] == 2 else 4
         if addend == "implicit": addend = hex(p.file_word(number(a), size))
         ghidra[(number(a), kind, symbol, name, addend)] += 1
@@ -236,17 +264,12 @@ def initialized(p):
 def words(p):
     """The value at every relocated address, and which records say that the loader wrote it."""
     ghidra, enigma = {}, {}
-    state = lambda side: {(number(a), "status"): (status, length) for a, _, _, _, status, length, *_ in p.__dict__[side]["preloc"]
-                          if status != "APPLIED_OTHER"}
+    state = lambda side: {(number(a), "status"): (status, length) for a, _, _, _, status, length, *_ in p.__dict__[side]["preloc"]}
     for a, kind, _, name, status, length, word in p.g["preloc"]:
-        if status != "APPLIED": continue
-        # Ghidra writes the address of the PLT entry over the slot which that very entry jumps through.
-        if name in p.undefined and p.undefined[name][1] and kind in JUMP_SLOTS: word = hex(p.external.stop)
-        ghidra[number(a)] = p.in_block(p.external, number(word)) if number(word) != p.external.stop else "EXTERNAL, last"
+        if status not in ("APPLIED", "APPLIED_OTHER"): continue
+        ghidra[number(a)] = p.in_block(p.external, number(word))
         have = p.memory(number(a), int(length))
         enigma[number(a)] = p.in_block(p.eexternal, int.from_bytes(have, "little")) if isinstance(have, bytes) else have
-        if ghidra[number(a)] == "EXTERNAL, last" and isinstance(have, bytes) and \
-           int.from_bytes(have, "little") in range(p.eexternal.start + len(p.external), p.eexternal.stop): enigma[number(a)] = "EXTERNAL, last"
     return differences({**ghidra, **state("g")}, {**enigma, **state("e")})
 
 @field
