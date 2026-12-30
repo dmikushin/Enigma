@@ -54,6 +54,8 @@ Symbol* SymbolTable::createLabel(Address addr, const std::string& name, Namespac
             throw std::invalid_argument("Symbol name cannot contain whitespace: " + name);
         }
     }
+    // As in Ghidra, the same name at the same address is the same symbol.
+    if (Symbol* existing = findLabel(addr, name, ns ? ns : globalNamespace_.get())) return existing;
     long id = nextID_++;
     auto sym = std::make_unique<Symbol>(name, addr, ns ? ns : globalNamespace_.get(),
                                         source, SymbolType::LABEL, id);
@@ -63,6 +65,16 @@ Symbol* SymbolTable::createLabel(Address addr, const std::string& name, Namespac
     symbolsAtAddr_[addr.toString()].push_back(raw);
     symbolsByName_[name].push_back(raw);
     return raw;
+}
+
+Symbol* SymbolTable::findLabel(const Address& addr, const std::string& name, const Namespace* ns) const {
+    const auto at = symbolsAtAddr_.find(addr.toString());
+    const auto named = symbolsByName_.find(name);
+    if (at == symbolsAtAddr_.end() || named == symbolsByName_.end()) return nullptr;
+    // One address may have many names, and one name many addresses; look through the fewer.
+    for (Symbol* sym : at->second.size() < named->second.size() ? at->second : named->second)
+        if (sym->getName() == name && sym->getAddress() == addr && sym->getParentNamespace() == ns) return sym;
+    return nullptr;
 }
 
 Symbol* SymbolTable::createExternalSymbol(long id, const std::string& name, Address addr,
@@ -286,24 +298,19 @@ Symbol* SymbolTable::getExternalSymbol(const std::string& name) const {
 }
 
 void SymbolTable::addExternalEntryPoint(Address addr) {
-    externalEntryPoints_.push_back(addr);
+    externalEntryPoints_.insert(addr);
 }
 
 void SymbolTable::removeExternalEntryPoint(Address addr) {
-    externalEntryPoints_.erase(
-        std::remove(externalEntryPoints_.begin(), externalEntryPoints_.end(), addr),
-        externalEntryPoints_.end());
+    externalEntryPoints_.erase(addr);
 }
 
 bool SymbolTable::isExternalEntryPoint(Address addr) const {
-    for (const auto& a : externalEntryPoints_) {
-        if (a == addr) return true;
-    }
-    return false;
+    return externalEntryPoints_.count(addr) != 0;
 }
 
 std::vector<Address> SymbolTable::getExternalEntryPoints() const {
-    return externalEntryPoints_;
+    return {externalEntryPoints_.begin(), externalEntryPoints_.end()};
 }
 
 } // namespace ghidra

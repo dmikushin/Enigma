@@ -54,6 +54,11 @@ struct SymbolInfo {
     // emit undefined imported functions this way; retain the raw classification
     // so relocations can still create external function records faithfully.
     uint8_t elfSymbolType = 0xFF;
+    // ELF: st_shndx, the section the symbol is defined in; 0 if it is undefined.
+    uint16_t sectionIndex = 0;
+    // ELF: STB_LOCAL (0), STB_GLOBAL (1), STB_WEAK (2), STB_GNU_UNIQUE (10)...; 0xFF if the
+    // file has no such symbol.
+    uint8_t binding = 0xFF;
     // GP-6766: MIPS16e function (ELF STO_MIPS16 st_other flag). The loader
     // sets this for MIPS STT_FUNC symbols; populateProgram records a decode
     // range so SLEIGH uses 16-bit tables there (the native Capstone path has
@@ -102,6 +107,10 @@ struct RelocationInfo {
     int64_t type;
     std::string symbolName;
     std::string libraryName;
+    // ELF: the symbol's index in the table of the relocation, and the addend
+    // of the entry, or for a REL table the one in the relocated word.
+    uint64_t symbolIndex = 0;
+    int64_t addend = 0;
 };
 
 class BinaryLoader {

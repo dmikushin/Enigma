@@ -148,7 +148,8 @@ static void checkImage(const std::string& n, BinaryLoader& l, uint64_t base) {
     TEST(n + " code at base + 0x388", l.getBytes(base + 0x388, 1) == std::vector<uint8_t>{0xC3});
     TEST(n + " RELATIVE", word(0x2300) == base + 0x388);
     TEST(n + " 64 with addend", word(0x2308) == base + 0x38C);
-    TEST(n + " undefined GLOB_DAT keeps the file contents", word(0x2310) == 0x7777);
+    // No section is a symbol table here, so the loader does not know the undefined symbol.
+    TEST(n + " unknown undefined GLOB_DAT keeps the file contents", word(0x2310) == 0x7777);
     TEST(n + " SHN_ABS does not move", word(0x2318) == 0x1234);
     TEST(n + " JUMP_SLOT of a defined symbol", word(0x2320) == base + 0x388);
     TEST(n + " RELR address", word(0x2328) == base + 0x2300);
@@ -198,9 +199,10 @@ static void testSizes(const std::vector<uint8_t>& good) {
     b = good;
     put(b, dataHeader + 4, 8, 4); // SHT_NOBITS
     p = populate(b, "elf_size_bss.tmp", ram);
+    // The relocations of this file write into the section, which gives it bytes.
     std::vector<uint8_t> zeros(8, 0xFF);
     if (p) p->getMemory()->getBytes(Address(ram, 0x2000), zeros.data(), 8);
-    TEST("NOBITS reads as zeros, not as the file bytes at its offset",
+    TEST("relocated NOBITS reads as zeros, not as the file bytes at its offset",
          u64(zeros) == 0 && u64(load(b, "elf_size_bss.tmp")->getBytes(0x2000, 8)) == 0);
 
     auto debug = b;                      // 2000 .debug_ sections that are the whole file

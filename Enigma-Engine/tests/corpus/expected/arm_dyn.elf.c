@@ -23,7 +23,7 @@ void _start(void)
   getenv();
                     /* WARNING: Could not recover jumptable at 0x000103d8. Too many branches */
                     /* WARNING: Treating indirect jump as call */
-  (*_prctl)(*_g_data + (int)pvVar1);
+  (*_prctl)(iRam00031024 + (int)pvVar1);
   return;
 }
 
@@ -166,15 +166,5 @@ int fib(int param_1)
     iVar2 = iVar2 + iVar1;
   }
   return param_1 + iVar2;
-}
-
-
-void func_0x103a0(void)
-
-{
-                    /* WARNING: Could not recover jumptable at 0x000103ac. Too many branches */
-                    /* WARNING: Treating indirect jump as call */
-  (*pcRam000304d4)();
-  return;
 }
 

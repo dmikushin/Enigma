@@ -324,10 +324,7 @@ static std::vector<std::pair<std::string, uint64_t>> importSet(BinaryLoader* l) 
 }
 
 // Imports with a real image address (GOT slots + PLT stubs), excluding the
-// address-0 "(dynamic)" library records. The aarch64 corpus ELF's .dynstr
-// section header is bogus, so the section path emits a garbage library name
-// while the stripped path resolves the true DT_NEEDED names; the addresses
-// are what GP-7056 must match.
+// address-0 "(dynamic)" library records.
 static std::vector<std::pair<std::string, uint64_t>> importSetAddressed(BinaryLoader* l) {
     std::vector<std::pair<std::string, uint64_t>> v;
     for (const auto& imp : l->getImports()) {
@@ -444,9 +441,9 @@ int main() {
         Memory* mem = tprog.prog.getMemory();
         TEST("ELF64 block at text", mem && mem->getBlock(tprog.ram(0x400000)) != nullptr);
         SymbolTable* st = tprog.prog.getSymbolTable();
-        TEST("ELF64 label at GOT slot", st->hasSymbol(tprog.ram(0x401230)));
+        TEST("ELF64 no label at GOT slot", !st->hasSymbol(tprog.ram(0x401230)));
         TEST("ELF64 label at PLT stub", st->hasSymbol(tprog.ram(0x400110)));
-        TEST("ELF64 label at GLOB_DAT slot", st->hasSymbol(tprog.ram(0x401240)));
+        TEST("ELF64 no label at GLOB_DAT slot", !st->hasSymbol(tprog.ram(0x401240)));
     }
 
     // ---------- Real corpus ELFs: stripped == unstripped import sets ----------

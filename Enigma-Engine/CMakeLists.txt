@@ -338,6 +338,11 @@ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/unmapped_flow)
 add_test(NAME enigma_test_unmapped_flow COMMAND enigma_test_unmapped_flow
     $<TARGET_FILE:enigma_decompile_full> ${CMAKE_CURRENT_BINARY_DIR}/unmapped_flow)
 
+add_executable(enigma_test_symbol_table tests/test_symbol_table.cpp)
+target_link_libraries(enigma_test_symbol_table PRIVATE enigma_engine)
+enigma_apply_warning_policy(enigma_test_symbol_table)
+add_test(NAME enigma_test_symbol_table COMMAND enigma_test_symbol_table)
+
 # The ELF loader and Address compiled again, with a trap on undefined behaviour
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_executable(enigma_test_elf_ub tests/test_elf_ub.cpp src/address/Address.cpp src/core/BinaryLoader.cpp)
@@ -608,6 +613,10 @@ target_include_directories(enigma_dump_functions SYSTEM PRIVATE ${CMAKE_SOURCE_D
 target_compile_definitions(enigma_dump_functions PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
 enigma_apply_warning_policy(enigma_dump_functions)
 
+add_executable(enigma_dump_loader tools/enigma_dump_loader.cpp)
+target_link_libraries(enigma_dump_loader PRIVATE enigma_engine)
+enigma_apply_warning_policy(enigma_dump_loader)
+
 add_executable(enigma_dump_listing tools/enigma_dump_listing.cpp)
 target_link_libraries(enigma_dump_listing PRIVATE enigma_engine)
 target_include_directories(enigma_dump_listing SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/src/decompiler)
@@ -756,6 +765,13 @@ if(Python3_FOUND)
     add_test(NAME enigma_test_cli_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_regression.py)
     add_test(NAME enigma_test_corpus_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_corpus_regression.py)
     add_test(NAME enigma_test_determinism_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_determinism_regression.py)
+    # What the ELF loader gives to a program, against dumps of Ghidra's loader
+    foreach(field undefined segment_bytes permissions function_names entry_functions
+            relocations initialized words slot_labels
+            untyped_symbols header_permissions binding single_labels)
+        add_test(NAME enigma_test_loader_${field} COMMAND Python3::Interpreter
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_loader_fields.py $<TARGET_FILE:enigma_dump_loader> ${field})
+    endforeach()
 else()
     message(STATUS "Python3 not found: the Python regression tests are not registered")
 endif()

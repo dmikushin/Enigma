@@ -1,0 +1,174 @@
+image_base	0x0
+language	AARCH64:LE:64:v8A:default
+block	ram	0x0	0x270	segment_2.1	r--	0x270	ff5bba990dc2fd7911dc6a0194f985b132b62b17b72914c175f38bf5416ddec5	0x0	-	block0.bin
+block	ram	0x270	0x15	.interp	r--	0x15	41ed3f674fcf4e58e96f61923f2df0221d0d301d1c5ee1d9f262d1adeecb3c30	0x0	-	block1.bin
+block	ram	0x288	0x98	.note.android.ident	r--	0x98	3a85073b4674b6b4e7f9c24eb0c07fae47f7e1bae7d9e63481b4be4d596d5ed4	0x0	-	block2.bin
+block	ram	0x320	0x1f8	.dynsym	r--	0x1f8	58bacbc79f6d6e8e97b4ed7aa3d3a38a2c92f57708a7d0eebd8c83e86d1160b0	0x0	-	block3.bin
+block	ram	0x518	0x2a	.gnu.version	r--	0x2a	4eb8e653d1574224141986e6f53bbb332e55819f475a9964d68643c39593bdd3	0x0	-	block4.bin
+block	ram	0x544	0x30	.gnu.version_r	r--	0x30	1a05e4265426454738ade9d7c663b44898c7a958deae02f77424f2900dad11c7	0x0	-	block5.bin
+block	ram	0x578	0x28	.gnu.hash	r--	0x28	cba06819f2627d3891598e74d558769fbbbb2991349d4299656890fbaf98a711	0x0	-	block6.bin
+block	ram	0x5a0	0x104	.dynstr	r--	0x104	88ecf8dda79f42096d71be2c25ae60497d653aae0038fb0198cf0a91acc621a2	0x0	-	block7.bin
+block	ram	0x6a8	0xa8	.rela.dyn	r--	0xa8	cad3e8e393dd0623df65d10bbfd88c624ebb2386bb75224f91c15456eea2ea6f	0x0	-	block8.bin
+block	ram	0x750	0x168	.rela.plt	r--	0x168	4bbe482687e8de9aa8a79001eba350dd542bcadd880120660f59b623e7ac10c5	0x0	-	block9.bin
+block	ram	0x8b8	0x130	.rodata	r--	0x130	4849bdf444bce8b9bd0c13a39d103726a57e8e0c5f0dc9af8ac60290113c4503	0x0	-	block10.bin
+block	ram	0x9e8	0x74	.eh_frame_hdr	r--	0x74	65bdba272811ff2116d93843b682aea2447e5144c7942d04cc9b96679289a252	0x0	-	block11.bin
+block	ram	0xa60	0x218	.eh_frame	r--	0x218	315342cdaafcfda39e86c314175812ae75d517f5b3e6e8a890d3e17a066ee42d	0x0	-	block12.bin
+block	ram	0xc78	0x838	.text	r-x	0x838	28d127d661b11e81ae075cfc6a6b45c433a41fa210cb4aaf57616a96c4d75d07	0x0	-	block13.bin
+block	ram	0x14b0	0x110	.plt	r-x	0x110	1a3e143b63293e0726ea0ff655165501ff0b49a87aadb063a17ea0f39fe11e2b	0x0	-	block14.bin
+block	ram	0x55c0	0x8	.init_array	r--	0x8	9f0f078ef1908d9ffe1f5e898986fa82655e5a41d4b3429e6595b17b10898db2	0x0	-	block15.bin
+block	ram	0x55c8	0x190	.dynamic	r--	0x190	a95dc75088b5b722866371d96a2bf46575454862faa0d697782d3369c377c8cb	0x0	-	block16.bin
+block	ram	0x5758	0x28	.got	r--	0x28	424da2cb99cfce025f9a789a24a9c9df6ef2c3f76eabe0385bdb999cccc4ac29	0x0	-	block17.bin
+block	ram	0x5780	0x90	.got.plt	r--	0x90	c2e846b2833abf3858e073c753f34a70a11faf36a743166d0e95aa4f243f2a02	0x0	-	block18.bin
+block	ram	0x5810	0x7f0	.relro_padding	rw-	0x0	-	0x7f0	-	-
+block	ram	0x9810	0x18	.data	rw-	0x18	f0cc4a8158c79532d941a14798f77942bc310e64886287a1307c57f95facf98e	0x0	-	block20.bin
+block	ram	0x9828	0x88	.bss	rw-	0x0	-	0x88	-	-
+block	ram	0xa000	0x88	EXTERNAL	rw-	0x0	-	0x88	artificial	-
+psym	EXTERNAL	0x1	__libc_init	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x2	__cxa_atexit	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x3	__register_atfork	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x4	ptrace	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x5	syscall	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x6	getenv	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x7	__stack_chk_fail	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x8	write	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x9	__read_chk	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0xa	scanf	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0xb	malloc	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0xc	free	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0xd	__write_chk	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0xe	setvbuf	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0xf	prctl	FUNCTION	IMPORTED	primary	-	-
+psym	ram	0x320	__DT_SYMTAB	LABEL	IMPORTED	primary	-	-
+psym	ram	0x518	__DT_VERSYM	LABEL	IMPORTED	primary	-	-
+psym	ram	0x544	__DT_VERNEED	LABEL	IMPORTED	primary	-	-
+psym	ram	0x578	__DT_GNU_HASH	LABEL	IMPORTED	primary	-	-
+psym	ram	0x5a0	__DT_STRTAB	LABEL	IMPORTED	primary	-	-
+psym	ram	0x6a8	__DT_RELA	LABEL	IMPORTED	primary	-	-
+psym	ram	0x750	__DT_JMPREL	LABEL	IMPORTED	primary	-	-
+psym	ram	0xc78	entry	FUNCTION	IMPORTED	primary	entry	-
+psym	ram	0xd78	_INIT_0	FUNCTION	IMPORTED	primary	entry	-
+psym	ram	0x55c0	__DT_INIT_ARRAY	LABEL	IMPORTED	primary	-	-
+psym	ram	0x55c8	_DYNAMIC	LABEL	IMPORTED	primary	-	-
+psym	ram	0x5780	__DT_PLTGOT	LABEL	IMPORTED	primary	-	-
+psym	ram	0x9828	__bss_start	LABEL	IMPORTED	primary	entry	-
+psym	ram	0x9828	_edata	LABEL	IMPORTED	-	entry	-
+psym	ram	0x98b0	_end	LABEL	IMPORTED	primary	entry	-
+psym	ram	0xa000	__libc_init	FUNCTION	DEFAULT	primary	-	__libc_init
+psym	ram	0xa008	__cxa_atexit	FUNCTION	DEFAULT	primary	-	__cxa_atexit
+psym	ram	0xa010	__register_atfork	FUNCTION	DEFAULT	primary	-	__register_atfork
+psym	ram	0xa018	ptrace	FUNCTION	DEFAULT	primary	-	ptrace
+psym	ram	0xa020	syscall	FUNCTION	DEFAULT	primary	-	syscall
+psym	ram	0xa028	getenv	FUNCTION	DEFAULT	primary	-	getenv
+psym	ram	0xa030	__stack_chk_fail	FUNCTION	DEFAULT	primary	-	__stack_chk_fail
+psym	ram	0xa038	write	FUNCTION	DEFAULT	primary	-	write
+psym	ram	0xa040	__read_chk	FUNCTION	DEFAULT	primary	-	__read_chk
+psym	ram	0xa048	scanf	FUNCTION	DEFAULT	primary	-	scanf
+psym	ram	0xa050	malloc	FUNCTION	DEFAULT	primary	-	malloc
+psym	ram	0xa058	free	FUNCTION	DEFAULT	primary	-	free
+psym	ram	0xa060	__write_chk	FUNCTION	DEFAULT	primary	-	__write_chk
+psym	ram	0xa068	stdin	LABEL	IMPORTED	primary	-	-
+psym	ram	0xa070	setvbuf	FUNCTION	DEFAULT	primary	-	setvbuf
+psym	ram	0xa078	stdout	LABEL	IMPORTED	primary	-	-
+psym	ram	0xa080	prctl	FUNCTION	DEFAULT	primary	-	prctl
+preloc	0x55c0	1027	0x0		APPLIED	8	0xd78
+preloc	0x5758	1027	0x0		APPLIED	8	0x0
+preloc	0x5760	1027	0x0		APPLIED	8	0x0
+preloc	0x5768	1027	0x0		APPLIED	8	0x1184
+preloc	0x5770	1025	0xe	stdin	APPLIED	8	0xa068
+preloc	0x5778	1025	0x10	stdout	APPLIED	8	0xa078
+preloc	0x5798	1026	0x1	__libc_init	APPLIED	8	0xa000
+preloc	0x57a0	1026	0x2	__cxa_atexit	APPLIED	8	0xa008
+preloc	0x57a8	1026	0x3	__register_atfork	APPLIED	8	0xa010
+preloc	0x57b0	1026	0x4	ptrace	APPLIED	8	0xa018
+preloc	0x57b8	1026	0x5	syscall	APPLIED	8	0xa020
+preloc	0x57c0	1026	0x6	getenv	APPLIED	8	0xa028
+preloc	0x57c8	1026	0x7	__stack_chk_fail	APPLIED	8	0xa030
+preloc	0x57d0	1026	0x8	write	APPLIED	8	0xa038
+preloc	0x57d8	1026	0x9	__read_chk	APPLIED	8	0xa040
+preloc	0x57e0	1026	0xa	scanf	APPLIED	8	0xa048
+preloc	0x57e8	1026	0xb	malloc	APPLIED	8	0xa050
+preloc	0x57f0	1026	0xc	free	APPLIED	8	0xa058
+preloc	0x57f8	1026	0xd	__write_chk	APPLIED	8	0xa060
+preloc	0x5800	1026	0xf	setvbuf	APPLIED	8	0xa070
+preloc	0x5808	1026	0x11	prctl	APPLIED	8	0xa080
+preloc	0x9818	1027	0x0		APPLIED	8	0xd24
+elf_image_base	0x0
+elf_entry	0xc78
+phdr	0	6	4	0x40	0x40	0x230	0x230
+phdr	1	3	4	0x270	0x270	0x15	0x15
+phdr	2	1	5	0x0	0x0	0x15c0	0x15c0
+phdr	3	1	6	0x15c0	0x55c0	0x250	0xa40
+phdr	4	1	6	0x1810	0x9810	0x18	0xa0
+phdr	5	2	6	0x15c8	0x55c8	0x190	0x190
+phdr	6	1685382482	4	0x15c0	0x55c0	0x250	0xa40
+phdr	7	1685382480	4	0x9e8	0x9e8	0x74	0x74
+phdr	8	1685382481	6	0x0	0x0	0x0	0x0
+phdr	9	4	4	0x288	0x288	0x98	0x98
+section	0	SECTION0	0	-	--	0x0	0x0	0x0	-
+section	1	.interp	1	alloc	--	0x270	0x270	0x15	2
+section	2	.note.android.ident	7	alloc	--	0x288	0x288	0x98	2
+section	3	.dynsym	11	alloc	--	0x320	0x320	0x1f8	2
+section	4	.gnu.version	1879048191	alloc	--	0x518	0x518	0x2a	2
+section	5	.gnu.version_r	1879048190	alloc	--	0x544	0x544	0x30	2
+section	6	.gnu.hash	1879048182	alloc	--	0x578	0x578	0x28	2
+section	7	.dynstr	3	alloc	--	0x5a0	0x5a0	0x104	2
+section	8	.rela.dyn	4	alloc	--	0x6a8	0x6a8	0xa8	2
+section	9	.rela.plt	4	alloc	--	0x750	0x750	0x168	2
+section	10	.rodata	1	alloc	--	0x8b8	0x8b8	0x130	2
+section	11	.eh_frame_hdr	1	alloc	--	0x9e8	0x9e8	0x74	2
+section	12	.eh_frame	1	alloc	--	0xa60	0xa60	0x218	2
+section	13	.text	1	alloc	-x	0xc78	0xc78	0x838	2
+section	14	.plt	1	alloc	-x	0x14b0	0x14b0	0x110	2
+section	15	.init_array	14	alloc	w-	0x55c0	0x15c0	0x8	3
+section	16	.dynamic	6	alloc	w-	0x55c8	0x15c8	0x190	3
+section	17	.got	1	alloc	w-	0x5758	0x1758	0x28	3
+section	18	.got.plt	1	alloc	w-	0x5780	0x1780	0x90	3
+section	19	.relro_padding	8	alloc	w-	0x5810	0x1810	0x7f0	3
+section	20	.data	1	alloc	w-	0x9810	0x1810	0x18	4
+section	21	.bss	8	alloc	w-	0x9828	0x1828	0x88	4
+section	22	.comment	1	-	--	0x0	0x1828	0xe1	-
+section	23	.shstrtab	3	-	--	0x0	0x1909	0xe2	-
+esym	0	0		0x0	0x0	0	0	0	-
+esym	0	1	__libc_init	0x0	0x0	2	1	0	-
+esym	0	2	__cxa_atexit	0x0	0x0	2	1	0	-
+esym	0	3	__register_atfork	0x0	0x0	2	1	0	-
+esym	0	4	ptrace	0x0	0x0	2	1	0	-
+esym	0	5	syscall	0x0	0x0	2	1	0	-
+esym	0	6	getenv	0x0	0x0	2	1	0	-
+esym	0	7	__stack_chk_fail	0x0	0x0	2	1	0	-
+esym	0	8	write	0x0	0x0	2	1	0	-
+esym	0	9	__read_chk	0x0	0x0	2	1	0	-
+esym	0	10	scanf	0x0	0x0	2	1	0	-
+esym	0	11	malloc	0x0	0x0	2	1	0	-
+esym	0	12	free	0x0	0x0	2	1	0	-
+esym	0	13	__write_chk	0x0	0x0	2	1	0	-
+esym	0	14	stdin	0x0	0x0	1	1	0	-
+esym	0	15	setvbuf	0x0	0x0	2	1	0	-
+esym	0	16	stdout	0x0	0x0	1	1	0	-
+esym	0	17	prctl	0x0	0x0	2	1	0	-
+esym	0	18	__bss_start	0x9828	0x0	0	1	21	-
+esym	0	19	_end	0x98b0	0x0	0	1	21	-
+esym	0	20	_edata	0x9828	0x0	0	1	20	-
+ereloc	0x55c0	1027	0x0	0xd78
+ereloc	0x5758	1027	0x0	0x0
+ereloc	0x5760	1027	0x0	0x0
+ereloc	0x5768	1027	0x0	0x1184
+ereloc	0x9818	1027	0x0	0xd24
+ereloc	0x5770	1025	0xe	0x0
+ereloc	0x5778	1025	0x10	0x0
+ereloc	0x5798	1026	0x1	0x0
+ereloc	0x57a0	1026	0x2	0x0
+ereloc	0x57a8	1026	0x3	0x0
+ereloc	0x57b0	1026	0x4	0x0
+ereloc	0x57b8	1026	0x5	0x0
+ereloc	0x57c0	1026	0x6	0x0
+ereloc	0x57c8	1026	0x7	0x0
+ereloc	0x57d0	1026	0x8	0x0
+ereloc	0x57d8	1026	0x9	0x0
+ereloc	0x57e0	1026	0xa	0x0
+ereloc	0x57e8	1026	0xb	0x0
+ereloc	0x57f0	1026	0xc	0x0
+ereloc	0x57f8	1026	0xd	0x0
+ereloc	0x5800	1026	0xf	0x0
+ereloc	0x5808	1026	0x11	0x0
+end

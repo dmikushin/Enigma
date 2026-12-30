@@ -21,6 +21,7 @@
 #include <ghidra/Symbol.h>
 #include <ghidra/SymbolIterator.h>
 #include <ghidra/SymbolType.h>
+#include <set>
 #include <vector>
 #include <unordered_map>
 #include <string>
@@ -43,6 +44,7 @@ public:
     size_t size() const;
     std::vector<ContextSymbol*> getAllSymbols() const;
 
+    /// Returns the symbol of that name at that address if there is one.
     Symbol* createLabel(Address addr, const std::string& name, SourceType source);
     Symbol* createLabel(Address addr, const std::string& name, Namespace* ns, SourceType source);
     /// Creates an external symbol (address in the external address space,
@@ -80,13 +82,15 @@ public:
     std::vector<Address> getExternalEntryPoints() const;
 
 private:
+    Symbol* findLabel(const Address& addr, const std::string& name, const Namespace* ns) const;
+
     Program* program_ = nullptr;
     std::unordered_map<long, std::unique_ptr<Symbol>> symbols_;
     std::unordered_map<std::string, std::vector<Symbol*>> symbolsAtAddr_;
     std::unordered_map<std::string, std::vector<Symbol*>> symbolsByName_;
     std::unordered_map<long, std::unique_ptr<Namespace>> namespaces_;
     std::unique_ptr<Namespace> globalNamespace_;
-    std::vector<Address> externalEntryPoints_;
+    std::set<Address> externalEntryPoints_;
     std::unordered_map<std::string, ContextSymbol*> contextSymbols_;
     long nextID_ = 1;
 };

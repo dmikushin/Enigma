@@ -1,0 +1,148 @@
+image_base	0x10000
+language	ARM:LE:32:v8:default
+block	ram	0x10000	0x154	segment_1.1	r--	0x154	3464e902034e7010e99d54eeca2a047b972256c5beb9562753961da55069ceb0	0x0	-	block0.bin
+block	ram	0x10154	0xd0	.dynsym	r--	0xd0	a13d372c7a555d4c393bde620120b0a859b9133e14c556a7b8345d7d42386dbe	0x0	-	block1.bin
+block	ram	0x10224	0x20	.gnu.hash	r--	0x20	3669ddd6f9402b505c2b6439d0f1e28a8249f2b5a178ad614d75ed4cf6373f8c	0x0	-	block2.bin
+block	ram	0x10244	0x4f	.dynstr	r--	0x4f	128046ee414dce0a44349380a27333e6b4162f3948939f9da867f20ba737d156	0x0	-	block3.bin
+block	ram	0x10294	0x8	.rel.dyn	r--	0x8	41131b1dd9c2ee188264e15084f4b6da84804c92b3db35003adf8128b037b7b0	0x0	-	block4.bin
+block	ram	0x1029c	0x18	.ARM.exidx	r--	0x18	17f060310deed13eb3d3efc907161d86cb5ff35af2a40071e07f1f38776e5635	0x0	-	block5.bin
+block	ram	0x102b4	0x50	.rel.plt	r--	0x50	43b0e255b1f2b7153912690d83b24455963bdb56518f0b1b102a59d10bb0b761	0x0	-	block6.bin
+block	ram	0x20304	0x98	.text	r-x	0x98	2d1370deadd70c739e230447da16723f4377df79bcc673c4f713cd7e1f6b0bfa	0x0	-	block7.bin
+block	ram	0x203a0	0xc0	.plt	r-x	0xc0	1ca445048a68c0fcf96c0b7d140d815258264a994c72af76a124cac79886567b	0x0	-	block8.bin
+block	ram	0x30460	0x68	.dynamic	r--	0x68	745c11344cb6fa5c9f2ec0df55602c62aa06de5271c869bd3061a803e99aa512	0x0	-	block9.bin
+block	ram	0x304c8	0x4	.got	r--	0x4	a5fc46ac9543cfc7924ce1420e23d4170c35a3f6ec3fd90fdff8cb43c71922cb	0x0	-	block10.bin
+block	ram	0x304cc	0xb34	.relro_padding	rw-	0x0	-	0xb34	-	-
+block	ram	0x404cc	0x34	.got.plt	r--	0x34	0daa8bec2e4d154c048361b5ec3330b8eea1a0f6df9ab217b9a5f7e207563d9d	0x0	-	block12.bin
+block	ram	0x41000	0x28	EXTERNAL	rw-	0x0	-	0x28	artificial	-
+psym	EXTERNAL	0x1	prctl	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x2	syscall	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x3	ptrace	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x4	scanf	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x5	malloc	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x6	free	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x7	setvbuf	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x8	write	FUNCTION	IMPORTED	primary	-	-
+psym	EXTERNAL	0x9	getenv	FUNCTION	IMPORTED	primary	-	-
+psym	ram	0x10154	__DT_SYMTAB	LABEL	IMPORTED	primary	-	-
+psym	ram	0x10224	__DT_GNU_HASH	LABEL	IMPORTED	primary	-	-
+psym	ram	0x10244	__DT_STRTAB	LABEL	IMPORTED	primary	-	-
+psym	ram	0x10294	__DT_REL	LABEL	IMPORTED	primary	-	-
+psym	ram	0x102b4	__DT_JMPREL	LABEL	IMPORTED	primary	-	-
+psym	ram	0x20304	fib	FUNCTION	IMPORTED	primary	entry	-
+psym	ram	0x2033c	_start	FUNCTION	IMPORTED	primary	entry	-
+psym	ram	0x30460	_DYNAMIC	LABEL	IMPORTED	primary	-	-
+psym	ram	0x404cc	__DT_PLTGOT	LABEL	IMPORTED	primary	-	-
+psym	ram	0x41000	prctl	FUNCTION	DEFAULT	primary	-	prctl
+psym	ram	0x41004	syscall	FUNCTION	DEFAULT	primary	-	syscall
+psym	ram	0x41008	ptrace	FUNCTION	DEFAULT	primary	-	ptrace
+psym	ram	0x4100c	scanf	FUNCTION	DEFAULT	primary	-	scanf
+psym	ram	0x41010	malloc	FUNCTION	DEFAULT	primary	-	malloc
+psym	ram	0x41014	free	FUNCTION	DEFAULT	primary	-	free
+psym	ram	0x41018	setvbuf	FUNCTION	DEFAULT	primary	-	setvbuf
+psym	ram	0x4101c	write	FUNCTION	DEFAULT	primary	-	write
+psym	ram	0x41020	getenv	FUNCTION	DEFAULT	primary	-	getenv
+psym	ram	0x41024	g_data	LABEL	IMPORTED	primary	-	-
+preloc	0x304c8	21	0xa	g_data	APPLIED	4	0x41024
+preloc	0x404d8	22	0xb	fib	APPLIED	4	0x20304
+preloc	0x404dc	22	0x1	prctl	APPLIED	4	0x41000
+preloc	0x404e0	22	0x2	syscall	APPLIED	4	0x41004
+preloc	0x404e4	22	0x3	ptrace	APPLIED	4	0x41008
+preloc	0x404e8	22	0x4	scanf	APPLIED	4	0x4100c
+preloc	0x404ec	22	0x5	malloc	APPLIED	4	0x41010
+preloc	0x404f0	22	0x6	free	APPLIED	4	0x41014
+preloc	0x404f4	22	0x7	setvbuf	APPLIED	4	0x41018
+preloc	0x404f8	22	0x8	write	APPLIED	4	0x4101c
+preloc	0x404fc	22	0x9	getenv	APPLIED	4	0x41020
+elf_image_base	0x0
+elf_entry	0x1033c
+phdr	0	6	4	0x34	0x34	0x120	0x120
+phdr	1	1	4	0x0	0x0	0x304	0x304
+phdr	2	1	5	0x304	0x10304	0x15c	0x15c
+phdr	3	1	6	0x460	0x20460	0x6c	0xba0
+phdr	4	1	6	0x4cc	0x304cc	0x34	0x34
+phdr	5	2	6	0x460	0x20460	0x68	0x68
+phdr	6	1685382482	4	0x460	0x20460	0x6c	0xba0
+phdr	7	1685382481	6	0x0	0x0	0x0	0x0
+phdr	8	1879048193	4	0x29c	0x29c	0x18	0x18
+section	0	SECTION0	0	-	--	0x0	0x0	0x0	-
+section	1	.dynsym	11	alloc	--	0x154	0x154	0xd0	1
+section	2	.gnu.hash	1879048182	alloc	--	0x224	0x224	0x20	1
+section	3	.dynstr	3	alloc	--	0x244	0x244	0x4f	1
+section	4	.rel.dyn	9	alloc	--	0x294	0x294	0x8	1
+section	5	.ARM.exidx	1879048193	alloc	--	0x29c	0x29c	0x18	1
+section	6	.rel.plt	9	alloc	--	0x2b4	0x2b4	0x50	1
+section	7	.text	1	alloc	-x	0x10304	0x304	0x98	2
+section	8	.plt	1	alloc	-x	0x103a0	0x3a0	0xc0	2
+section	9	.dynamic	6	alloc	w-	0x20460	0x460	0x68	3
+section	10	.got	1	alloc	w-	0x204c8	0x4c8	0x4	3
+section	11	.relro_padding	8	alloc	w-	0x204cc	0x4cc	0xb34	3
+section	12	.got.plt	1	alloc	w-	0x304cc	0x4cc	0x34	4
+section	13	.comment	1	-	--	0x0	0x500	0xcf	-
+section	14	.ARM.attributes	1879048195	-	--	0x0	0x5cf	0x42	-
+section	15	.symtab	2	-	--	0x0	0x614	0x270	-
+section	16	.shstrtab	3	-	--	0x0	0x884	0x9c	-
+section	17	.strtab	3	-	--	0x0	0x920	0xaa	-
+esym	0	0		0x0	0x0	0	0	0	-
+esym	0	1	prctl	0x0	0x0	0	1	0	external
+esym	0	2	syscall	0x0	0x0	0	1	0	external
+esym	0	3	ptrace	0x0	0x0	0	1	0	external
+esym	0	4	scanf	0x0	0x0	0	1	0	external
+esym	0	5	malloc	0x0	0x0	0	1	0	external
+esym	0	6	free	0x0	0x0	0	1	0	external
+esym	0	7	setvbuf	0x0	0x0	0	1	0	external
+esym	0	8	write	0x0	0x0	0	1	0	external
+esym	0	9	getenv	0x0	0x0	0	1	0	external
+esym	0	10	g_data	0x0	0x0	0	1	0	external
+esym	0	11	fib	0x10304	0x38	2	1	7	-
+esym	0	12	_start	0x1033c	0x60	2	1	7	-
+esym	1	0		0x0	0x0	0	0	0	-
+esym	1	1	dyn_src.c	0x0	0x0	4	0	65521	-
+esym	1	2	$a	0x10304	0x0	0	0	7	-
+esym	1	3	$d	0x10398	0x0	0	0	7	-
+esym	1	4	$a	0x103a0	0x0	0	0	8	-
+esym	1	5	$d	0x103b0	0x0	0	0	8	-
+esym	1	6	$a	0x103c0	0x0	0	0	8	-
+esym	1	7	$d	0x103cc	0x0	0	0	8	-
+esym	1	8	$a	0x103d0	0x0	0	0	8	-
+esym	1	9	$d	0x103dc	0x0	0	0	8	-
+esym	1	10	$a	0x103e0	0x0	0	0	8	-
+esym	1	11	$d	0x103ec	0x0	0	0	8	-
+esym	1	12	$a	0x103f0	0x0	0	0	8	-
+esym	1	13	$d	0x103fc	0x0	0	0	8	-
+esym	1	14	$a	0x10400	0x0	0	0	8	-
+esym	1	15	$d	0x1040c	0x0	0	0	8	-
+esym	1	16	$a	0x10410	0x0	0	0	8	-
+esym	1	17	$d	0x1041c	0x0	0	0	8	-
+esym	1	18	$a	0x10420	0x0	0	0	8	-
+esym	1	19	$d	0x1042c	0x0	0	0	8	-
+esym	1	20	$a	0x10430	0x0	0	0	8	-
+esym	1	21	$d	0x1043c	0x0	0	0	8	-
+esym	1	22	$a	0x10440	0x0	0	0	8	-
+esym	1	23	$d	0x1044c	0x0	0	0	8	-
+esym	1	24	$a	0x10450	0x0	0	0	8	-
+esym	1	25	$d	0x1045c	0x0	0	0	8	-
+esym	1	26	_DYNAMIC	0x20460	0x0	0	0	9	-
+esym	1	27	fib	0x10304	0x38	2	1	7	-
+esym	1	28	_start	0x1033c	0x60	2	1	7	-
+esym	1	29	prctl	0x0	0x0	0	1	0	external
+esym	1	30	syscall	0x0	0x0	0	1	0	external
+esym	1	31	ptrace	0x0	0x0	0	1	0	external
+esym	1	32	scanf	0x0	0x0	0	1	0	external
+esym	1	33	malloc	0x0	0x0	0	1	0	external
+esym	1	34	free	0x0	0x0	0	1	0	external
+esym	1	35	setvbuf	0x0	0x0	0	1	0	external
+esym	1	36	write	0x0	0x0	0	1	0	external
+esym	1	37	getenv	0x0	0x0	0	1	0	external
+esym	1	38	g_data	0x0	0x0	0	1	0	external
+ereloc	0x204c8	21	0xa	implicit
+ereloc	0x304d8	22	0xb	implicit
+ereloc	0x304dc	22	0x1	implicit
+ereloc	0x304e0	22	0x2	implicit
+ereloc	0x304e4	22	0x3	implicit
+ereloc	0x304e8	22	0x4	implicit
+ereloc	0x304ec	22	0x5	implicit
+ereloc	0x304f0	22	0x6	implicit
+ereloc	0x304f4	22	0x7	implicit
+ereloc	0x304f8	22	0x8	implicit
+ereloc	0x304fc	22	0x9	implicit
+end
