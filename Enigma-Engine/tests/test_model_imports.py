@@ -64,17 +64,19 @@ def in_block(blocks, name, address):
 
 def check_external_location(g, e, shift, wrong):
     """An external function has no body; its name, library and flags are the external record's."""
+    ghidra = {f["entry"]: f for f in g["functions"] if f["entry"].startswith("external ")}
     enigma = {f["entry"]: f for f in e["functions"] if f["entry"].startswith("external ")}
-    for gf in g["functions"]:
-        if not gf["entry"].startswith("external "):
-            continue
-        ef = enigma.get(gf["entry"])
+    for key in sorted(set(ghidra) | set(enigma)):
+        gf, ef = ghidra.get(key), enigma.get(key)
         if ef is None:
-            wrong.append(f"{gf['entry']}: no external function record in Enigma")
+            wrong.append(f"{key}: no external function record in Enigma")
+            continue
+        if gf is None:
+            wrong.append(f"{key}: Enigma has an external function record Ghidra does not ({ef['name']})")
             continue
         for field in FIELDS:
             if gf.get(field) != ef.get(field):
-                wrong.append(f"{gf['entry']}: {field} Ghidra {gf.get(field)!r}, Enigma {ef.get(field)!r}")
+                wrong.append(f"{key}: {field} Ghidra {gf.get(field)!r}, Enigma {ef.get(field)!r}")
 
 
 def block_functions(d):
@@ -118,27 +120,39 @@ def check_external_block(g, e, shift, wrong):
                 wrong.append(f"EXTERNAL+{off:#x}: {field} Ghidra {x.get(field)!r}, Enigma {y.get(field)!r}")
 
 
+def is_import_stub(f, block, block_base, block_end):
+    """A function of memory (not the EXTERNAL-block thunk) whose thunk target is an imported function."""
+    if not f["thunk"] or f["external"]:
+        return False
+    entry = hexint(f["entry"])
+    if entry is None or (block_base is not None and block_base <= entry <= block_end):
+        return False
+    target = f["thunked"]
+    if target.startswith("external "):
+        return True
+    return block_base is not None and hexint(target) is not None and block_base <= hexint(target) <= block_end
+
+
 def check_plt_stub(g, e, shift, wrong):
     """The PLT stub of an import thunks to its EXTERNAL-block function (or to its external function)."""
     enigma = {f["entry"]: f for f in e["functions"]}
     gb, gf = block_functions(g)
     eb, _ = block_functions(e)
     gbase = hexint(gb["start"]) if gb else None
+    gend = hexint(gb["end"]) if gb else None
     ebase = hexint(eb["start"]) if eb else None
+    eend = hexint(eb["end"]) if eb else None
+    seen = set()
     for gf_ in g["functions"]:
-        if not gf_["thunk"] or gf_["external"]:
-            continue
-        if gbase is not None and gbase <= (hexint(gf_["entry"]) or -1) <= hexint(gb["end"]):
+        if gbase is not None and gbase <= (hexint(gf_["entry"]) or -1) <= gend:
             continue  # the function in the EXTERNAL block itself, checked by external-block
+        if not is_import_stub(gf_, gb, gbase, gend):
+            continue
         target = gf_["thunked"]
-        if target.startswith("external "):
-            pass
-        elif gbase is not None and hexint(target) is not None and gbase <= hexint(target) <= hexint(gb["end"]):
-            pass
-        else:
-            continue  # a thunk to code, not an import
         gf_ = dict(gf_)
-        en = enigma.get(shift_addr(gf_["entry"], shift))
+        key = shift_addr(gf_["entry"], shift)
+        seen.add(key)
+        en = enigma.get(key)
         name = gf_["entry"] + f" ({gf_['name']})"
         if en is None:
             wrong.append(f"{name}: no PLT stub function in Enigma")
@@ -161,6 +175,13 @@ def check_plt_stub(g, e, shift, wrong):
             want = f"{ebase + (hexint(target) - gbase):x}"
         if en["thunked"] != want:
             wrong.append(f"{name}: thunked Ghidra {target!r}, Enigma {en['thunked']!r}, want {want!r}")
+    for ef in e["functions"]:
+        if not is_import_stub(ef, eb, ebase, eend):
+            continue
+        if ef["entry"] in seen:
+            continue
+        # An extra Enigma stub need not be in the Ghidra dump; without the union it was invisible.
+        wrong.append(f"{ef['entry']} ({ef['name']}): Enigma has a PLT stub function Ghidra does not")
 
 
 def main():
