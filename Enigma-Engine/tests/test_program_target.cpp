@@ -14,6 +14,7 @@
 #include <ghidra/storage/SnapshotWriter.h>
 
 #include <iostream>
+#include <memory>
 #include <set>
 #include <string>
 
@@ -34,9 +35,8 @@ static void testTarget(const std::string& name, const Program& program, bool big
 
 /// The functions one() to four() that the table in the data of tests/corpus/pointers refers to
 static void testTable(const std::string& name, ProgramDB& program, GenericAddressSpace& ram, uint64_t table,
-                      const std::set<int64_t>& functions) {
+                      const std::set<int64_t>& functions, PointerDataType& functionPointer) {
     const int size = program.getDefaultPointerSize();
-    PointerDataType functionPointer(&IntegerDataType::dataType());
     AddressSet entries;
     std::set<int64_t> read, referenced;
     for (int i = 0; i < 4; ++i) {
@@ -68,7 +68,12 @@ static void testFile(const std::string& file, bool bigEndian, int pointerSize, u
         return;
     }
     testTarget(file, program, bigEndian, pointerSize);
-    if (table) testTable(file, program, ram, table, functions);
+    // The listing keeps the pointer to the type, so the type must outlive the snapshot below
+    std::unique_ptr<PointerDataType> functionPointer;
+    if (table) {
+        functionPointer = std::make_unique<PointerDataType>(&IntegerDataType::dataType());
+        testTable(file, program, ram, table, functions, *functionPointer);
+    }
 
     const auto snapshot = storage::SnapshotWriter::serialize(program);
     testTarget(file + " from a snapshot", *storage::SnapshotReader::deserialize(snapshot.data(), snapshot.size()),
