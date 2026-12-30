@@ -415,7 +415,12 @@ ghidra_decompiler::Datatype* AnalysisBridge::usedDataType(ghidra_decompiler::Arc
     ghidra_decompiler::Datatype* undefined = types->getBase(1, ghidra_decompiler::TYPE_UNKNOWN, "undefined");
     if (holdsPointer(arch, program, at))
         return types->getTypePointer(types->getSizeOfPointer(), undefined, arch.getDefaultDataSpace()->getWordSize());
-    return size ? types->getBase(size, ghidra_decompiler::TYPE_UNKNOWN) : undefined;
+    // Ghidra can lay out data across blocks, but not into a gap between them.
+    if (!size) return undefined;
+    for (int i = 0; i < size; ++i)
+        if (!program.getMemory()->getBlock(at.add(i))) return undefined;
+    return size == 1 ? types->getBase(1, ghidra_decompiler::TYPE_UNKNOWN, "undefined1")
+                     : types->getBase(size, ghidra_decompiler::TYPE_UNKNOWN);
 }
 
 void AnalysisBridge::bridgeData() {

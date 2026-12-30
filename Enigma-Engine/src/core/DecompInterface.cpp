@@ -193,9 +193,8 @@ static bool declareUsedData(ghidra_decompiler::Architecture& arch, ghidra_decomp
         const MemoryBlock* block = program.getMemory()->getBlock(Address(ram, static_cast<int64_t>(offset)));
         if (block && block->isExecute()) continue;
         const dec::Address at(arch.getDefaultDataSpace(), offset);
-        // Nothing can be laid out in memory the file does not have: there Ghidra only has a name.
         dec::Datatype* type = block ? AnalysisBridge::usedDataType(arch, program, Address(ram, static_cast<int64_t>(offset)), first.second)
-                                    : arch.types->getBase(1, dec::TYPE_UNKNOWN, "undefined");
+                                    : nullptr;
         dec::SymbolEntry* entry = global->queryContainer(at, 1, dec::Address());
         if (entry && entry->getAddr() == at && !entry->getSymbol()->isNameLocked()) {
             clearOnce(); // the decompiler made this symbol itself, a moment ago: uRam...
@@ -205,7 +204,7 @@ static bool declareUsedData(ghidra_decompiler::Architecture& arch, ghidra_decomp
         if (entry) {
             dec::Symbol* symbol = entry->getSymbol();
             if (!block || !(entry->getAddr() == at) || symbol->getType()->getSize() != 1 ||
-                symbol->getType()->getMetatype() != dec::TYPE_UNKNOWN || type->getSize() == 1)
+                symbol->getType()->getMetatype() != dec::TYPE_UNKNOWN || type == symbol->getType())
                 continue;
             clearOnce();
             symbol->getScope()->retypeSymbol(symbol, type);
@@ -213,8 +212,10 @@ static bool declareUsedData(ghidra_decompiler::Architecture& arch, ghidra_decomp
             clearOnce();
             std::ostringstream name;
             name << "DAT_" << std::hex << std::setw(8) << std::setfill('0') << offset;
-            dec::SymbolEntry* added = global->addSymbol(name.str(), type, at, dec::Address());
-            global->setAttribute(added->getSymbol(), dec::Varnode::namelock | dec::Varnode::typelock);
+            // Nothing can be laid out in memory the file does not have: there Ghidra only has a label.
+            dec::Symbol* added = type ? global->addSymbol(name.str(), type, at, dec::Address())->getSymbol()
+                                      : global->addCodeLabel(at, name.str());
+            global->setAttribute(added, dec::Varnode::namelock | dec::Varnode::typelock);
         }
     }
     return changed;
