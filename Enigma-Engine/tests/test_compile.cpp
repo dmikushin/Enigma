@@ -2660,7 +2660,7 @@ int main() {
 
         // DefaultMemory (new scope to avoid name collision)
         ghidra::GenericAddressSpace w39MemSpace("w39ram", 32, ghidra::AddressSpace::TYPE_RAM, 0);
-        ghidra::DefaultMemory w39Memory;
+        ghidra::DefaultMemory w39Memory(true);
         ghidra::MemoryBlock* w39Block = w39Memory.createInitializedBlock(".text", ghidra::Address(&w39MemSpace, 0x1000), 0x100, 0, false);
         TEST("MemBlock.name", w39Block->getName() == ".text");
         TEST("MemBlock.start", w39Block->getStart().getOffset() == 0x1000);
