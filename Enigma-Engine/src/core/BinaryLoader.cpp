@@ -215,6 +215,13 @@ public:
             if (s.isAllocated) move(s.virtualAddress);
         for (auto& s : symbols_)
             if (s.elfSymbolType != 6) move(s.address); // STT_TLS is an offset
+        std::unordered_map<uint64_t, std::string> names;
+        for (auto& n : elfPrimaryNames_) {
+            uint64_t at = n.first;
+            move(at);
+            names.emplace(at, std::move(n.second));
+        }
+        elfPrimaryNames_.swap(names);
         for (auto& i : imports_)
             if (i.address != 0) move(i.address);
         if (entryPoint_ != 0) move(entryPoint_);
@@ -590,50 +597,16 @@ public:
         }
         if (formatName_ == "ELF") populateELFSegmentRest(mem, ramSpace, fileBudget);
 
-        for (const auto& sym : symbols_) {
-            if (sym.isFunction && sym.address > 0) {
-                Address entryAddr(ramSpace, static_cast<int64_t>(sym.address));
-                uint64_t bodyEnd = sym.size > 0 ? sym.address + sym.size - 1 : sym.address;
-                Address endAddr(ramSpace, static_cast<int64_t>(bodyEnd));
-                // st_size is untrusted: an extent that leaves the block, or runs
-                // into another function, is replaced by the entry alone. An entry
-                // inside another function (also an alias of it) gets no function.
-                MemoryBlock* block = mem->getBlock(entryAddr);
-                if (!block || endAddr < entryAddr || !block->contains(endAddr)) endAddr = entryAddr;
-                const std::string name = symbolName(sym.name);
-                if (!funcMgr->createFunction(name, nullptr, entryAddr, AddressSet(entryAddr, endAddr),
-                                             SourceType::IMPORTED))
-                    funcMgr->createFunction(name, nullptr, entryAddr, AddressSet(entryAddr, entryAddr),
-                                            SourceType::IMPORTED);
-                // GP-6766: STO_MIPS16 functions decode with 16-bit tables
-                // (SLEIGH MIPS16e via ISA_MODE context; native Capstone
-                // decodes them as microMIPS - lengths plausible, names differ).
-                // st_size may be 0 (hand-written asm); still record a minimal
-                // 2-byte range so at least the entry decodes correctly.
-                if (sym.isMips16) {
-                    uint64_t rangeEnd = sym.size > 0 ? sym.address + sym.size
-                                                     : sym.address + 2;
-                    program->addMips16Range(sym.address, rangeEnd);
-                }
-            }
-        }
+        // The functions first: a label may be another name of one.
+        for (const auto& sym : symbols_)
+            if (sym.isFunction && sym.address > 0) populateFunction(program, mem, ramSpace, sym);
 
         // Defined non-function symbols become labels at their mapped address.
+        if (formatName_ == "ELF") populateELFLabels(program, mem, ramSpace);
         for (const auto& sym : symbols_) {
-            if (sym.isFunction || sym.address == 0) continue;
+            if (formatName_ != "COFF" || sym.isFunction || sym.address == 0) continue;
             Address symAddr(ramSpace, static_cast<int64_t>(sym.address));
-            const MemoryBlock* symBlock = mem->getBlock(symAddr);
-            if (!symBlock) continue;
-            if (formatName_ == "COFF") {
-                symTable->createLabel(symAddr, symbolName(sym.name), SourceType::IMPORTED);
-            } else if (formatName_ == "ELF" && sym.elfSymbolType == 1 && !sym.name.empty()) {  // STT_OBJECT
-                Symbol* object = symTable->createLabel(symAddr, symbolName(sym.name), SourceType::IMPORTED);
-                if (object) object->setSymbolType(SymbolType::GLOBAL_VARIABLE);
-            } else if (formatName_ == "ELF" && sym.elfSymbolType == 0 && !sym.isExternal &&  // STT_NOTYPE
-                       !sym.name.empty() && sym.name[0] != '$' && symBlock->isExecute() &&  // $a, $d: ARM's mapping symbols
-                       !program->getFunctionManager()->getFunctionAt(symAddr)) {
-                symTable->createLabel(symAddr, symbolName(sym.name), SourceType::IMPORTED);
-            }
+            if (mem->getBlock(symAddr)) symTable->createLabel(symAddr, symbolName(sym.name), SourceType::IMPORTED);
         }
 
         for (const auto& imp : imports_) {
@@ -775,6 +748,82 @@ public:
     }
 
 private:
+    void populateFunction(ProgramDB* program, DefaultMemory* mem, AddressSpace* ramSpace, const SymbolInfo& sym) {
+        FunctionManager* funcMgr = program->getFunctionManager();
+        Address entryAddr(ramSpace, static_cast<int64_t>(sym.address));
+        uint64_t bodyEnd = sym.size > 0 ? sym.address + sym.size - 1 : sym.address;
+        Address endAddr(ramSpace, static_cast<int64_t>(bodyEnd));
+        // st_size is untrusted: an extent that leaves the block, or runs
+        // into another function, is replaced by the entry alone. An entry
+        // inside another function (also an alias of it) gets no function.
+        MemoryBlock* block = mem->getBlock(entryAddr);
+        if (!block || endAddr < entryAddr || !block->contains(endAddr)) endAddr = entryAddr;
+        const auto primary = elfPrimaryNames_.find(sym.address);
+        const std::string name = symbolName(primary == elfPrimaryNames_.end() ? sym.name : primary->second);
+        if (!funcMgr->createFunction(name, nullptr, entryAddr, AddressSet(entryAddr, endAddr),
+                                     SourceType::IMPORTED))
+            funcMgr->createFunction(name, nullptr, entryAddr, AddressSet(entryAddr, entryAddr),
+                                    SourceType::IMPORTED);
+        // GP-6766: STO_MIPS16 functions decode with 16-bit tables
+        // (SLEIGH MIPS16e via ISA_MODE context; native Capstone
+        // decodes them as microMIPS - lengths plausible, names differ).
+        // st_size may be 0 (hand-written asm); still record a minimal
+        // 2-byte range so at least the entry decodes correctly.
+        if (sym.isMips16) {
+            uint64_t rangeEnd = sym.size > 0 ? sym.address + sym.size
+                                             : sym.address + 2;
+            program->addMips16Range(sym.address, rangeEnd);
+        }
+    }
+
+    // Every symbol that does not name its function is a label. The one that Ghidra prefers comes first,
+    // which makes it the primary symbol of the address.
+    void populateELFLabels(ProgramDB* program, DefaultMemory* mem, AddressSpace* ramSpace) {
+        SymbolTable* symbols = program->getSymbolTable();
+        for (const bool primary : {true, false})
+            for (const auto& sym : symbols_) {
+                const auto preferred = elfPrimaryNames_.find(sym.address);
+                if (preferred == elfPrimaryNames_.end() || (preferred->second == sym.name) != primary) continue;
+                const Address at(ramSpace, static_cast<int64_t>(sym.address));
+                const MemoryBlock* block = mem->getBlock(at);
+                const Function* function = program->getFunctionManager()->getFunctionAt(at);
+                if (!block || (primary && function)) continue;
+                if (sym.elfSymbolType == 0 &&  // STT_NOTYPE
+                    (sym.isExternal || sym.name[0] == '$' || !block->isExecute() || function)) // $a, $d: ARM's mapping symbols
+                    continue;
+                Symbol* label = symbols->createLabel(at, symbolName(sym.name), SourceType::IMPORTED);
+                if (sym.elfSymbolType == 1) label->setSymbolType(SymbolType::GLOBAL_VARIABLE); // STT_OBJECT
+                if (function) label->setPrimary(false);
+            }
+    }
+
+    // Which symbol names an address, as ElfProgramBuilder of Ghidra 12.1.2 decides (evaluateElfSymbol,
+    // checkPrimary): the last function, variable or sized symbol of the tables, except that a name with a
+    // version or a leading $ displaces none, and one that begins with no letter none that begins with one.
+    // Then .symtab and .dynsym may both have a symbol; keep one.
+    void chooseELFSymbols() {
+        auto letter = [](const std::string& name) {
+            const auto c = static_cast<unsigned char>(name[0]);
+            return std::isalpha(c) || c >= 0x80;
+        };
+        std::unordered_set<std::string> seen;
+        std::vector<SymbolInfo> kept;
+        for (auto& sym : symbols_) {
+            if (sym.elfSymbolType == 3 || sym.elfSymbolType == 4 || sym.elfSymbolType == 6) { // section, file, TLS
+                kept.push_back(std::move(sym));
+                continue;
+            }
+            const auto at = elfPrimaryNames_.emplace(sym.address, sym.name);
+            std::string& present = at.first->second;
+            if (!at.second && (sym.elfSymbolType == 1 || sym.elfSymbolType == 2 || sym.size != 0) &&
+                sym.name.find('@') == std::string::npos && sym.name[0] != '$' &&
+                (letter(sym.name) || !letter(present)))
+                present = sym.name;
+            if (seen.insert(sym.name + "@" + std::to_string(sym.address)).second) kept.push_back(std::move(sym));
+        }
+        symbols_.swap(kept);
+    }
+
     // Create a block. What PT_GNU_RELRO covers is read-only once the relocations are applied, so a writable
     // block that it covers in part becomes several. Ghidra leaves zeros without file bytes writable.
     void createELFBlock(DefaultMemory* mem, const std::string& name, const Address& start,
@@ -931,6 +980,7 @@ private:
         elfPointers_.clear();
         elfPltHeader_ = 0;
         elfReadOnly_.clear();
+        elfPrimaryNames_.clear();
         elfExternals_.clear();
         elfExternalIndex_.clear();
         elfExternalBase_ = elfExternalSize_ = 0;
@@ -1177,16 +1227,6 @@ private:
         }
 
         parseELFSymbols();
-        // .symtab and .dynsym may both declare the same function; keep one.
-        {
-            std::vector<SymbolInfo> dedup;
-            std::unordered_set<std::string> seen;
-            for (auto& sym : symbols_) {
-                std::string key = sym.name + "@" + std::to_string(sym.address);
-                if (seen.insert(key).second) dedup.push_back(std::move(sym));
-            }
-            symbols_.swap(dedup);
-        }
         parseELFImports();
         parseELFRelocations();
 
@@ -1194,6 +1234,7 @@ private:
         // above find nothing; recover segments + dynamic imports from the
         // PT_DYNAMIC program header instead.
         if (sections_.empty()) parseELFStripped();
+        chooseELFSymbols();
 
         placeELFExternals();
         applyELFRelocations();
@@ -4376,6 +4417,7 @@ private:
     std::vector<std::pair<uint64_t, uint64_t>> elfPointers_;
     uint64_t elfPltHeader_ = 0; // address of PLT0, 0 if unknown
     std::vector<std::pair<uint64_t, uint64_t>> elfReadOnly_; // see findELFReadOnly()
+    std::unordered_map<uint64_t, std::string> elfPrimaryNames_; // by address, see chooseELFSymbols()
     // An undefined symbol of an ELF.
     struct ElfExternal {
         std::string name;
