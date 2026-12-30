@@ -77,6 +77,15 @@ class Pair:
             if space == "ram" and number(a) not in self.eexternal and self.esymbols.get((number(a), name)) != "FUNCTION":
                 self.esymbols[(number(a), name)] = kind
 
+    def functions(self):
+        """The name of every function by address, for Ghidra and for Enigma."""
+        g, e = ({a: name for (a, name), kind in symbols.items() if kind == "FUNCTION"} for symbols in (self.gsymbols, self.esymbols))
+        # Ghidra's demangler, an analysis, makes the mangled function symbol of an address name the function. Enigma's
+        # loader does, because its analyzers look at the name of the function only.
+        for (a, name), kind in self.types.items():
+            if kind == STT_FUNC and name.startswith("_Z") and "@" not in name and a in g and not g[a].startswith("_Z"): g[a] = name
+        return g, e
+
     def memory(self, start, size):
         """Enigma's bytes from start on: None if a part is absent, "uninitialized" if none has bytes."""
         parts, at = [], start
@@ -110,9 +119,11 @@ def main():
         wrong, count = FIELDS[a.field](Pair(a.tool, elf, dump))
         compared += count
         failed += len(wrong)
-        print(f"[{'FAIL' if wrong else 'PASS'}] {Path(dump).name}: {a.field}: {count} compared, {len(wrong)} wrong")
+        print(f"[{'FAIL' if wrong else 'PASS' if count else 'NONE'}] {Path(dump).name}: {a.field}: {count} compared, {len(wrong)} wrong")
         for w in wrong[:20]: print("   ", w)
-    assert compared, "nothing was compared"
+    if not compared:
+        print(f"NOTHING COMPARED: no input has anything for the field {a.field}; this is no pass")
+        sys.exit(3)
     sys.exit(1 if failed else 0)
 
 def differences(ghidra, enigma):
@@ -153,18 +164,24 @@ def undefined(p):
     return wrong, count
 
 def needed(elf):
+    return [name for tag, name in dynamic_table(elf) if tag == 1]
+
+def dynamic_table(elf):
+    """(tag, value) of every entry; the value of DT_NEEDED is the name."""
     wide = elf[4] == 2
     word = lambda at: struct.unpack_from("<Q" if wide else "<I", elf, at)[0]
     shoff, size, step = word(40 if wide else 32), 64 if wide else 40, 8 if wide else 4
     count = struct.unpack_from("<H", elf, 60 if wide else 48)[0]
-    names = []
+    entries = []
     for i in range(count):
         at = shoff + i * size
         if struct.unpack_from("<I", elf, at + 4)[0] != 6: continue
         strings = word(shoff + size * struct.unpack_from("<I", elf, at + (40 if wide else 24))[0] + (24 if wide else 16))
         for d in range(word(at + (24 if wide else 16)), word(at + (24 if wide else 16)) + word(at + (32 if wide else 20)), 2 * step):
-            if word(d) == 1: names.append(elf[strings + word(d + step):].split(b"\0")[0].decode())
-    return names
+            tag, value = word(d), word(d + step)
+            if tag == 0: break
+            entries.append((tag, elf[strings + value:].split(b"\0")[0].decode() if tag == 1 else value))
+    return entries
 
 @field
 def segment_bytes(p):
@@ -198,12 +215,7 @@ def permissions(p):
 @field
 def function_names(p):
     """The name of each function, and every other STT_FUNC symbol as a label."""
-    names = lambda symbols: {a: name for (a, name), kind in symbols.items() if kind == "FUNCTION"}
-    g, e = names(p.gsymbols), names(p.esymbols)
-    # Ghidra's demangler, an analysis, makes the mangled function symbol of an address name the function. Enigma's
-    # loader does, because its analyzers look at the name of the function only.
-    for (a, name), kind in p.types.items():
-        if kind == STT_FUNC and name.startswith("_Z") and "@" not in name and a in g and not g[a].startswith("_Z"): g[a] = name
+    g, e = p.functions()
     wrong, count = differences({a: g[a] for a in g.keys() & e.keys()}, {a: e[a] for a in g.keys() & e.keys()})
     for key, kind in p.types.items():
         if kind != STT_FUNC or key not in p.gsymbols: continue
@@ -213,10 +225,17 @@ def function_names(p):
 
 @field
 def entry_functions(p):
-    """Functions that only the dynamic table names."""
-    ghidra = {key: kind for key, kind in p.gsymbols.items() if kind == "FUNCTION" and key not in p.types
-              and key[1].startswith(("_DT_", "_INIT_", "_FINI_", "_PREINIT_"))}
-    return differences(ghidra, {k: v for k, v in p.esymbols.items() if k in ghidra or k[1].startswith(("_DT_", "_INIT_", "_FINI_", "_PREINIT_"))})
+    """The function at every address the dynamic table names, and every function named after its place there."""
+    size, dynamic = 8 if p.elf[4] == 2 else 4, dict(dynamic_table(p.elf))
+    addresses = {dynamic[tag] + p.shift for tag in (12, 13) if tag in dynamic}                      # DT_INIT, DT_FINI
+    relocated = {number(a): number(w) for a, _, _, _, status, _, w in p.g["preloc"] if status == "APPLIED"}
+    for tag, length in ((25, 27), (26, 28), (32, 33)):                                              # DT_*_ARRAY
+        for at in range(dynamic.get(tag, 0) + p.shift, dynamic.get(tag, 0) + p.shift + dynamic.get(length, 0), size):
+            addresses.add(relocated[at] if at in relocated else p.file_word(at, size))
+    made = lambda name: name.startswith(("_DT_", "_INIT_", "_FINI_", "_PREINIT_"))
+    g, e = p.functions()
+    return differences({a: name for a, name in g.items() if a in addresses or made(name)},
+                       {a: name for a, name in e.items() if a in addresses or made(name)})
 
 @field
 def relocations(p):
