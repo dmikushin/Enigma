@@ -185,6 +185,10 @@ def function_names(p):
     """The name of each function, and every other STT_FUNC symbol as a label."""
     names = lambda symbols: {a: name for (a, name), kind in symbols.items() if kind == "FUNCTION"}
     g, e = names(p.gsymbols), names(p.esymbols)
+    # Ghidra's demangler, an analysis, makes the mangled function symbol of an address name the function. Enigma's
+    # loader does, because its analyzers look at the name of the function only.
+    for (a, name), kind in p.types.items():
+        if kind == STT_FUNC and name.startswith("_Z") and "@" not in name and a in g and not g[a].startswith("_Z"): g[a] = name
     wrong, count = differences({a: g[a] for a in g.keys() & e.keys()}, {a: e[a] for a in g.keys() & e.keys()})
     for key, kind in p.types.items():
         if kind != STT_FUNC or key not in p.gsymbols: continue

@@ -1,24 +1,24 @@
 image_base	0x400000
 language	x86:LE:64:default:gcc
-block	ram	0x400000	0x2e0	segment_2.1	rw-	0x2e0	ec76534bdbbe808e1dc32f5d8f6200d3d66ee498cf44e60f0c0bf12799098a58	0x0	-	block0.bin
+block	ram	0x400000	0x2e0	segment_2.1	rw-	0x2e0	eb9bc09ab52a6f13311af5d28373d62194ecb73357084d6f6731a7c19f80ee24	0x0	-	block0.bin
 block	ram	0x4002e0	0x1c	.interp	r--	0x1c	9097c98ea70f6f3b01d50145eb72bf55ad1f4e9713bccf27bd6405d6254eed00	0x0	-	block1.bin
 block	ram	0x400300	0xb0	.gnu.hash	r--	0xb0	7fc52a2898f2095ae360d38a291200fce889a09789d656b836665d46ea6c3cca	0x0	-	block2.bin
-block	ram	0x4003b0	0x228	.dynsym	r--	0x228	d4ea359bd5e0604587ae324d28ec9335057b3b890a2c9b1bb70e10ba729ff8b9	0x0	-	block3.bin
+block	ram	0x4003b0	0x228	.dynsym	r--	0x228	863d71a5916c8884c637bd171cb3d22356dce6c9bf1fadb0cb57c5bd609d0edd	0x0	-	block3.bin
 block	ram	0x4005d8	0xe1	.dynstr	r--	0xe1	73d1c415eca7f51e0ae5d49fe598dab4bb4bfa9b769b437e78e86820623880c1	0x0	-	block4.bin
 block	ram	0x4006c0	0x48	.rela.dyn	r--	0x48	8a449107d89798caecc6fd13143f74bfa3fd6335772e4934c73d8cc1f327f04e	0x0	-	block5.bin
 block	ram	0x400708	0x48	.rela.plt	r--	0x48	a77cb0ba360bdab69d677cac77874e3c413fdc1f376150cc1fe51a016cf8b0eb	0x0	-	block6.bin
 block	ram	0x401000	0x1	.init	r-x	0x1	ae3f4619b0413d70d3004b9131c3752153074e45725be13b9a148978895e359e	0x0	-	block7.bin
 block	ram	0x401010	0x40	.plt	r-x	0x40	6ecddead300eb819262a733cdc3c444c712a3bb501f7485ae3de3656bb0d27cb	0x0	-	block8.bin
-block	ram	0x401050	0x38	.text	r-x	0x38	bf8e80c4fa3f883d727e4abf1726bf867a3627d8ced9d4ab0e14c8da39eb574b	0x0	-	block9.bin
-block	ram	0x401088	0x50	segment_3.5	r--	0x50	25d2181220146bb28484a241d8d9aa01abd13e38476507ad4018220e5356fceb	0x0	-	block10.bin
+block	ram	0x401050	0x3a	.text	r-x	0x3a	71ae30d68f8bf46887c3913c748cd6a405ec97ec2b58502900f40684cee96ed2	0x0	-	block9.bin
+block	ram	0x40108a	0x50	segment_3.5	r--	0x50	25d2181220146bb28484a241d8d9aa01abd13e38476507ad4018220e5356fceb	0x0	-	block10.bin
 block	ram	0x402000	0xa	.rodata	r--	0xa	c0bc10e58a7fe00c1939ff833c5363f0b80e5ced2dac4ff9ff73969124929637	0x0	-	block11.bin
 block	ram	0x40200a	0x21c	segment_4.2	r--	0x21c	c04fb85f0e3389eb3430674127307efd915cc6e5268e6a719fe4ee18e4c5f35f	0x0	-	block12.bin
 block	ram	0x402226	0x8	.after_holes	r--	0x8	7c9fa136d4413fa6173637e883b6998d32e1d675f88cddff9dcbcf331820f4b8	0x0	-	block13.bin
 block	ram	0x402230	0x30	.note.gnu.property	r--	0x30	47d8d8f4f50fb196d829f856b9e5a5b5f9381a97579ff10cd4f1ecbe0afa21f5	0x0	-	block14.bin
 block	ram	0x403de0	0x8	.tdata	r--	0x8	aae89fc0f03e2959ae4d701a80cc3915918c950b159f6abb6c92c1433b1a8534	0x0	-	block15.bin
-block	ram	0x403de8	0x8	.preinit_array	r--	0x8	3466baa77c009e320ec7d240fc42dcb8151f7c1bb7d4825983b300d23ba06080	0x0	-	block16.bin
-block	ram	0x403df0	0x18	.init_array	r--	0x18	c98d7ae7fcf6467d3f41249493f5f9ec7c79132130c3147e3916b45ae6e229ac	0x0	-	block17.bin
-block	ram	0x403e08	0x8	.fini_array	r--	0x8	3a6678c8fd8311005eef56839630f1d93159cb2331d65ed8f66c3fa3f9fed5fa	0x0	-	block18.bin
+block	ram	0x403de8	0x8	.preinit_array	r--	0x8	0959818915f2ed7597c2a5e574f9af53c78e3635bcf4b10d5fb454e768695296	0x0	-	block16.bin
+block	ram	0x403df0	0x18	.init_array	r--	0x18	af82b5f3e8c61d911e8309d681f4b4f5aea089ca68778679c1ff599bee7ae3d0	0x0	-	block17.bin
+block	ram	0x403e08	0x8	.fini_array	r--	0x8	c3bd601b8afd2d9be839833c56e249c609f694392fd67d9555cd54c8df9ea50b	0x0	-	block18.bin
 block	ram	0x403e10	0x20	.data.rel.ro	r--	0x20	da0b729cacc108a1e04c05efb17fa3586edffbf7da9bb8c3c3b276afe12f0272	0x0	-	block19.bin
 block	ram	0x403e30	0x1b0	.dynamic	r--	0x1b0	517e07d8096a5fdceb3a1480d2a045f9e0b53890b0be1bd9d5878ba7a2b3da28	0x0	-	block20.bin
 block	ram	0x403fe0	0x8	.got	r--	0x8	dac74b8821fe1b257c533f640a10fbb0308fbcf7613a73c2a6959508a8dc825a	0x0	-	block21.bin
@@ -47,11 +47,13 @@ psym	ram	0x401074	typed	FUNCTION	IMPORTED	primary	entry	-
 psym	ram	0x401076	inner_label	LABEL	IMPORTED	primary	-	-
 psym	ram	0x401078	sized_label	LABEL	IMPORTED	-	-	-
 psym	ram	0x401078	under_sized	FUNCTION	IMPORTED	primary	-	-
-psym	ram	0x40107a	_PREINIT_0	FUNCTION	IMPORTED	primary	entry	-
-psym	ram	0x40107c	_INIT_0	FUNCTION	IMPORTED	primary	entry	-
-psym	ram	0x40107e	_INIT_2	FUNCTION	IMPORTED	primary	entry	-
-psym	ram	0x401080	_FINI_0	FUNCTION	IMPORTED	primary	entry	-
-psym	ram	0x401082	take_address	FUNCTION	IMPORTED	primary	entry	-
+psym	ram	0x40107a	sized_over_mangled	FUNCTION	IMPORTED	primary	-	-
+psym	ram	0x40107a	_Z7mangledi	LABEL	IMPORTED	-	-	-
+psym	ram	0x40107c	_PREINIT_0	FUNCTION	IMPORTED	primary	entry	-
+psym	ram	0x40107e	_INIT_0	FUNCTION	IMPORTED	primary	entry	-
+psym	ram	0x401080	_INIT_2	FUNCTION	IMPORTED	primary	entry	-
+psym	ram	0x401082	_FINI_0	FUNCTION	IMPORTED	primary	entry	-
+psym	ram	0x401084	take_address	FUNCTION	IMPORTED	primary	entry	-
 psym	ram	0x403de8	__DT_PREINIT_ARRAY	LABEL	IMPORTED	primary	-	-
 psym	ram	0x403df0	__DT_INIT_ARRAY	LABEL	IMPORTED	primary	-	-
 psym	ram	0x403e08	__DT_FINI_ARRAY	LABEL	IMPORTED	primary	-	-
@@ -84,7 +86,7 @@ elf_entry	0x401050
 phdr	0	6	4	0x40	0x400040	0x2a0	0x2a0
 phdr	1	3	4	0x2e0	0x4002e0	0x1c	0x1c
 phdr	2	1	6	0x0	0x400000	0x750	0x750
-phdr	3	1	5	0x1000	0x401000	0xd8	0xd8
+phdr	3	1	5	0x1000	0x401000	0xda	0xda
 phdr	4	1	4	0x2000	0x402000	0x260	0x260
 phdr	5	1	6	0x2de0	0x403de0	0x250	0x1260
 phdr	6	2	6	0x2e30	0x403e30	0x1b0	0x1b0
@@ -102,7 +104,7 @@ section	5	.rela.dyn	4	alloc	--	0x4006c0	0x6c0	0x48	2
 section	6	.rela.plt	4	alloc	--	0x400708	0x708	0x48	2
 section	7	.init	1	alloc	-x	0x401000	0x1000	0x1	3
 section	8	.plt	1	alloc	-x	0x401010	0x1010	0x40	3
-section	9	.text	1	alloc	-x	0x401050	0x1050	0x38	3
+section	9	.text	1	alloc	-x	0x401050	0x1050	0x3a	3
 section	10	SECTION10	0	-	--	0x0	0x0	0x0	-
 section	11	.rodata	1	alloc	--	0x402000	0x2000	0xa	4
 section	12	SECTION12	0	-	--	0x0	0x0	0x0	-
@@ -121,9 +123,9 @@ section	24	.got	1	alloc	w-	0x403fe0	0x2fe0	0x8	5
 section	25	.got.plt	1	alloc	w-	0x403fe8	0x2fe8	0x30	5
 section	26	.data	1	alloc	w-	0x404018	0x3018	0x18	5
 section	27	.bss	8	alloc	w-	0x404030	0x3030	0x1010	5
-section	28	.symtab	2	-	--	0x0	0x3030	0x330	-
-section	29	.strtab	3	-	--	0x0	0x3360	0x149	-
-section	30	.shstrtab	3	-	--	0x0	0x34a9	0x11a	-
+section	28	.symtab	2	-	--	0x0	0x3030	0x360	-
+section	29	.strtab	3	-	--	0x0	0x3390	0x168	-
+section	30	.shstrtab	3	-	--	0x0	0x34f8	0x11a	-
 esym	0	0		0x0	0x0	0	0	0	-
 esym	0	1	imported_data	0x0	0x0	1	1	0	-
 esym	0	2	imported_call	0x0	0x0	2	1	0	-
@@ -136,7 +138,7 @@ esym	0	8	shared_once	0x404028	0x8	1	-6	26	-
 esym	0	9	object	0x404018	0x10	1	1	26	-
 esym	0	10	_end	0x405040	0x0	0	1	27	-
 esym	0	11	object_alias	0x404018	0x10	1	1	26	-
-esym	0	12	take_address	0x401082	0x6	2	1	9	-
+esym	0	12	take_address	0x401084	0x6	2	1	9	-
 esym	0	13	zz_last	0x401069	0x8	2	1	9	-
 esym	0	14	_edata	0x404030	0x0	0	1	26	-
 esym	0	15	weak_data	0x404018	0x0	0	2	26	-
@@ -148,39 +150,41 @@ esym	0	20	label_at_function	0x401074	0x0	0	1	9	-
 esym	0	21	_under	0x401071	0x3	2	1	9	-
 esym	0	22	typed	0x401074	0x2	2	1	9	-
 esym	1	0		0x0	0x0	0	0	0	-
-esym	1	1	ccMO9ehj.o	0x0	0x0	4	0	65521	-
+esym	1	1	cc76xHAw.o	0x0	0x0	4	0	65521	-
 esym	1	2	zeros	0x404030	0x1000	1	0	27	-
 esym	1	3	sized_label	0x401078	0x2	0	0	9	-
 esym	1	4	inner_label	0x401076	0x0	0	0	9	-
 esym	1	5	under_sized	0x401078	0x0	2	0	9	-
-esym	1	6	tls_value	0x0	0x8	6	0	18	-
-esym	1	7	data_end_label	0x404030	0x0	0	0	26	-
-esym	1	8	bss_label	0x405030	0x0	0	0	27	-
-esym	1	9		0x0	0x0	4	0	65521	-
-esym	1	10	_DYNAMIC	0x403e30	0x0	1	0	23	-
-esym	1	11	_GLOBAL_OFFSET_TABLE_	0x403fe8	0x0	1	0	25	-
-esym	1	12	zz_last	0x401069	0x8	2	1	9	-
-esym	1	13	_under	0x401071	0x3	2	1	9	-
-esym	1	14	weak_data	0x404018	0x0	0	2	26	-
-esym	1	15	imported_data	0x0	0x0	1	1	0	-
-esym	1	16	label_at_function	0x401074	0x0	0	1	9	-
-esym	1	17	letter	0x401071	0x3	2	2	9	-
-esym	1	18	table	0x403e10	0x20	1	1	22	-
-esym	1	19	_start	0x401050	0x19	2	1	9	-
-esym	1	20	address_taken	0x401020	0x0	2	1	0	-
-esym	1	21	__bss_start	0x404030	0x0	0	1	27	-
-esym	1	22	object_alias	0x404018	0x10	1	1	26	-
-esym	1	23	data_start	0x404018	0x0	0	1	26	-
-esym	1	24	object	0x404018	0x10	1	1	26	-
-esym	1	25	shared_once	0x404028	0x8	1	-6	26	-
-esym	1	26	typed	0x401074	0x2	2	1	9	-
-esym	1	27	imported_call	0x0	0x0	2	1	0	-
-esym	1	28	_edata	0x404030	0x0	0	1	26	-
-esym	1	29	no_type	0x0	0x0	0	1	0	external
-esym	1	30	_end	0x405040	0x0	0	1	27	-
-esym	1	31	old_init	0x401000	0x0	0	1	7	-
-esym	1	32	main_fn	0x401069	0x8	2	1	9	-
-esym	1	33	take_address	0x401082	0x6	2	1	9	-
+esym	1	6	_Z7mangledi	0x40107a	0x2	2	0	9	-
+esym	1	7	sized_over_mangled	0x40107a	0x2	0	0	9	-
+esym	1	8	tls_value	0x0	0x8	6	0	18	-
+esym	1	9	data_end_label	0x404030	0x0	0	0	26	-
+esym	1	10	bss_label	0x405030	0x0	0	0	27	-
+esym	1	11		0x0	0x0	4	0	65521	-
+esym	1	12	_DYNAMIC	0x403e30	0x0	1	0	23	-
+esym	1	13	_GLOBAL_OFFSET_TABLE_	0x403fe8	0x0	1	0	25	-
+esym	1	14	zz_last	0x401069	0x8	2	1	9	-
+esym	1	15	_under	0x401071	0x3	2	1	9	-
+esym	1	16	weak_data	0x404018	0x0	0	2	26	-
+esym	1	17	imported_data	0x0	0x0	1	1	0	-
+esym	1	18	label_at_function	0x401074	0x0	0	1	9	-
+esym	1	19	letter	0x401071	0x3	2	2	9	-
+esym	1	20	table	0x403e10	0x20	1	1	22	-
+esym	1	21	_start	0x401050	0x19	2	1	9	-
+esym	1	22	address_taken	0x401020	0x0	2	1	0	-
+esym	1	23	__bss_start	0x404030	0x0	0	1	27	-
+esym	1	24	object_alias	0x404018	0x10	1	1	26	-
+esym	1	25	data_start	0x404018	0x0	0	1	26	-
+esym	1	26	object	0x404018	0x10	1	1	26	-
+esym	1	27	shared_once	0x404028	0x8	1	-6	26	-
+esym	1	28	typed	0x401074	0x2	2	1	9	-
+esym	1	29	imported_call	0x0	0x0	2	1	0	-
+esym	1	30	_edata	0x404030	0x0	0	1	26	-
+esym	1	31	no_type	0x0	0x0	0	1	0	external
+esym	1	32	_end	0x405040	0x0	0	1	27	-
+esym	1	33	old_init	0x401000	0x0	0	1	7	-
+esym	1	34	main_fn	0x401069	0x8	2	1	9	-
+esym	1	35	take_address	0x401084	0x6	2	1	9	-
 ereloc	0x403e20	1	0x2	0x0
 ereloc	0x403e28	1	0x1	0x4
 ereloc	0x403fe0	6	0x1	0x0

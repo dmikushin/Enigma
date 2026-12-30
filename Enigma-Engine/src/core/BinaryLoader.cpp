@@ -862,6 +862,14 @@ private:
             if (seen.insert(sym.name + "@" + std::to_string(sym.address)).second) kept.push_back(std::move(sym));
         }
         symbols_.swap(kept);
+        // Ghidra's demangler analysis then gives a function the name that its mangled symbol states. Enigma
+        // takes the declared types of the parameters from that name, too, and looks at the function only.
+        auto mangled = [](const std::string& name) { return name.compare(0, 2, "_Z") == 0; };
+        for (const auto& sym : symbols_) {
+            if (!sym.isFunction || !mangled(sym.name) || sym.name.find('@') != std::string::npos) continue;
+            std::string& present = elfPrimaryNames_[sym.address];
+            if (!mangled(present)) present = sym.name;
+        }
     }
 
     // Create a block. What PT_GNU_RELRO covers is read-only once the relocations are applied, so a writable

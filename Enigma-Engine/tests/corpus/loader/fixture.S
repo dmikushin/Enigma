@@ -50,6 +50,16 @@ sized_label:
         ret
         .size sized_label, . - sized_label
 
+/* So the second symbol names the function when Ghidra has loaded the file. Its demangler then
+   takes the first one. */
+        .type _Z7mangledi, @function
+_Z7mangledi:
+sized_over_mangled:
+        nop
+        ret
+        .size _Z7mangledi, . - _Z7mangledi
+        .size sized_over_mangled, . - sized_over_mangled
+
 /* Code that only the arrays of the dynamic table name. */
 .Lpre:  nop
         ret
