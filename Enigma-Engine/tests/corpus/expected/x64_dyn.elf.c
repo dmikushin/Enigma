@@ -4,26 +4,27 @@
 void _start(undefined8 param_1,char *param_2,undefined8 param_3,size_t param_4)
 
 {
-  uint uVar1;
+  uint __request;
   int extraout_EDX;
-  char *pcVar2;
-  void *pvVar3;
+  undefined4 extraout_EDX_00;
+  undefined4 extraout_var;
+  char *pcVar1;
   
-  uVar1 = fib(10);
-  prctl(uVar1);
-  syscall(uVar1);
-  pcVar2 = (char *)(ulong)uVar1;
-  ptrace();
-  scanf(pcVar2);
-  malloc((ulong)uVar1);
-  pvVar3 = (void *)(ulong)uVar1;
-  free(pvVar3);
-  setvbuf(pvVar3,param_2,extraout_EDX,param_4);
-  write();
-  getenv();
+  __request = fib(10);
+  prctl(__request);
+  syscall((ulong)__request);
+  pcVar1 = (char *)(ulong)__request;
+  ptrace(__request);
+  scanf(pcVar1);
+  malloc((ulong)__request);
+  pcVar1 = (char *)(ulong)__request;
+  free(pcVar1);
+  setvbuf(pcVar1,param_2,extraout_EDX,param_4);
+  write((int)pcVar1,param_2,CONCAT44(extraout_var,extraout_EDX_00));
+  getenv(pcVar1);
                     /* WARNING: Could not recover jumptable at 0x00001570. Too many branches */
                     /* WARNING: Treating indirect jump as call */
-  (*_prctl)(uVar1 + iRam0000000000012048);
+  (*_prctl)(__request + iRam0000000000012048);
   return;
 }
 
@@ -42,37 +43,43 @@ void fib(void)
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 
-void prctl(void)
+int prctl(int __option,...)
 
 {
+  int iVar1;
+  
                     /* WARNING: Could not recover jumptable at 0x00001570. Too many branches */
                     /* WARNING: Treating indirect jump as call */
-  (*_prctl)();
-  return;
+  iVar1 = (*_prctl)();
+  return iVar1;
 }
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 
-void syscall(void)
+long syscall(long __sysno,...)
 
 {
+  long lVar1;
+  
                     /* WARNING: Could not recover jumptable at 0x00001580. Too many branches */
                     /* WARNING: Treating indirect jump as call */
-  (*_syscall)();
-  return;
+  lVar1 = (*_syscall)();
+  return lVar1;
 }
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 
-void ptrace(void)
+long ptrace(__ptrace_request __request,...)
 
 {
+  long lVar1;
+  
                     /* WARNING: Could not recover jumptable at 0x00001590. Too many branches */
                     /* WARNING: Treating indirect jump as call */
-  (*_ptrace)();
-  return;
+  lVar1 = (*_ptrace)();
+  return lVar1;
 }
 
 
@@ -132,25 +139,29 @@ int setvbuf(void *param_1,char *param_2,int param_3,size_t param_4)
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 
-void write(void)
+ssize_t write(int __fd,void *__buf,size_t __n)
 
 {
+  ssize_t sVar1;
+  
                     /* WARNING: Could not recover jumptable at 0x000015e0. Too many branches */
                     /* WARNING: Treating indirect jump as call */
-  (*_write)();
-  return;
+  sVar1 = (*_write)();
+  return sVar1;
 }
 
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 
-void getenv(void)
+char * getenv(char *__name)
 
 {
+  char *pcVar1;
+  
                     /* WARNING: Could not recover jumptable at 0x000015f0. Too many branches */
                     /* WARNING: Treating indirect jump as call */
-  (*_getenv)();
-  return;
+  pcVar1 = (char *)(*_getenv)();
+  return pcVar1;
 }
 
 

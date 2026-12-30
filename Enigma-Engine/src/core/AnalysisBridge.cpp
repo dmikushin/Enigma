@@ -897,7 +897,13 @@ void AnalysisBridge::setConvention(ghidra_decompiler::Funcdata& fd, const std::s
     // there, and leaves the convention open.
     const bool standard = path.size() == 2 && path[0] == "std";
     bool known = prototype.hasThisPointer() || (path.size() > 1 && !standard) || (!path.empty() && !prototype.isInputLocked());
-    for (int i = 0; !known && !standard && prototype.isInputLocked() && i < prototype.numParams(); ++i)
+    // The analyzer passes over thunks.
+    FunctionManager* functions = program_ ? program_->getFunctionManager() : nullptr;
+    const Function* function = functions
+        ? functions->getFunctionAt(Address(getRamSpace(), static_cast<int64_t>(fd.getAddress().getOffset()))) : nullptr;
+    const bool thunk = function && function->isThunk();
+    if (thunk) known = prototype.hasThisPointer();
+    for (int i = 0; !known && !standard && !thunk && prototype.isInputLocked() && i < prototype.numParams(); ++i)
         known = prototype.getParam(i)->getType()->getMetatype() != ghidra_decompiler::TYPE_UNKNOWN;
     if (!known) {
         static const std::string unknown = "unknown";
@@ -1292,20 +1298,6 @@ void AnalysisBridge::bridgeImportSignatures() {
     // or "CloseHandle_thunk"; strip decorations before TypeDatabase lookup.
     int totalFuncs = 0, typeApplied = 0;
 
-    // Import thunks keep Ghidra-style void(void) signatures; their prototypes
-    // live on the external declarations and call sites instead. Resolve the
-    // program-side thunk set once (mapped addresses) for the skip below.
-    std::unordered_set<uint64_t> thunkAddrs;
-    if (FunctionManager* fm = program_->getFunctionManager()) {
-        FunctionIterator fit = fm->getFunctions(true);
-        while (fit.hasNext()) {
-            Function* func = fit.next();
-            if (func && func->isThunk())
-                thunkAddrs.insert(mapAddress(static_cast<uint64_t>(
-                    func->getEntryPoint().getOffset())));
-        }
-    }
-
     for (ghidra_decompiler::MapIterator it = globalScope->begin();
          it != globalScope->end(); ++it) {
         const ghidra_decompiler::SymbolEntry* entry = *it;
@@ -1326,15 +1318,11 @@ void AnalysisBridge::bridgeImportSignatures() {
         if (funcName.rfind("func_0x", 0) == 0)
             continue;
 
-        // Skip import thunks: like Ghidra they keep void(void) signatures
-        // here; the import prototype applies at call sites instead.
-        if (thunkAddrs.find(static_cast<uint64_t>(fd->getAddress().getOffset())) !=
-            thunkAddrs.end())
-            continue;
-
         // An image function takes the library prototype only if the file itself
         // names it: Ghidra applies its C library archive to every function
         // symbol of that name, but a name that analysis made up proves nothing.
+        // A thunk, such as the PLT entry of an import, has the prototype of the function
+        // behind it: callers call the thunk, and pass nothing if it states no parameters.
         // A declared signature, locked by bridgeFunctionSignatures(), is better
         // than the archive.
         {
