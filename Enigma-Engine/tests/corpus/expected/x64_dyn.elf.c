@@ -1,6 +1,4 @@
 
-/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-
 void _start(undefined8 param_1,char *param_2,undefined8 param_3,size_t param_4)
 
 {
@@ -22,9 +20,7 @@ void _start(undefined8 param_1,char *param_2,undefined8 param_3,size_t param_4)
   setvbuf(pcVar1,param_2,extraout_EDX,param_4);
   write((int)pcVar1,param_2,CONCAT44(extraout_var,extraout_EDX_00));
   getenv(pcVar1);
-                    /* WARNING: Could not recover jumptable at 0x00001570. Too many branches */
-                    /* WARNING: Treating indirect jump as call */
-  (*_prctl)(__request + iRam0000000000012048);
+  prctl(__request + iRam0000000000012048);
   return;
 }
 

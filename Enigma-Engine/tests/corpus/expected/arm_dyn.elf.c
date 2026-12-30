@@ -1,6 +1,4 @@
 
-/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
-
 void _start(void)
 
 {
@@ -26,9 +24,7 @@ void _start(void)
   iVar2 = setvbuf(extraout_r0,extraout_r1_00,extraout_r2,extraout_r3);
   lVar3 = write(iVar2,extraout_r1_01,CONCAT44(extraout_r3_00,extraout_r2_00));
   getenv((char *)lVar3);
-                    /* WARNING: Could not recover jumptable at 0x000103d8. Too many branches */
-                    /* WARNING: Treating indirect jump as call */
-  (*_prctl)(iRam00031024 + (int)pvVar1);
+  prctl(iRam00031024 + (int)pvVar1);
   return;
 }
 
