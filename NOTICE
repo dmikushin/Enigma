@@ -11,38 +11,39 @@ Ghidra ships is reproduced at the end of this file.
 What comes from Ghidra, and how it was modified
 -----------------------------------------------
 
-The lists below come from comparing Enigma commit 70153c82 file by file with
-Ghidra 12.1.3: src/decompiler with the source tag Ghidra_12.1.3_build, sleigh
-with the release ghidra_12.1.3_PUBLIC_20260817.zip. Line ends were ignored in
-src/decompiler and nothing was ignored in sleigh. Git history records later
-changes. Paths are relative to Enigma-Engine/.
+Component paths are relative to Enigma-Engine/.
 
 src/decompiler
     Ghidra/Features/Decompiler/src/decompile/cpp, the C++ decompiler and SLEIGH
-    library. Modifications: the namespace is renamed from ghidra to
-    ghidra_decompiler (doccore.hh, docmain.hh and ruleparse.y do not name it and
-    are unchanged), and these 73 files differ in other ways too:
-      address.hh architecture.cc bfd_arch.cc bitfield.cc bitfield.hh
-      consolemain.cc constseq.cc constseq.hh context.cc context.hh
-      coreaction.cc coreaction.hh cpool.hh database.cc database.hh error.hh
-      filemanage.cc float.cc float.hh flow.cc fspec.cc funcdata.cc
-      funcdata.hh funcdata_varnode.cc ghidra_arch.cc ghidra_arch.hh
-      ghidra_process.cc ifacedecomp.cc ifaceterm.cc inject_sleigh.cc
-      interface.cc jumptable.cc loadimage.cc marshal.cc marshal.hh merge.cc
-      modelrules.cc multiprecision.cc override.cc pcoderaw.cc printc.cc
-      printc.hh printjava.hh printlanguage.cc raw_arch.cc ruleaction.cc
-      semantics.cc semantics.hh sleigh.cc sleigh.hh sleigh_arch.cc
+    library. Enigma was compared file by file with Ghidra 12.1.2, ignoring
+    line endings and Enigma's namespace rename from ghidra to
+    ghidra_decompiler. File names below are relative to src/decompiler.
+    Differing shared files (66):
+      architecture.cc bfd_arch.cc bitfield.cc bitfield.hh consolemain.cc
+      cpool.hh database.cc error.hh filemanage.cc flow.cc fspec.cc
+      funcdata_varnode.cc ghidra_arch.cc ghidra_arch.hh ghidra_process.cc
+      grammar.cc grammar.hh grammar.y ifacedecomp.cc ifaceterm.cc interface.cc
+      jumptable.cc libdecomp.cc loadimage.cc marshal.cc marshal.hh
+      modelrules.cc multiprecision.cc override.cc override.hh pcodeparse.cc
+      pcodeparse.hh pcodeparse.y pcoderaw.cc prettyprint.cc prettyprint.hh
+      printc.cc printc.hh printjava.hh printlanguage.cc raw_arch.cc
+      raw_arch.hh semantics.cc semantics.hh sleigh_arch.cc sleigh_arch.hh
       slgh_compile.cc slgh_compile.hh slghparse.cc slghparse.hh slghparse.y
       slghpatexpress.cc slghpattern.cc slghscan.cc slghscan.l slghsymbol.cc
-      slghsymbol.hh subflow.cc subflow.hh type.cc type.hh unionresolve.cc
-      unionresolve.hh userop.cc variable.cc variable.hh varmap.cc varnode.cc
-    CFormatter.cpp, CFormatter.h and CMakeLists.txt have no counterpart in
-    Ghidra. The parsers grammar.cc, pcodeparse.cc, slghparse.cc, slghparse.hh
-    and xml.cc contain the Bison skeleton, copyright Free Software Foundation,
-    under the exception stated in those files.
+      slghsymbol.hh space.hh translate.cc translate.hh type.hh userop.cc
+      varnode.cc xml.cc xml.hh xml.y
+    Files added by Enigma (3):
+      CFormatter.cpp CFormatter.h CMakeLists.txt
+    Ghidra files not present in Enigma (2):
+      Doxyfile Makefile
+    The parsers grammar.cc, pcodeparse.cc, slghparse.cc, slghparse.hh and xml.cc
+    contain the Bison skeleton, copyright Free Software Foundation, under the
+    exception stated in those files.
 
 sleigh
     Ghidra/Processors/*/data/languages, the processor specifications.
+    The comparison for this section used Enigma commit 70153c82 and the Ghidra
+    12.1.3 release ghidra_12.1.3_PUBLIC_20260817.zip, with no normalization.
     Included are the files with the extensions .cspec, .ldefs, .pspec, .sinc,
     .sla and .slaspec, in one directory per processor (tricore is named TriCore
     here). Modifications: these 7 files differ; the other 654, among them all
