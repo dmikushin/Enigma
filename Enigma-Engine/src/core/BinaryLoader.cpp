@@ -494,6 +494,8 @@ public:
             }
         }
 
+        findELFReadOnly();
+
         // Memory a program may take. Zeros (.bss) and file bytes are counted apart,
         // so that a huge .bss cannot take the place of code. In a sound file no byte
         // is mapped much more than once; the 64 MiB allow for some overlap. What is
@@ -560,7 +562,10 @@ public:
             }
 
             DefaultMemoryBlock* block = nullptr;
-            if (!bytes.empty()) {
+            if (!bytes.empty() && formatName_ == "ELF") {
+                createELFBlock(mem, blockName, startAddr, bytes, section.type != 8, // SHT_NOBITS
+                               section.isReadable, section.isWritable, section.isExecutable);
+            } else if (!bytes.empty()) {
                 block = mem->createInitializedBlock(blockName, startAddr,
                     static_cast<long long>(bytes.size()), false);
                 if (block) {
@@ -770,6 +775,49 @@ public:
     }
 
 private:
+    // Create a block. What PT_GNU_RELRO covers is read-only once the relocations are applied, so a writable
+    // block that it covers in part becomes several. Ghidra leaves zeros without file bytes writable.
+    void createELFBlock(DefaultMemory* mem, const std::string& name, const Address& start,
+                        const std::vector<uint8_t>& bytes, bool fromFile, bool read, bool write, bool execute) const {
+        const uint64_t first = start.getUnsignedOffset(), end = first + bytes.size();
+        for (uint64_t at = first; at < end;) {
+            uint64_t stop = end;
+            bool writable = write;
+            if (write && fromFile) {
+                auto next = std::upper_bound(elfReadOnly_.begin(), elfReadOnly_.end(), at,
+                                             [](uint64_t a, const auto& range) { return a < range.first; });
+                if (next != elfReadOnly_.end()) stop = std::min(stop, next->first);
+                if (next != elfReadOnly_.begin() && at < std::prev(next)->second) {
+                    stop = std::min(stop, std::prev(next)->second);
+                    writable = false;
+                }
+            }
+            const Address from = start.add(static_cast<int64_t>(at - first));
+            auto* block = mem->createInitializedBlock(at == first ? name : name + ".split", from,
+                                                      static_cast<long long>(stop - at), false);
+            block->putBytes(from, bytes.data() + (at - first), static_cast<int>(stop - at));
+            block->setPermissions(read, writable, execute);
+            at = stop;
+        }
+    }
+
+    // The ranges of PT_GNU_RELRO, sorted and without overlaps.
+    void findELFReadOnly() {
+        elfReadOnly_.clear();
+        for (const auto& p : phdrs_)
+            if (p.type == 0x6474E552 && p.memsz != 0)
+                elfReadOnly_.emplace_back(p.vaddr, p.vaddr + std::min(p.memsz, UINT64_MAX - p.vaddr));
+        std::sort(elfReadOnly_.begin(), elfReadOnly_.end());
+        size_t kept = 0;
+        for (const auto& range : elfReadOnly_) {
+            if (kept != 0 && range.first <= elfReadOnly_[kept - 1].second)
+                elfReadOnly_[kept - 1].second = std::max(elfReadOnly_[kept - 1].second, range.second);
+            else
+                elfReadOnly_[kept++] = range;
+        }
+        elfReadOnly_.resize(kept);
+    }
+
     // Map the file bytes of PT_LOAD segments that no section describes, as the process has them. As in
     // Ghidra, such a block is not executable, so that no analyzer takes it for code, and up to 255 zeros
     // are padding between sections.
@@ -807,12 +855,9 @@ private:
                     fileBudget -= size;
                     std::vector<uint8_t> bytes(first, first + static_cast<std::ptrdiff_t>(size));
                     applyELFPointers(at, bytes);
-                    const Address start(ramSpace, static_cast<int64_t>(at));
-                    auto* block = mem->createInitializedBlock(
-                        "segment_" + std::to_string(i) + "." + std::to_string(++part), start,
-                        static_cast<long long>(size), false);
-                    block->putBytes(start, bytes.data(), static_cast<int>(size));
-                    block->setPermissions((p.flags & 4) != 0, (p.flags & 2) != 0, false);
+                    createELFBlock(mem, "segment_" + std::to_string(i) + "." + std::to_string(++part),
+                                   Address(ramSpace, static_cast<int64_t>(at)), bytes, true,
+                                   (p.flags & 4) != 0, (p.flags & 2) != 0, false);
                 }
                 at = stop;
             }
@@ -885,6 +930,7 @@ private:
         elfLoadBias_ = 0;
         elfPointers_.clear();
         elfPltHeader_ = 0;
+        elfReadOnly_.clear();
         elfExternals_.clear();
         elfExternalIndex_.clear();
         elfExternalBase_ = elfExternalSize_ = 0;
@@ -4329,6 +4375,7 @@ private:
     // (address, value) of every pointer the relocations write, by address.
     std::vector<std::pair<uint64_t, uint64_t>> elfPointers_;
     uint64_t elfPltHeader_ = 0; // address of PLT0, 0 if unknown
+    std::vector<std::pair<uint64_t, uint64_t>> elfReadOnly_; // see findELFReadOnly()
     // An undefined symbol of an ELF.
     struct ElfExternal {
         std::string name;
