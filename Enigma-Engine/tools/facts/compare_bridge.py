@@ -17,6 +17,8 @@ Comments are left out, as the drafter removes them from its prompt; --comments c
 Accepted deviation, listed as `accepted` and not counted: DecompileOne.java rewrites the signature of the decompiled function. It
 locks `(void)` where nothing is known, and drops `this`. That loses arguments, so Enigma keeps the parameters open, or known.
 
+Two flow overrides are accepted one by one, in ACCEPTED: there Ghidra's text shows less of the code.
+
 Local variables of the decompiled function are those Ghidra's Stack analyzer sends along.
 
 A mismatch is {input, class, at, ghidra, enigma}. Nothing else is normalized: names, types, storage and flags are compared
@@ -30,6 +32,15 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 VOLATILE, READONLY = 0x4000, 0x2000
+
+
+# (input, class, address): reason. Single cases somebody decided on; others of their kind still count.
+COLD = "accepted: Enigma decompiles the .cold part, Ghidra calls it as a function"
+ACCEPTED = {
+    ("vcs1fe-393dba0", "flow override: only Enigma", 0x393dba0): "accepted: Enigma prints the call, Ghidra an empty thunk",
+    ("vcsnew-4192fc0", "flow override: only Ghidra", 0x419314a): COLD,
+    ("vcsnew-4192fc0", "function: only Ghidra, Enigma has a label", 0x675f233): COLD,
+}
 
 
 def number(text):
@@ -244,6 +255,7 @@ def main():
         name = left.name.removesuffix(".ghidra.xml")
         inputs.append(name)
         for cls, at, x, y in compare(name, left, a.dir / f"{name}.enigma.xml", a.comments):
+            cls = ACCEPTED.get((name, cls, at), cls)
             found[cls].append({"input": name, "class": cls, "at": f"{at:x}" if isinstance(at, int) else at, "ghidra": x, "enigma": y})
     if a.out:
         a.out.write_text("".join(json.dumps(m) + "\n" for c in sorted(found) for m in found[c]))
