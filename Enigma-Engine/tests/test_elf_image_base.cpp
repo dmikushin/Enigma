@@ -148,7 +148,8 @@ static void checkImage(const std::string& n, BinaryLoader& l, uint64_t base) {
     TEST(n + " code at base + 0x388", l.getBytes(base + 0x388, 1) == std::vector<uint8_t>{0xC3});
     TEST(n + " RELATIVE", word(0x2300) == base + 0x388);
     TEST(n + " 64 with addend", word(0x2308) == base + 0x38C);
-    TEST(n + " undefined GLOB_DAT keeps the file contents", word(0x2310) == 0x7777);
+    // No section is a symbol table here, so the loader does not know the undefined symbol.
+    TEST(n + " unknown undefined GLOB_DAT keeps the file contents", word(0x2310) == 0x7777);
     TEST(n + " SHN_ABS does not move", word(0x2318) == 0x1234);
     TEST(n + " JUMP_SLOT of a defined symbol", word(0x2320) == base + 0x388);
     TEST(n + " RELR address", word(0x2328) == base + 0x2300);

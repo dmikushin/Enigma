@@ -1382,9 +1382,11 @@ private:
         const uint16_t shentsize = elf16(is64 ? 58 : 46), shnum = elf16(is64 ? 60 : 48);
         // The fields of section header i at the offsets for ELF64 and ELF32.
         auto header = [&](uint64_t i, uint64_t at64, uint64_t at32) { return word(shoff + i * shentsize + (is64 ? at64 : at32)); };
+        bool found = false;
         for (uint64_t i = 0; shoff != 0 && i < shnum; ++i) {
             const uint32_t type = elf32(shoff + i * shentsize + 4);
             if (type != 4 && type != 9 && type != 19) continue; // SHT_RELA, SHT_REL, SHT_RELR
+            found = true;
             const uint64_t off = header(i, 24, 16), size = header(i, 32, 20);
             if (type == 19) {
                 packed(off, size);
@@ -1397,7 +1399,7 @@ private:
             table(off, size, type == 4, base, symbols != 0 ? header(symbols, 24, 16) : INVALID_FILE_OFFSET,
                   header(strings, 24, 16));
         }
-        if (shoff != 0 && shnum != 0) return;
+        if (found) return;
         auto dyn = readELFDynamic();
         const uint64_t symtab = dyn.count(6) ? phdrVaToFileOffset(dyn[6]) : INVALID_FILE_OFFSET;
         const uint64_t strtab = dyn.count(5) ? phdrVaToFileOffset(dyn[5]) : INVALID_FILE_OFFSET;
@@ -1473,7 +1475,9 @@ private:
     // Compute the pointers that ld.so would write for this load address from
     // the PT_DYNAMIC tables (DT_RELA, DT_REL, DT_RELR, DT_JMPREL). They are
     // kept beside rawData_, which stays the unmodified file, and getBytes()
-    // lays them over it. Slots of undefined symbols keep the file contents.
+    // lays them over it. The word of an undefined symbol holds the address
+    // that stands for it in the EXTERNAL block: what the file has there, zero
+    // or the link-time address of a PLT entry, is not what the program sees.
     void applyELFRelocations() {
         elfPointers_.clear();
         elfPltHeader_ = 0;
@@ -1493,6 +1497,18 @@ private:
 
         auto dyn = readELFDynamic();
         const uint64_t symtab = dyn.count(6) ? fileOffsetOf(dyn[6]) : INVALID_FILE_OFFSET;
+        const uint64_t strtab = dyn.count(5) ? fileOffsetOf(dyn[5]) : INVALID_FILE_OFFSET;
+
+        // The address of an undefined symbol, 0 if it has none.
+        std::unordered_map<uint64_t, uint64_t> known;
+        auto externalOf = [&](uint64_t sym, uint64_t entry) -> uint64_t {
+            const auto at = known.emplace(sym, 0);
+            if (at.second && strtab != INVALID_FILE_OFFSET) {
+                const auto found = elfExternalIndex_.find(readStringAtOffset(strtab + elf32(entry)));
+                if (found != elfExternalIndex_.end()) at.first->second = elfExternals_[found->second].address;
+            }
+            return at.first->second;
+        };
 
         auto table = [&](uint64_t va, uint64_t size, bool rela) {
             const uint64_t off = fileOffsetOf(va);
@@ -1524,8 +1540,13 @@ private:
                 const uint64_t entry = symtab + sym * (is64 ? 24 : 16);
                 if (entry + (is64 ? 24 : 16) > rawData_.size()) continue;
                 const uint16_t shndx = elf16(entry + (is64 ? 6 : 14));
-                if (shndx == 0) continue; // SHN_UNDEF: another module provides it
                 uint64_t value = word(entry + (is64 ? 8 : 4));
+                if (shndx == 0 && (value <= 1 || type == kinds.jumpSlot)) { // SHN_UNDEF: another module provides it
+                    if (const uint64_t external = externalOf(sym, entry)) {
+                        elfPointers_.emplace_back(where + elfLoadBias_, external + (slot ? 0 : addend));
+                    }
+                    continue;
+                }
                 if (shndx != 0xFFF1) value += elfLoadBias_; // SHN_ABS does not move
                 // A slot holds S; in REL form its contents are the lazy-binding
                 // address, not an addend.
