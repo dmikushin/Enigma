@@ -26,6 +26,10 @@ public class ExportCalls extends GhidraScript {
         Iterator<PcodeOpAST> ops = r.getHighFunction().getPcodeOps();
         while (ops.hasNext()) {
             PcodeOpAST op = ops.next();
+            if (op.getOpcode() == PcodeOp.CALLOTHER) {  // printed like a call
+                String name = currentProgram.getLanguage().getUserDefinedOpName((int) op.getInput(0).getOffset());
+                if (name != null) out.append("[calls] op " + name + "\n");
+            }
             if (op.getOpcode() != PcodeOp.CALL && op.getOpcode() != PcodeOp.CALLIND) continue;
             out.append("[calls] " + Long.toHexString(op.getSeqnum().getTarget().getOffset()));
             out.append(op.getOpcode() == PcodeOp.CALL ? " " + Long.toHexString(op.getInput(0).getOffset()) : " -");

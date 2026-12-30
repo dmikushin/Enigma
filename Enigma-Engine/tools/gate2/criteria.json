@@ -1,34 +1,41 @@
 {
- "version": 2,
+ "version": 3,
+ "model": "glimmer:latest",
  "draw": {
-  "per_image": 85,
+  "per_image": 150,
   "switches_per_image": 20,
   "max_size": 11008
  },
  "oracle": {
-  "output_missing_where_ghidra_has_one": 0,
+  "missing_text_or_call_list": 0,
+  "text_list_disagreement": 0,
   "calls_missing_that_ghidra_has": 0,
+  "calls_with_wrong_target_where_ghidra_is_right": 0,
   "calls_below_proven_and_below_ghidra": 0,
-  "share_of_calls_below_proven": 0.05,
+  "share_of_calls_below_proven": 0.07,
   "calls_with_wrong_constant_where_ghidra_is_right": 0,
   "functions_with_more_removed_blocks": 0
  },
  "review": {
   "reviewers": 2,
-  "controls": 30,
-  "similarity_below": 0.7,
+  "controls": 60,
   "share_wrong_only_in_enigma": 0.02,
-  "wrong_only_in_enigma_among_controls": 0
+  "wrong_only_in_enigma_among_controls": 0,
+  "planted_per_image": 3,
+  "planted_found_by_each": 7
  },
  "drafts": {
-  "pairs_per_image": 52,
+  "pairs_per_image": 100,
   "size": [64, 3000],
+  "max_tokens": 8192,
   "judges": 3,
-  "parts": 5,
-  "planted_per_image": 3,
-  "planted_found_by_each_judge": 7,
-  "margin": 0.10,
+  "planted_per_image": 4,
+  "planted_found_by_each": 10,
+  "margin": 0.07,
   "z": 1.645,
-  "kappa": 0.40
- }
+  "kappa": 0.60,
+  "kappa_per_side": 0.50,
+  "least_share_faithful_and_unfaithful": 0.10
+ },
+ "packet_size": 25
 }

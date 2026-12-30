@@ -326,6 +326,10 @@ static void listCalls(const ghidra_decompiler::Funcdata& fd) {
         }
         out << "\n";
     }
+    // Operations of the processor that have no C operator are printed like calls.
+    for (auto it = fd.beginOp(ghidra_decompiler::CPUI_CALLOTHER); it != fd.endOp(ghidra_decompiler::CPUI_CALLOTHER); ++it)
+        if (const auto* op = fd.getArch()->userops.getOp(static_cast<ghidra_decompiler::uint4>((*it)->getIn(0)->getOffset())))
+            out << "[calls] op " << op->getName() << "\n";
     std::cerr << out.str() << "[calls] end\n";
 }
 
