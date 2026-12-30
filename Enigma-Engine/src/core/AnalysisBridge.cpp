@@ -898,10 +898,7 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
             getCodeSpace(), mapAddress(static_cast<uint64_t>(func->getEntryPoint().getOffset()))));
         if (!fd) continue;
         if (!isDeclaredSignature(source) && source != SignatureSource::IMPORT_HEURISTIC) {
-            if (fd->getFuncProto().isInputLocked()) { // from the C library
-                setConvention(*fd, func->getName());
-                continue;
-            }
+            if (fd->getFuncProto().isInputLocked()) continue;
             // Ghidra's client sends the parameters up to one whose storage is unknown, a class by
             // value, and locks none of them. prototypeOf() adds the `this` of listed members.
             if (func->getParameters().empty() && !func->getReturnType() &&
@@ -1191,6 +1188,7 @@ bool AnalysisBridge::applyClibPrototype(ghidra_decompiler::Funcdata* fd, const s
         pieces.firstVarArgSlot = known->variadic ? static_cast<int>(pieces.intypes.size()) : -1;
         if (!pieces.outtype) return false;
         fd->getFuncProto().setPieces(pieces);
+        setConvention(*fd, name); // the archive does not state it
     } catch (const ghidra_decompiler::LowlevelError& e) {
         std::cerr << "AnalysisBridge::applyClibPrototype: the decompiler refused the archive's prototype of "
                   << name << ": " << e.explain << "\n";
