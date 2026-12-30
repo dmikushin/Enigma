@@ -56,8 +56,12 @@ class Pair:
             b = Block(number(start), number(size), name, perm, number(init) != 0, sha)
             if artificial == "artificial": self.external = range(b.start, b.start + b.size)
             else: self.gblocks[b.start] = b
-        # Enigma has the block too. What is in it is compared as `undefined` and `words`.
-        self.eblocks = {k: b for k, b in self.eblocks.items() if k not in self.external}
+        # Enigma has the block too, in a small image further behind it (BinaryLoader::placeELFExternals). An
+        # address in it is compared as the distance from its start, in `undefined` and `words`.
+        block = next((b for b in self.eblocks.values() if b.name == "EXTERNAL"), None)
+        self.eexternal = range(block.start, block.start + block.size) if block else range(0)
+        self.eblocks = {k: b for k, b in self.eblocks.items() if b is not block}
+        self.in_block = lambda external, a: f"EXTERNAL+{a - external.start:#x}" if a in external else hex(a)
         self.relro = [range(number(v) + self.shift, number(v) + self.shift + number(m))
                       for _, kind, _, _, v, _, m in g["phdr"] if number_or(kind) == PT_GNU_RELRO]
         # (address, name) -> type of every defined symbol; the undefined ones by name
@@ -68,7 +72,7 @@ class Pair:
         self.gsymbols = {(number(a), name): kind for space, a, name, kind, *_ in g["psym"] if space == "ram" and number(a) not in self.external}
         self.esymbols = {}
         for space, a, name, kind, *_ in e["psym"]:
-            if space == "ram" and number(a) not in self.external and self.esymbols.get((number(a), name)) != "FUNCTION":
+            if space == "ram" and number(a) not in self.eexternal and self.esymbols.get((number(a), name)) != "FUNCTION":
                 self.esymbols[(number(a), name)] = kind
 
     def memory(self, start, size):
@@ -120,15 +124,15 @@ def differences(ghidra, enigma):
 
 @field
 def undefined(p):
-    """Every undefined symbol: whether it is a function, and its address in the EXTERNAL block; the needed libraries."""
+    """Every undefined symbol: whether it is a function, and its place in the EXTERNAL block; the needed libraries."""
     slots = {name for _, kind, _, name, *_ in p.g["preloc"] if kind in JUMP_SLOTS}
     ghidra = {}
     for space, a, name, kind, _, _, _, thunk in p.g["psym"]:
         if space != "ram" or number(a) not in p.external: continue
         # Ghidra makes the function of an untyped symbol in its analysis, from the PLT entry; Enigma in the loader.
         function = kind == "FUNCTION" or p.undefined[name][0] == STT_NOTYPE and name in slots
-        ghidra[name] = ("function" if function else "label", a)
-    enigma = {name: ("function" if kind == "FUNCTION" else "label", a) for space, a, name, kind, *_ in p.e["psym"] if space == "EXTERNAL"}
+        ghidra[name] = ("function" if function else "label", p.in_block(p.external, number(a)))
+    enigma = {name: ("function" if kind == "FUNCTION" else "label", p.in_block(p.eexternal, number(a))) for space, a, name, kind, *_ in p.e["psym"] if space == "EXTERNAL"}
     # An undefined symbol with a value names a PLT entry; Ghidra has no place for it in the block.
     for name, (_, value) in p.undefined.items():
         if value and name in enigma and name not in ghidra: del enigma[name]
@@ -236,9 +240,11 @@ def words(p):
         if status != "APPLIED": continue
         # Ghidra writes the address of the PLT entry over the slot which that very entry jumps through.
         if name in p.undefined and p.undefined[name][1] and kind in JUMP_SLOTS: word = hex(p.external.stop)
-        ghidra[number(a)] = word
+        ghidra[number(a)] = p.in_block(p.external, number(word)) if number(word) != p.external.stop else "EXTERNAL, last"
         have = p.memory(number(a), int(length))
-        enigma[number(a)] = hex(int.from_bytes(have, "little")) if isinstance(have, bytes) else have
+        enigma[number(a)] = p.in_block(p.eexternal, int.from_bytes(have, "little")) if isinstance(have, bytes) else have
+        if ghidra[number(a)] == "EXTERNAL, last" and isinstance(have, bytes) and \
+           int.from_bytes(have, "little") in range(p.eexternal.start + len(p.external), p.eexternal.stop): enigma[number(a)] = "EXTERNAL, last"
     return differences({**ghidra, **state("g")}, {**enigma, **state("e")})
 
 @field
@@ -268,7 +274,7 @@ def binding(p):
         a = number(value) + (p.shift if section != "65521" and kind != "6" else 0)
         # ElfSymbol.getBind() shifts a signed byte: STB_GNU_UNIQUE reads as -6 and is neither global nor weak for Ghidra.
         bindings[(a, name)].add(int(b) & 15)
-        if int(b) & 15 == STB_GNU_UNIQUE: unique.add(a)
+        if int(b) & 15 == STB_GNU_UNIQUE and kind != "6": unique.add(a)     # the value of a TLS symbol is no address
     entries = {number(r[1]) for r in p.g["psym"] if r[0] == "ram" and r[6] == "entry"}
     have = {number(r[1]) for r in p.e["psym"] if r[0] == "ram" and r[5] == "entry"}
     wrong = [f"{a:#x}: an entry point only for {'Ghidra' if a in entries else 'Enigma'}" for a in sorted(entries ^ (have - (unique - entries)))]

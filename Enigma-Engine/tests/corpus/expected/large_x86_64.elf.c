@@ -459,22 +459,13 @@ void func_0x400260(void)
 }
 
 
+/* WARNING: Removing unreachable block (ram,0x0040387d) */
+/* WARNING: Removing unreachable block (ram,0x00403890) */
+/* WARNING: Removing unreachable block (ram,0x004038a0) */
+
 void func_0x403870(void)
 
 {
-  code *pcVar1;
-  long lVar2;
-  
-  if (pcRam0000000000711fe0 != (code *)0xffffffffffffffff) {
-    lVar2 = 0x711fe0;
-    pcVar1 = pcRam0000000000711fe0;
-    do {
-      (*pcVar1)();
-      pcVar1 = *(code **)(lVar2 + -8);
-      lVar2 = lVar2 + -8;
-    } while (pcVar1 != (code *)0xffffffffffffffff);
-    return;
-  }
   return;
 }
 

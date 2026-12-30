@@ -23,7 +23,7 @@ void _start(undefined8 param_1,char *param_2,undefined8 param_3,size_t param_4)
   getenv();
                     /* WARNING: Could not recover jumptable at 0x00001570. Too many branches */
                     /* WARNING: Treating indirect jump as call */
-  (*_prctl)(uVar1 + *_g_data);
+  (*_prctl)(uVar1 + iRam0000000000012048);
   return;
 }
 

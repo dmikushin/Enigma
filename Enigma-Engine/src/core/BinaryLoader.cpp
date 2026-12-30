@@ -2051,23 +2051,28 @@ private:
         if (it != elfExternalIndex_.end() && elfExternals_[it->second].type == 0) elfExternals_[it->second].type = 2;
     }
 
-    // Give the undefined symbols addresses behind the image, where Ghidra has its EXTERNAL block, in the
-    // order of the symbol tables. They have to differ from every address of the image: the analyzers and
+    // Give the undefined symbols addresses behind the image, where Ghidra has its EXTERNAL block (in an image
+    // of less than 64 KiB, further behind), in the order of the symbol tables. They have to differ from every address of the image: the analyzers and
     // the bridge to the decompiler look at the offset of an address and not at its space.
     void placeELFExternals() {
         elfExternalBase_ = elfExternalSize_ = 0;
         if (elfExternals_.empty()) return;
         const uint64_t top = bitness_ == 32 ? uint64_t{1} << 32 : UINT64_MAX, page = 0x1000, ptr = bitness_ / 8;
+        // JumpTable::sanityCheck() of the decompiler takes an indirect jump with one target for a call only if
+        // the target is more than 0xffff away. Without that distance `jmp *slot` in a small program, whose slot
+        // is read-only and holds such an address, would go on into the block, and the call would be lost.
+        const uint64_t distance = 0x10000;
         uint64_t low = UINT64_MAX, end = 0;
-        auto cover = [&](uint64_t start, uint64_t size) {
+        auto cover = [&](uint64_t start, uint64_t size, bool code) {
             if (size == 0) return;
             low = std::min(low, start);
-            end = std::max(end, start + std::min(size, UINT64_MAX - start));
+            const uint64_t room = UINT64_MAX - start;
+            end = std::max(end, start + std::min(code && size < UINT64_MAX - distance ? size + distance : size, room));
         };
         for (const auto& p : phdrs_)
-            if (p.type == 1) cover(p.vaddr, p.memsz);
+            if (p.type == 1) cover(p.vaddr, p.memsz, false);
         for (const auto& s : sections_)
-            if (s.isAllocated) cover(s.virtualAddress, s.virtualSize);
+            if (s.isAllocated) cover(s.virtualAddress, s.virtualSize, s.isExecutable);
         auto room = [&](const ElfExternal& e) {
             return e.size == 0 || e.size >= INT32_MAX ? ptr : (e.size + ptr - 1) / ptr * ptr;
         };
