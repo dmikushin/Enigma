@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exact comparison of what the decompiler is told about a program: by Ghidra's client, and by Enigma's AnalysisBridge.
 
-    compare_bridge.py DIR [--out MISMATCHES.jsonl] [--examples N] [--class CLASS]
+    compare_bridge.py DIR [--out MISMATCHES.jsonl] [--examples N] [--class CLASS] [--comments]
 
 DIR has ID.ghidra.xml (DumpBridge.java) and ID.enigma.xml (enigma_model_dump --bridge) for each function ID. Both are the
 decompiler's own <save_state>. Ghidra's holds only what its decompiler asked for; Enigma's bridge has to know everything in
@@ -12,6 +12,14 @@ Not compared, because it is not what the decompiler was told: ids; the size of a
 which the decompiler writes itself; the return value of a function where neither side locks it, as Enigma's state is taken
 after decompiling. The encoder leaves out the size of a variable that is as large as its type, so sizes are compared where both
 sides state one. `readonly` of a code label is a property of its address and is compared as `bytes: read-only`.
+
+Comments are left out, as the drafter removes them from its prompt; --comments compares them.
+
+Accepted deviation, listed as `accepted` and not counted: DecompileOne.java rewrites the signature of the decompiled function. It
+locks `(void)` where nothing is known, and drops `this`. That loses arguments, so Enigma keeps the parameters open, or known.
+
+Local variables of the decompiled function are those Ghidra's Stack analyzer sends along; `not asked` has no locals, because after
+decompiling Enigma's state also holds the ones the decompiler made.
 
 A mismatch is {input, class, at, ghidra, enigma}. Nothing else is normalized: names, types, storage and flags are compared
 as they are.
@@ -71,7 +79,7 @@ def flag(element, name):
     return element.get(name) == "true"
 
 
-def facts(state):
+def facts(state, entry, comments=False):
     """{(kind, address): {field: value}} and the scopes {id: path}."""
     db = state.find("db")
     scopes = {}
@@ -100,6 +108,12 @@ def facts(state):
                     if v[0].get("cat") == "0":
                         params.append((number(v[0].get("index", "0")), f"{spell(type_child(v[0]))} {v[0].get('name')}@{place(v.find('addr'))}",
                                        flag(v[0], "typelock"), flag(v[0], "namelock")))
+                    elif at == entry and v[0].tag == "symbol" and v.find("addr") is not None and v.find("addr").get("space") == "stack":
+                        offset = number(v.find("addr").get("offset"))
+                        size = v.find("addr").get("size")
+                        out["local", offset - (1 << 64) if offset >> 63 else offset] = {
+                            "name": v[0].get("name"), "type": spell(type_child(v[0])), "size": number(size) if size else None,
+                            "typelock": flag(v[0], "typelock"), "namelock": flag(v[0], "namelock")}
                 inner = p.find("internallist") if p is not None else None
                 for n, v in enumerate(inner if inner is not None else ()):
                     if v.tag == "param":
@@ -127,7 +141,7 @@ def facts(state):
                     out[kind, number(addr.get("offset"))]["readonly"] = flag(k, "readonly")
     for o in state.findall("flowoverridelist/flow"):
         out["flow override", number(o.findall("addr")[1].get("offset"))] = {"type": o.get("type")}
-    for c in state.findall("commentdb/comment"):
+    for c in state.findall("commentdb/comment") if comments else ():
         if c.get("type").startswith("warning"):
             continue
         text = c.find("text")
@@ -148,9 +162,20 @@ def types_of(state):
     return out
 
 
-def compare(name, left, right):
+def rewritten(x, y):
+    """Whether two prototypes of the decompiled function differ only by what DecompileOne.java did to Ghidra's."""
+    if x["params"] == [] and x["params locked"] and not y["params locked"]:
+        return "accepted: unknown parameters locked as (void)"
+    kept = [p.split(" ")[-1].split("@")[0] for p in y["params"]]
+    if kept[:1] == ["this"] and y["model"] == "__thiscall" and x["model"] != "__thiscall" and len(x["params"]) == len(kept) - 1:
+        return "accepted: `this` dropped"
+    return None
+
+
+def compare(name, left, right, comments=False):
     (gs, groot), (es, _) = state_of(left), state_of(right)
-    (g, _, _, asked), (e, changes, names, _) = facts(gs), facts(es)
+    entry = int(name.rsplit("-", 1)[1], 16)
+    (g, _, _, asked), (e, changes, names, _) = facts(gs, entry, comments), facts(es, entry, comments)
 
     def readonly(at):
         value = 0
@@ -166,7 +191,12 @@ def compare(name, left, right):
             others = [k for k, a in e if a == at]
             yield f"{kind}: only Ghidra" + (f", Enigma has a {others[0]}" if others else ""), at, x, None
             continue
+        reason = rewritten(x, y) if kind == "function" and at == entry else None
+        if reason:
+            yield reason, at, x["params"], y["params"]
         for field in x:
+            if reason and field in ("params", "params locked", "names locked", "model", "modellock"):
+                continue
             if field == "size" and None in (x[field], y[field]):
                 continue
             if field in ("return", "return storage") and not x["return locked"] and not y["return locked"]:
@@ -174,6 +204,8 @@ def compare(name, left, right):
             if x[field] != y[field]:
                 yield f"{kind}: {field}", at, x[field], y[field]
     for key in sorted(set(e) - set(g)):
+        if key[0] == "local":
+            continue
         if key[0] in ("flow override", "comment"):
             yield f"{key[0]}: only Enigma", key[1], None, e[key]
         else:
@@ -202,18 +234,19 @@ def main():
     ap.add_argument("dir", type=Path)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--examples", type=int, default=2)
+    ap.add_argument("--comments", action="store_true")
     ap.add_argument("--class", dest="only", help="print every mismatch of this class")
     a = ap.parse_args()
     found, inputs = collections.defaultdict(list), []
     for left in sorted(a.dir.glob("*.ghidra.xml")):
         name = left.name.removesuffix(".ghidra.xml")
         inputs.append(name)
-        for cls, at, x, y in compare(name, left, a.dir / f"{name}.enigma.xml"):
+        for cls, at, x, y in compare(name, left, a.dir / f"{name}.enigma.xml", a.comments):
             found[cls].append({"input": name, "class": cls, "at": f"{at:x}" if isinstance(at, int) else at, "ghidra": x, "enigma": y})
     if a.out:
         a.out.write_text("".join(json.dumps(m) + "\n" for c in sorted(found) for m in found[c]))
-    print(len(inputs), "functions decompiled; equal:", sum(not any(m["input"] == i and not c.startswith("not asked") for c in found for m in found[c]) for i in inputs))
-    for cls, items in sorted(found.items(), key=lambda i: (i[0].startswith("not asked"), -len(i[1]))):
+    print(len(inputs), "functions decompiled; equal:", sum(not any(m["input"] == i and not c.startswith(("not asked", "accepted")) for c in found for m in found[c]) for i in inputs))
+    for cls, items in sorted(found.items(), key=lambda i: (i[0].startswith(("not asked", "accepted")), -len(i[1]))):
         print(f"{len(items):6} in {len({m['input'] for m in items}):3}  {cls}")
         for m in items if cls == a.only else items[:a.examples]:
             print(f"            {m['input']} {m['at']}: {str(m['ghidra'])[:110]} | {str(m['enigma'])[:110]}")
