@@ -286,24 +286,19 @@ Symbol* SymbolTable::getExternalSymbol(const std::string& name) const {
 }
 
 void SymbolTable::addExternalEntryPoint(Address addr) {
-    externalEntryPoints_.push_back(addr);
+    externalEntryPoints_.insert(addr);
 }
 
 void SymbolTable::removeExternalEntryPoint(Address addr) {
-    externalEntryPoints_.erase(
-        std::remove(externalEntryPoints_.begin(), externalEntryPoints_.end(), addr),
-        externalEntryPoints_.end());
+    externalEntryPoints_.erase(addr);
 }
 
 bool SymbolTable::isExternalEntryPoint(Address addr) const {
-    for (const auto& a : externalEntryPoints_) {
-        if (a == addr) return true;
-    }
-    return false;
+    return externalEntryPoints_.count(addr) != 0;
 }
 
 std::vector<Address> SymbolTable::getExternalEntryPoints() const {
-    return externalEntryPoints_;
+    return {externalEntryPoints_.begin(), externalEntryPoints_.end()};
 }
 
 } // namespace ghidra

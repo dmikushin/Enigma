@@ -8,6 +8,7 @@
  *   block  SPACE START SIZE NAME PERMISSIONS INITIALIZED FILE      FILE in OUTDIR has the bytes, "-" if there are none
  *   psym   SPACE ADDRESS NAME TYPE PRIMARY ENTRY                   functions first, then the symbol table
  *   preloc ADDRESS TYPE SYMBOL-INDEX SYMBOL STATUS LENGTH ADDEND
+ *   symbol NAME ADDRESS BINDING                                    symbols of the file
  *   library NAME
  */
 #include <algorithm>
@@ -140,6 +141,8 @@ int main(int argc, char** argv) {
             << (values.size() < 2 ? "-" : hex(static_cast<uint64_t>(values[1]))) << "\n";
     }
     for (const std::string& name : program.getExternalManager()->getExternalLibraryNames()) out << "library\t" << escaped(name) << "\n";
+    for (const SymbolInfo& s : loader->getSymbols())
+        out << "symbol\t" << escaped(s.name) << "\t" << hex(s.address) << "\t" << static_cast<int>(s.binding) << "\n";
     out << "end\n";
     out.close();
     return out ? 0 : 1;

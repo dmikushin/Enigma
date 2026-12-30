@@ -21,6 +21,7 @@
 #include <ghidra/Symbol.h>
 #include <ghidra/SymbolIterator.h>
 #include <ghidra/SymbolType.h>
+#include <set>
 #include <vector>
 #include <unordered_map>
 #include <string>
@@ -86,7 +87,7 @@ private:
     std::unordered_map<std::string, std::vector<Symbol*>> symbolsByName_;
     std::unordered_map<long, std::unique_ptr<Namespace>> namespaces_;
     std::unique_ptr<Namespace> globalNamespace_;
-    std::vector<Address> externalEntryPoints_;
+    std::set<Address> externalEntryPoints_;
     std::unordered_map<std::string, ContextSymbol*> contextSymbols_;
     long nextID_ = 1;
 };

@@ -226,6 +226,7 @@ public:
         for (auto& i : imports_)
             if (i.address != 0) move(i.address);
         for (auto& r : relocations_) move(r.address);
+        for (auto& e : elfEntries_) move(e);
         if (entryPoint_ != 0) move(entryPoint_);
         imageBase_ = newBase;
         elfImageEnd_ += delta;
@@ -819,6 +820,8 @@ private:
     // which makes it the primary symbol of the address.
     void populateELFLabels(ProgramDB* program, AddressSpace* ramSpace) {
         SymbolTable* symbols = program->getSymbolTable();
+        for (const uint64_t address : elfEntries_)
+            symbols->addExternalEntryPoint(Address(ramSpace, static_cast<int64_t>(address)));
         // ARM and AArch64 toolchains mark the kind of what follows with $a, $t, $x and $d.
         const bool marks = arch_ == "ARM" || arch_ == "AARCH64" || arch_ == "RISCV";
         for (const bool primary : {true, false})
@@ -833,6 +836,8 @@ private:
                 // An address need not be in memory: _end is the first one behind it.
                 const Address at(ramSpace, static_cast<int64_t>(sym.address));
                 const Function* function = program->getFunctionManager()->getFunctionAt(at);
+                // Another file may refer to it: STB_GLOBAL, STB_WEAK, STB_GNU_UNIQUE.
+                if (sym.binding == 1 || sym.binding == 2 || sym.binding == 10) symbols->addExternalEntryPoint(at);
                 if (primary && function) continue;
                 Symbol* label = symbols->createLabel(at, symbolName(sym.name), SourceType::IMPORTED);
                 if (sym.elfSymbolType == 1) label->setSymbolType(SymbolType::GLOBAL_VARIABLE); // STT_OBJECT
@@ -1034,6 +1039,7 @@ private:
         elfPointers_.clear();
         elfPltHeader_ = 0;
         elfReadOnly_.clear();
+        elfEntries_.clear();
         elfRelocated_.clear();
         elfFromSegments_ = false;
         elfPrimaryNames_.clear();
@@ -1446,7 +1452,8 @@ private:
         }
     }
 
-    // The functions that only the dynamic table names, with the names Ghidra gives them. Their addresses
+    // The addresses at which the system enters the program. A function that only the dynamic table names
+    // gets the name Ghidra gives it. The addresses
     // are in the arrays once the relocations are applied, or from the start if the file is linked at a
     // fixed address.
     void addELFEntryFunctions() {
@@ -1462,8 +1469,9 @@ private:
             }
         auto add = [&](const std::string& name, uint64_t address) {
             auto section = code.upper_bound(address);
-            if (section == code.begin() || address >= std::prev(section)->second ||
-                !functions.insert(address).second) return;
+            if (section == code.begin() || address >= std::prev(section)->second) return;
+            elfEntries_.push_back(address);
+            if (!functions.insert(address).second) return;
             SymbolInfo sym{};
             sym.name = name;
             sym.address = address;
@@ -1483,6 +1491,7 @@ private:
                 add(name + std::to_string(i), address);
             }
         };
+        add("entry", entryPoint_);
         if (dyn.count(12)) add("_DT_INIT", dyn[12]);
         if (dyn.count(13)) add("_DT_FINI", dyn[13]);
         addArray("_INIT_", 25, 27);
@@ -2021,6 +2030,7 @@ private:
         sym.isExternal = (bind == 1 || bind == 2) && shndx == 0;
         sym.elfSymbolType = type;
         sym.sectionIndex = shndx;
+        sym.binding = bind;
         // GP-6766: MIPS16e functions carry STO_MIPS16 (0xF0) in st_other.
         // Gate on MIPS: st_other high bits mean other things elsewhere.
         sym.isMips16 = arch_ == "MIPS" && type == 2 && shndx != 0 && (other & 0xF0) == 0xF0;
@@ -4564,6 +4574,7 @@ private:
     uint64_t elfPltHeader_ = 0; // address of PLT0, 0 if unknown
     std::vector<std::pair<uint64_t, uint64_t>> elfReadOnly_; // see findELFReadOnly()
     std::unordered_map<uint64_t, std::string> elfPrimaryNames_; // by address, see chooseELFSymbols()
+    std::vector<uint64_t> elfEntries_;   // see addELFEntryFunctions()
     std::vector<uint64_t> elfRelocated_; // the addresses of relocations_, sorted
     bool elfFromSegments_ = false;       // sections_ are the segments of a file without section headers
     // An undefined symbol of an ELF.
