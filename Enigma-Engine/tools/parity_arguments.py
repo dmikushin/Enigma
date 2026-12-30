@@ -21,8 +21,6 @@ call is LOST if the text cannot give each site a call with at least the proven n
 each a call with at most the possible one. Sites are only compared when text and code have the same number of
 calls of that callee; the others are counted as unpaired. Registers of floats widen `possible`, a sixth
 integer makes it unlimited. Stack arguments stored with MOV instead of PUSH are not seen. The check counts arguments; it does not compare their values.
-
-tools/parity_gate2.py uses sites_of() without any name: there the decompilers state the address of each call.
 """
 import argparse
 import collections

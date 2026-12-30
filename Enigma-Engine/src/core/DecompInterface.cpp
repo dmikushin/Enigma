@@ -305,34 +305,6 @@ static PassedArguments passedArguments(const ghidra_decompiler::Funcdata& fd) {
     return passed;
 }
 
-// Address, target and arguments of every call, for tools/parity_gate2.py: '-' for an indirect
-// target; a constant as its value (hexadecimal) and size (decimal), anything else as '?'. The
-// text has no addresses, and its names are what is tested.
-static void listCalls(const ghidra_decompiler::Funcdata& fd) {
-    std::ostringstream out;
-    out << std::hex << "[calls] function " << fd.getAddress().getOffset() << "\n";
-    for (ghidra_decompiler::int4 i = 0; i < fd.numCalls(); ++i) {
-        const ghidra_decompiler::PcodeOp* op = fd.getCallSpecs(i)->getOp();
-        out << "[calls] " << op->getAddr().getOffset() << " ";
-        if (op->code() == ghidra_decompiler::CPUI_CALL) out << fd.getCallSpecs(i)->getEntryAddress().getOffset();
-        else out << "-";
-        for (ghidra_decompiler::int4 k = 1; k < op->numInput(); ++k) {
-            const ghidra_decompiler::Varnode* vn = op->getIn(k);
-            while (vn->isWritten() && (vn->getDef()->code() == ghidra_decompiler::CPUI_COPY ||
-                                       vn->getDef()->code() == ghidra_decompiler::CPUI_CAST))
-                vn = vn->getDef()->getIn(0);
-            if (vn->isConstant()) out << " " << vn->getOffset() << ":" << std::dec << vn->getSize() << std::hex;
-            else out << " ?";
-        }
-        out << "\n";
-    }
-    // Operations of the processor that have no C operator are printed like calls.
-    for (auto it = fd.beginOp(ghidra_decompiler::CPUI_CALLOTHER); it != fd.endOp(ghidra_decompiler::CPUI_CALLOTHER); ++it)
-        if (const auto* op = fd.getArch()->userops.getOp(static_cast<ghidra_decompiler::uint4>((*it)->getIn(0)->getOffset())))
-            out << "[calls] op " << op->getName() << "\n";
-    std::cerr << out.str() << "[calls] end\n";
-}
-
 // The decompiler infers the arguments of a call whose prototype is unknown and may lose some.
 // Where the callee's mangled name states more parameters, and the register of a missing one is
 // written for this very call, the call gets the name's prototype up to the last such
@@ -698,7 +670,6 @@ struct DecompInterface::Impl {
             results.calls.push_back(call);
         }
         results.callCount = static_cast<int>(results.calls.size());
-        if (std::getenv("ENIGMA_DEBUG")) listCalls(*fd);
 
         for (ghidra_decompiler::int4 i = 0; i < fd->numJumpTables(); ++i) {
             const ghidra_decompiler::JumpTable* table = fd->getJumpTable(i);
