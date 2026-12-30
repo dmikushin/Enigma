@@ -741,6 +741,7 @@ bool AnalysisBridge::prototypeOf(Function* func, const std::set<uint64_t>& membe
                                                        arch_->getDefaultDataSpace()->getWordSize()));
         pieces.innames.push_back("this");
     }
+    if (!params.empty() && params[0]->getName() == "this") pieces.model = arch_->getModel("__thiscall");
     for (Variable* param : func->getParameters()) {
         pieces.intypes.push_back(toDecompilerDatatype(param->getDataType()));
         pieces.innames.push_back(param->getName());
@@ -749,6 +750,25 @@ bool AnalysisBridge::prototypeOf(Function* func, const std::set<uint64_t>& membe
     pieces.firstVarArgSlot = func->getSignature() && func->getSignature()->hasVarArgs()
         ? static_cast<int>(pieces.intypes.size()) : -1;
     return complete;
+}
+
+// The convention is known if the function takes `this`, if it has a signature and lies in a
+// namespace, or if the type of a parameter is known; Ghidra's demangler and its Call
+// Convention ID analyzer leave all others "unknown", and the decompiler finds out.
+void AnalysisBridge::setConvention(ghidra_decompiler::Funcdata& fd, const std::string& name) {
+    ghidra_decompiler::FuncProto& prototype = fd.getFuncProto();
+    const std::vector<std::string> path = demangledPath(name);
+    // A mangled name states a signature even if a class passed by value keeps us from using it;
+    // only "v" stands for no parameters.
+    bool known = prototype.hasThisPointer() || path.size() > 1 || (!path.empty() && !prototype.isInputLocked());
+    for (int i = 0; !known && prototype.isInputLocked() && i < prototype.numParams(); ++i)
+        known = prototype.getParam(i)->getType()->getMetatype() != ghidra_decompiler::TYPE_UNKNOWN;
+    if (!known) {
+        static const std::string unknown = "unknown";
+        ghidra_decompiler::ProtoModel* model = arch_->getModel(unknown);
+        prototype.setModel(model ? model : arch_->createUnknownModel(unknown));
+    }
+    prototype.setModelLock(known);
 }
 
 void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members) {
@@ -764,17 +784,20 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
         // Only a declared signature replaces what the decompiler infers; library
         // prototypes come from bridgeImportSignatures().
         SignatureSource source = func->getSignatureSource();
-        if (!isDeclaredSignature(source) && source != SignatureSource::IMPORT_HEURISTIC)
-            continue;
         ghidra_decompiler::Funcdata* fd = globalScope->queryFunction(ghidra_decompiler::Address(
             getCodeSpace(), mapAddress(static_cast<uint64_t>(func->getEntryPoint().getOffset()))));
         if (!fd) continue;
+        if (!isDeclaredSignature(source) && source != SignatureSource::IMPORT_HEURISTIC) {
+            if (!fd->getFuncProto().isInputLocked()) setConvention(*fd, func->getName());
+            continue;
+        }
 
         ghidra_decompiler::PrototypePieces pieces;
         bool returnKnown = false;
         if (!prototypeOf(func, members, pieces, returnKnown)) continue;
         fd->getFuncProto().setPieces(pieces);
         if (!returnKnown) fd->getFuncProto().setOutputLock(false);
+        if (!isDeclaredSignature(source)) setConvention(*fd, func->getName());
     }
 }
 
