@@ -157,9 +157,33 @@ static void giveToScope(ghidra_decompiler::Architecture* arch, ghidra_decompiler
 
 ghidra_decompiler::FunctionSymbol* AnalysisBridge::addFunctionSymbol(ghidra_decompiler::Architecture* arch,
         const ghidra_decompiler::Address& address, const std::string& name) {
-    std::string nameInScope;
-    ghidra_decompiler::Scope* scope = scopeOf(arch, name, nameInScope);
-    ghidra_decompiler::FunctionSymbol* symbol = scope->addFunction(address, nameInScope);
+    namespace dec = ghidra_decompiler;
+    std::string label;
+    dec::Scope* scope = scopeOf(arch, name, label);
+    const std::vector<std::string> path = demangledPath(name);
+    const std::string& given = path.empty() ? name : path.back();
+    dec::FunctionSymbol* symbol = nullptr;
+    if (given == label) {
+        symbol = scope->addFunction(address, label);
+    } else {
+        // "f.part.0" is the name and "f_part_0" the label to print: both, as Ghidra's client
+        // sends them. Only decoding sets a label.
+        std::ostringstream xml;
+        dec::XmlEncode encoder(xml, false);
+        encoder.openElement(dec::ELEM_MAPSYM);
+        encoder.openElement(dec::ELEM_FUNCTIONSHELL);
+        encoder.writeString(dec::ATTRIB_NAME, given);
+        encoder.writeString(dec::ATTRIB_LABEL, label);
+        encoder.closeElement(dec::ELEM_FUNCTIONSHELL);
+        address.encode(encoder);
+        encoder.openElement(dec::ELEM_RANGELIST);
+        encoder.closeElement(dec::ELEM_RANGELIST);
+        encoder.closeElement(dec::ELEM_MAPSYM);
+        std::istringstream in(xml.str());
+        dec::XmlDecode decoder(arch);
+        decoder.ingestStream(in);
+        symbol = dynamic_cast<dec::FunctionSymbol*>(scope->addMapSym(decoder));
+    }
     giveToScope(arch, scope, address);
     return symbol;
 }
