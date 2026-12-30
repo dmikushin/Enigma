@@ -18,6 +18,7 @@
 #include <ghidra/TaskMonitor.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -107,6 +108,56 @@ static void testManyNamespaces() {
     test("without a complaint: " + messages.str(), messages.str().empty());
 }
 
+// Counts how often the analyzer starts. An analyzer that starts the analysis of its own program
+// never ends, so the second start ends the test.
+class StartCounter : public std::stringbuf {
+public:
+    int starts = 0;
+
+protected:
+    std::streamsize xsputn(const char* data, std::streamsize size) override {
+        const std::string part(data, static_cast<size_t>(size));
+        if (part.find("Decompiler Call Convention") != std::string::npos && ++starts > 1) {
+            std::cout << "[FAIL] the analyzer has started the analysis again" << std::endl;
+            std::_Exit(1);
+        }
+        return size;
+    }
+};
+
+// For 32-bit x86 the decompiler chooses among several conventions, so the analyzer has to ask it.
+static void testChosenConvention(const std::string& file) {
+    auto loader = createLoader();
+    if (!loader || !loader->load(file)) {
+        test("load " + file, false);
+        return;
+    }
+    GenericAddressSpace ram("ram", 64, AddressSpace::TYPE_RAM, 1);
+    ProgramDB program(file, nullptr, nullptr);
+    auto* spaces = dynamic_cast<ProgramAddressFactory*>(program.getAddressFactory());
+    spaces->addAddressSpace(&ram);
+    spaces->setDefaultSpace(&ram);
+    loader->populateProgram(&program);
+    const CompilerSpec* spec = program.getCompilerSpec();
+    test(file + ": the decompiler has a choice of conventions", spec && !spec->getEvaluatedCallingConvention());
+
+    StubTaskMonitor monitor;
+    AutoAnalysisManager analysis(&program);
+    analysis.initializeDefaultAnalyzers();
+    StartCounter counter;
+    std::streambuf* before = std::cerr.rdbuf(&counter);
+    analysis.startAnalysis(&monitor);
+    DecompInterface decompiler;
+    const bool opened = decompiler.openProgram(&program);
+    std::cerr.rdbuf(before);
+    test(file + ": the analyzer has started once", counter.starts == 1);
+    test(file + ": the decompiler opens it", opened);
+    int functions = 0, texts = 0;
+    for (FunctionIterator it = program.getFunctionManager()->getFunctions(true); it.hasNext(); ++functions)
+        texts += !decompiler.decompileFunction(it.next(), &monitor).cCode.empty();
+    test(file + ": each function has a text", functions > 10 && texts == functions);
+}
+
 int main() {
     const std::string file = std::string(ENIGMA_CORPUS_DIR) + "/constants/constants";
     auto loader = createLoader();
@@ -128,6 +179,8 @@ int main() {
     testLanguage(program, ram);
     testReferences(program, file + ".refs");
     testManyNamespaces();
+    testChosenConvention(std::string(ENIGMA_CORPUS_DIR) + "/unions32/unions32_O0.elf");
+    testChosenConvention(std::string(ENIGMA_CORPUS_DIR) + "/unions32/unions32_O2.elf");
     std::cout << passed << " of " << total << " passed\n";
     return passed == total ? 0 : 1;
 }

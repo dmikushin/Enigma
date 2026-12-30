@@ -48,7 +48,7 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
     // With one candidate the decompiler has nothing to find out: it answers with that one.
     PrototypeModel* only = program->getCompilerSpec()->getEvaluatedCallingConvention();
     DecompInterface decompiler;
-    if (!only && !decompiler.openProgram(program)) {
+    if (!only && !decompiler.openProgram(program, false)) {
         log.append(getName() + ": the decompiler cannot open the program");
         return false;
     }
