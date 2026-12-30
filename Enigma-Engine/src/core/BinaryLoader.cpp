@@ -18,6 +18,7 @@
 #include "ghidra/AddressFactory.h"
 #include "ghidra/AddressSpace.h"
 #include "ghidra/ExternalManager.h"
+#include "ghidra/Library.h"
 #include "ghidra/Namespace.h"
 #include "ghidra/Msg.h"
 #include "ghidra/AutoNaming.h"
@@ -220,6 +221,7 @@ public:
         imageBase_ = newBase;
         elfImageEnd_ += delta;
         elfLoadBias_ += delta;
+        placeELFExternals();
         applyELFRelocations();
         return true;
     }
@@ -635,91 +637,7 @@ public:
             }
         }
 
-        // ELF's dynamic symbol table can declare imported functions as
-        // STT_NOTYPE (notably ARM/lld). Relocations still identify their GOT
-        // slots and PLT stubs; materialize those as external locations and
-        // external functions so thunk analysis and decompilation see the
-        // imported prototype/name rather than generic func_0x... entries.
-        if (formatName_ == "ELF" && !imports_.empty()) {
-            auto* elfExternals = program->getExternalManager();
-            auto* elfFunctions = program->getFunctionManager();
-            auto* elfSymbols = program->getSymbolTable();
-            auto* elfAddressFactory = program->getAddressFactory();
-            auto* externalSpace = elfAddressFactory
-                ? const_cast<AddressSpace*>(elfAddressFactory->getAddressSpace("EXTERNAL"))
-                : nullptr;
-            if (elfExternals && elfFunctions && elfSymbols) {
-                if (!externalSpace) {
-                    auto space = std::make_unique<GenericAddressSpace>("EXTERNAL", 64,
-                        AddressSpace::TYPE_EXTERNAL, 0, 0, 0x7FFFFFFFLL);
-                    externalSpace = space.get();
-                    dynamic_cast<ProgramAddressFactory&>(*elfAddressFactory)
-                        .addAddressSpace(std::move(space));
-                }
-                long nextExternalId = 0;
-                uint64_t nextExternalOffset = 0;
-                auto externalAddressFor = [&](const std::string& library,
-                                              const std::string& name) -> ExternalLocation* {
-                    if (auto* existing = elfExternals->getExternalLocation(library, name))
-                        return existing;
-                    Address addr(externalSpace,
-                                 static_cast<int64_t>(nextExternalOffset++));
-                    Namespace* global = elfSymbols->getGlobalNamespace();
-                    Namespace* libNs = elfSymbols->getNamespace(library, global);
-                    if (!libNs) {
-                        elfExternals->addExternalLibrary(library, "");
-                        libNs = elfSymbols->createNameSpace(global, library,
-                                                            SourceType::IMPORTED);
-                    }
-                    long symbolId = nextExternalId++;
-                    elfSymbols->createExternalSymbol(symbolId, name, addr, libNs,
-                                                      SourceType::IMPORTED, true);
-                    ExternalLocation* location = elfExternals->addExternalLocation(
-                        library, name, addr, symbolId, name, true);
-                    AddressSet body(addr, addr);
-                    Function* externalFunction = elfFunctions->createFunction(
-                        name, addr, body, SourceType::IMPORTED);
-                    if (externalFunction) externalFunction->setExternal(true);
-                    return location;
-                };
-
-                std::unordered_set<std::string> functionImports;
-                for (const auto& sym : symbols_) {
-                    if (!sym.isExternal || sym.name.empty()) continue;
-                    // STT_FUNC is unambiguously callable. STT_NOTYPE is also
-                    // used by common ARM toolchains for undefined functions;
-                    // relocation references below confirm they are imports.
-                    if (sym.isFunction || sym.elfSymbolType == 0)
-                        functionImports.insert(sym.name);
-                }
-                std::unordered_set<std::string> externalNames;
-                for (const auto& imp : imports_) {
-                    if (imp.address == 0 || imp.functionName.empty() ||
-                        imp.functionName == "(dynamic)" ||
-                        functionImports.find(imp.functionName) == functionImports.end())
-                        continue;
-                    const std::string library = imp.libraryName.empty()
-                        ? "(unknown)" : symbolName(imp.libraryName);
-                    const std::string name = symbolName(imp.functionName);
-                    ExternalLocation* externalLocation = externalAddressFor(library, name);
-                    if (!externalLocation) continue;
-                    externalNames.insert(imp.functionName);
-                    Address imageAddress(ramSpace, static_cast<int64_t>(imp.address));
-                    elfSymbols->createLabel(imageAddress, name,
-                                            SourceType::IMPORTED);
-                    elfExternals->addExternalLocation(
-                        library, name, externalLocation->getAddress(),
-                        externalLocation->getSymbolID(),
-                        name, true);
-                }
-
-                // Some linkers resolve a PLT JUMP_SLOT relocation to a
-                // defined symbol in the same image (for example a local
-                // `fib` call routed through a PLT slot). This is not an
-                // imported external, so leave it as a normal image function.
-                // The import set above is restricted to undefined ELF symbols.
-            }
-        }
+        if (formatName_ == "ELF") populateELFExternals(program, mem, ramSpace);
 
         // GP-5900: normal exports become labels at their image address;
         // forwarded exports (RVA inside the export directory) become an
@@ -851,6 +769,53 @@ public:
     }
 
 private:
+    // The undefined symbols as Ghidra has them: a function or a variable of an unknown library, with an
+    // address in the artificial block EXTERNAL that the words of its relocations hold.
+    void populateELFExternals(ProgramDB* program, DefaultMemory* mem, AddressSpace* ramSpace) {
+        ExternalManager* externals = program->getExternalManager();
+        SymbolTable* symbols = program->getSymbolTable();
+        for (const auto& imp : imports_)
+            if (imp.functionName == "(dynamic)" && !imp.libraryName.empty())
+                externals->addExternalLibrary(symbolName(imp.libraryName), "");
+        if (elfExternalSize_ == 0) return;
+
+        auto* block = mem->createUninitializedBlock(MemoryBlock::EXTERNAL_BLOCK_NAME,
+            Address(ramSpace, static_cast<int64_t>(elfExternalBase_)), static_cast<long long>(elfExternalSize_), false);
+        block->setPermissions(true, true, false);
+        block->setArtificial(true);
+        block->setComment("NOTE: This block is artificial and allows ELF Relocations to work correctly");
+
+        auto& spaces = dynamic_cast<ProgramAddressFactory&>(*program->getAddressFactory());
+        auto* space = const_cast<AddressSpace*>(spaces.getAddressSpace("EXTERNAL"));
+        if (!space) {
+            auto made = std::make_unique<GenericAddressSpace>("EXTERNAL", 64, AddressSpace::TYPE_EXTERNAL, 0);
+            space = made.get();
+            spaces.addAddressSpace(std::move(made));
+        }
+        const std::string library = Library::UNKNOWN;
+        externals->addExternalLibrary(library, "");
+        Namespace* ns = symbols->getNamespace(library, symbols->getGlobalNamespace());
+        if (!ns) ns = symbols->createNameSpace(symbols->getGlobalNamespace(), library, SourceType::IMPORTED);
+        for (const auto& e : elfExternals_) {
+            const std::string name = symbolName(e.name);
+            const Address at(space, static_cast<int64_t>(e.address));
+            const bool isFunction = e.type == 2 || e.type == 10; // STT_FUNC, STT_GNU_IFUNC
+            Symbol* symbol = symbols->createLabel(at, name, ns, SourceType::IMPORTED);
+            symbol->setExternal(true);
+            symbol->setSymbolType(isFunction ? SymbolType::FUNCTION : SymbolType::GLOBAL_VARIABLE);
+            externals->addExternalLocation(library, name, at, symbol->getID(), name, isFunction);
+            if (isFunction) {
+                Function* f = program->getFunctionManager()->createFunction(name, nullptr, at, AddressSet(at, at),
+                                                                            SourceType::IMPORTED);
+                if (f) f->setExternal(true);
+            } else {
+                Symbol* label = symbols->createLabel(Address(ramSpace, static_cast<int64_t>(e.address)), name,
+                                                     SourceType::IMPORTED);
+                label->setSymbolType(SymbolType::GLOBAL_VARIABLE);
+            }
+        }
+    }
+
     // A name as the symbol table accepts it; Ghidra's replacement for the rest.
     static std::string symbolName(const std::string& name) {
         return SymbolUtilities::replaceInvalidChars(name, true);
@@ -869,6 +834,9 @@ private:
         elfLoadBias_ = 0;
         elfPointers_.clear();
         elfPltHeader_ = 0;
+        elfExternals_.clear();
+        elfExternalIndex_.clear();
+        elfExternalBase_ = elfExternalSize_ = 0;
         fileSize_ = 0;
         rawData_.clear();
         sections_.clear();
@@ -1130,6 +1098,7 @@ private:
         // PT_DYNAMIC program header instead.
         if (sections_.empty()) parseELFStripped();
 
+        placeELFExternals();
         applyELFRelocations();
 
         return true;
@@ -1679,6 +1648,90 @@ private:
         }
     }
 
+    // A symbol of any symbol table. A defined symbol has an address and goes to
+    // symbols_; an undefined one has none and goes to elfExternals_.
+    void addELFSymbol(const std::string& name, uint64_t value, uint64_t size, uint8_t info, uint8_t other,
+                      uint16_t shndx) {
+        if (name.empty()) return;
+        const uint8_t bind = info >> 4, type = info & 0xF;
+        // Neither a section, a file nor a thread-local variable is anything a linker resolves to an address.
+        if ((shndx == 0 || shndx == 0xFFF2) && type != 3 && type != 4 && type != 6) { // SHN_UNDEF, SHN_COMMON
+            // An undefined function with a value: the value is its PLT entry in this file, and the
+            // address of the function for comparisons. The function itself is elsewhere all the same.
+            const bool hasEntry = shndx == 0 && value > 1;
+            addELFExternal(name, type == 1 ? size : 0, type, hasEntry);
+            if (!hasEntry) return;
+        }
+        if (value == 0) return;
+        SymbolInfo sym{};
+        sym.name = name;
+        sym.address = value;
+        sym.size = size;
+        sym.isFunction = type == 2;
+        // GP-7057: external iff GLOBAL or WEAK binding and SHN_UNDEF section index
+        // (ElfSymbol.isExternal disregards symbol type, value and size)
+        sym.isExternal = (bind == 1 || bind == 2) && shndx == 0;
+        sym.elfSymbolType = type;
+        // GP-6766: MIPS16e functions carry STO_MIPS16 (0xF0) in st_other.
+        // Gate on MIPS: st_other high bits mean other things elsewhere.
+        sym.isMips16 = arch_ == "MIPS" && type == 2 && shndx != 0 && (other & 0xF0) == 0xF0;
+        symbols_.push_back(sym);
+    }
+
+    void addELFExternal(const std::string& name, uint64_t size, uint8_t type, bool hasEntry) {
+        // .dynsym has the name, .symtab the name with its version. Ghidra takes them for one symbol too.
+        const size_t version = name.find('@');
+        if (version != 0 && version != std::string::npos && elfExternalIndex_.count(name.substr(0, version))) return;
+        if (!elfExternalIndex_.emplace(name, elfExternals_.size()).second) return;
+        elfExternals_.push_back({name, size, type, hasEntry, 0});
+    }
+
+    // Linkers write many functions as STT_NOTYPE when they are undefined; a PLT entry shows that it is one.
+    void markELFExternalCalled(const std::string& name) {
+        const auto it = elfExternalIndex_.find(name);
+        if (it != elfExternalIndex_.end() && elfExternals_[it->second].type == 0) elfExternals_[it->second].type = 2;
+    }
+
+    // Give the undefined symbols addresses behind the image, where Ghidra has its EXTERNAL block, in the
+    // order of the symbol tables. They have to differ from every address of the image: the analyzers and
+    // the bridge to the decompiler look at the offset of an address and not at its space.
+    void placeELFExternals() {
+        elfExternalBase_ = elfExternalSize_ = 0;
+        if (elfExternals_.empty()) return;
+        const uint64_t top = bitness_ == 32 ? uint64_t{1} << 32 : UINT64_MAX, page = 0x1000, ptr = bitness_ / 8;
+        uint64_t low = UINT64_MAX, end = 0;
+        auto cover = [&](uint64_t start, uint64_t size) {
+            if (size == 0) return;
+            low = std::min(low, start);
+            end = std::max(end, start + std::min(size, UINT64_MAX - start));
+        };
+        for (const auto& p : phdrs_)
+            if (p.type == 1) cover(p.vaddr, p.memsz);
+        for (const auto& s : sections_)
+            if (s.isAllocated) cover(s.virtualAddress, s.virtualSize);
+        auto room = [&](const ElfExternal& e) {
+            return e.size == 0 || e.size >= INT32_MAX ? ptr : (e.size + ptr - 1) / ptr * ptr;
+        };
+        for (const auto& e : elfExternals_) elfExternalSize_ += room(e);
+        if (end <= top - page && elfExternalSize_ <= top - page - end) {
+            elfExternalBase_ = std::max(page, (end + page - 1) / page * page);
+        } else if (elfExternalSize_ <= low && (low - elfExternalSize_) / page != 0) {
+            elfExternalBase_ = (low - elfExternalSize_) / page * page;
+        } else {
+            Msg::warn("BinaryLoader", "The address space has no room for the undefined symbols of this ELF; they are dropped");
+            elfExternalSize_ = 0;
+            return;
+        }
+        // Those with a PLT entry come last: Ghidra places them at that entry only.
+        uint64_t next = elfExternalBase_;
+        for (const bool hasEntry : {false, true})
+            for (auto& e : elfExternals_) {
+                if (e.hasEntry != hasEntry) continue;
+                e.address = next;
+                next += room(e);
+            }
+    }
+
     void parseELF32Symbols() {
         uint32_t shoff = elf32(32);
         uint16_t shnum = elf16(48);
@@ -1712,30 +1765,11 @@ private:
                 uint32_t value = elf32(symOff + 4);
                 uint32_t size = elf32(symOff + 8);
                 uint8_t info = rawData_[symOff + 12];
-                uint8_t bind = info >> 4;
-                uint8_t stype = info & 0xF;
                 uint8_t stOther = rawData_[symOff + 13];
                 uint16_t shndx = elf16(symOff + 14);
 
-                if (nameIdx == 0 || value == 0) continue;
-
-                std::string name = readStringAtOffset(strTabOffset + nameIdx);
-                if (name.empty()) continue;
-
-                SymbolInfo sym{};
-                sym.name = name;
-                sym.address = value;
-                sym.size = size;
-                sym.isFunction = (stype == 2);
-                // GP-7057: external iff GLOBAL or WEAK binding and SHN_UNDEF section index
-                // (ElfSymbol.isExternal disregards symbol type, value and size)
-                sym.isExternal = (bind == 1 || bind == 2) && shndx == 0;
-                sym.elfSymbolType = stype;
-                // GP-6766: MIPS16e functions carry STO_MIPS16 (0xF0) in st_other.
-                // Gate on MIPS: st_other high bits mean other things elsewhere.
-                sym.isMips16 = (arch_ == "MIPS") && (stype == 2) && shndx != 0 &&
-                               ((stOther & 0xF0) == 0xF0);
-                symbols_.push_back(sym);
+                if (nameIdx == 0) continue;
+                addELFSymbol(readStringAtOffset(strTabOffset + nameIdx), value, size, info, stOther, shndx);
             }
         }
     }
@@ -1771,31 +1805,13 @@ private:
 
                 uint32_t nameIdx = elf32(symOff);
                 uint8_t info = rawData_[symOff + 4];
-                uint8_t bind = info >> 4;
-                uint8_t stype = info & 0xF;
                 uint8_t stOther = rawData_[symOff + 5];
                 uint16_t shndx = elf16(symOff + 6);
                 uint64_t value = elf64(symOff + 8);
                 uint64_t size = elf64(symOff + 16);
 
-                if (nameIdx == 0 || value == 0) continue;
-
-                std::string name = readStringAtOffset(strTabOffset + nameIdx);
-                if (name.empty()) continue;
-
-                SymbolInfo sym{};
-                sym.name = name;
-                sym.address = value;
-                sym.size = size;
-                sym.isFunction = (stype == 2);
-                // GP-7057: external iff GLOBAL or WEAK binding and SHN_UNDEF section index
-                // (ElfSymbol.isExternal disregards symbol type, value and size)
-                sym.isExternal = (bind == 1 || bind == 2) && shndx == 0;
-                sym.elfSymbolType = stype;
-                // GP-6766: see parseELF32Symbols (STO_MIPS16 st_other flag).
-                sym.isMips16 = (arch_ == "MIPS") && (stype == 2) && shndx != 0 &&
-                               ((stOther & 0xF0) == 0xF0);
-                symbols_.push_back(sym);
+                if (nameIdx == 0) continue;
+                addELFSymbol(readStringAtOffset(strTabOffset + nameIdx), value, size, info, stOther, shndx);
             }
         }
     }
@@ -1821,9 +1837,7 @@ private:
             if (type == 6) {
                 dynOffset = elf32(secOffset + 16);
                 dynSize = elf32(secOffset + 20);
-            }
-            if (type == 3) {
-                strTabOffset = elf32(secOffset + 16);
+                strTabOffset = elf32(shoff + elf32(secOffset + 24) * shentsize + 16); // sh_link
             }
         }
 
@@ -1864,9 +1878,7 @@ private:
             if (type == 6) {
                 dynOffset = elf64(secOffset + 24);
                 dynSize = elf64(secOffset + 32);
-            }
-            if (type == 3) {
-                strTabOffset = elf64(secOffset + 24);
+                strTabOffset = elf64(shoff + uint64_t{elf32(secOffset + 40)} * shentsize + 24); // sh_link
             }
         }
 
@@ -1895,8 +1907,8 @@ private:
     }
 
     // ELF dynamic relocations: resolve PLT/GOT import slots to symbol names.
-    // The dynamic symbol table lists imports as UND symbols with value 0, so
-    // parseELFSymbols() skips them; the relocation sections (.rela.plt /
+    // The dynamic symbol table lists imports as UND symbols without an address;
+    // the relocation sections (.rela.plt /
     // .rela.dyn) map each GOT slot (and its PLT stub) to the imported symbol.
     // This gives dynamically-linked ELFs named imports instead of bare
     // "(dynamic)" library records or unresolved GOT-relative indirect calls.
@@ -2183,6 +2195,7 @@ private:
                 if (rType == jsType) {
                     // JUMP_SLOT: function import. Name both the GOT slot
                     // (the indirect target) and its PLT stub.
+                    markELFExternalCalled(symName);
                     ImportInfo imp{};
                     imp.functionName = symName;
                     imp.address = gotSlot;
@@ -2276,6 +2289,7 @@ private:
                 uint32_t gotSlot = elf32(rOffset);
 
                 if (rType == jsType) {
+                    markELFExternalCalled(symName);
                     ImportInfo imp{};
                     imp.functionName = symName;
                     imp.address = gotSlot;
@@ -2648,41 +2662,17 @@ private:
             }
         }
 
-        // Task 2.3 / GP-6887: populate the defined dynamic symbols (mirrors
-        // parseELF64Symbols / parseELF32Symbols: skip name-less and value-0
-        // entries; external iff GLOBAL/WEAK binding and SHN_UNDEF).
+        // Task 2.3 / GP-6887: the dynamic symbols.
         for (uint64_t j = 1; j < dynSymCount; ++j) {
             uint64_t e = symOff + j * tags.syment;
             if (e + (bitness_ == 32 ? 16 : 24) > rawData_.size()) break;
             uint32_t nameIdx = elf32(e);
-            uint64_t value, size;
-            uint8_t bind, stype;
-            uint16_t shndx;
-            if (bitness_ == 32) {
-                value = elf32(e + 4);
-                size = elf32(e + 8);
-                uint8_t info = rawData_[e + 12];
-                bind = info >> 4;
-                stype = info & 0xF;
-                shndx = elf16(e + 14);
-            } else {
-                uint8_t info = rawData_[e + 4];
-                bind = info >> 4;
-                stype = info & 0xF;
-                shndx = elf16(e + 6);
-                value = elf64(e + 8);
-                size = elf64(e + 16);
-            }
-            if (nameIdx == 0 || value == 0) continue;
-            std::string name = readStringAtOffset(strOff + nameIdx);
-            if (name.empty()) continue;
-            SymbolInfo sym{};
-            sym.name = name;
-            sym.address = value;
-            sym.size = size;
-            sym.isFunction = (stype == 2);
-            sym.isExternal = (bind == 1 || bind == 2) && shndx == 0;
-            symbols_.push_back(sym);
+            if (nameIdx == 0) continue;
+            const std::string name = readStringAtOffset(strOff + nameIdx);
+            if (bitness_ == 32)
+                addELFSymbol(name, elf32(e + 4), elf32(e + 8), rawData_[e + 12], rawData_[e + 13], elf16(e + 14));
+            else
+                addELFSymbol(name, elf64(e + 8), elf64(e + 16), rawData_[e + 4], rawData_[e + 5], elf16(e + 6));
         }
 
         // Relocations: JUMP_SLOT names the GOT slot + PLT stub, GLOB_DAT and
@@ -2733,6 +2723,7 @@ private:
                 const std::string& symName = symNames[symIdx];
                 if (symName.empty() || symName == "(dynamic)") continue;
                 if (rType == jsType) {
+                    markELFExternalCalled(symName);
                     ImportInfo imp{};
                     imp.functionName = symName;
                     imp.address = rOffset;
@@ -4287,6 +4278,17 @@ private:
     // (address, value) of every pointer the relocations write, by address.
     std::vector<std::pair<uint64_t, uint64_t>> elfPointers_;
     uint64_t elfPltHeader_ = 0; // address of PLT0, 0 if unknown
+    // An undefined symbol of an ELF.
+    struct ElfExternal {
+        std::string name;
+        uint64_t size;     // of a variable, 0 if unknown
+        uint8_t type;      // STT_*
+        bool hasEntry;     // symbols_ has its PLT entry
+        uint64_t address;  // that stands for it, see placeELFExternals()
+    };
+    std::vector<ElfExternal> elfExternals_;
+    std::unordered_map<std::string, size_t> elfExternalIndex_; // by name
+    uint64_t elfExternalBase_ = 0, elfExternalSize_ = 0;
     std::vector<SymbolInfo> symbols_;
     std::vector<ImportInfo> imports_;
     std::vector<ExportInfo> exports_;

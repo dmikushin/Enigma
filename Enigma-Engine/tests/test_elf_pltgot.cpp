@@ -324,10 +324,7 @@ static std::vector<std::pair<std::string, uint64_t>> importSet(BinaryLoader* l) 
 }
 
 // Imports with a real image address (GOT slots + PLT stubs), excluding the
-// address-0 "(dynamic)" library records. The aarch64 corpus ELF's .dynstr
-// section header is bogus, so the section path emits a garbage library name
-// while the stripped path resolves the true DT_NEEDED names; the addresses
-// are what GP-7056 must match.
+// address-0 "(dynamic)" library records.
 static std::vector<std::pair<std::string, uint64_t>> importSetAddressed(BinaryLoader* l) {
     std::vector<std::pair<std::string, uint64_t>> v;
     for (const auto& imp : l->getImports()) {
