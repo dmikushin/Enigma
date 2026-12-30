@@ -166,7 +166,8 @@ def check_plt_stub(g, e, shift, wrong):
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
-    tool, work, checks = sys.argv[1], sys.argv[2], (sys.argv[3:] or ["external-location"])
+    tool, work, checks = sys.argv[1], sys.argv[2], (sys.argv[3:] or
+                                                    ["external-location", "external-block", "plt-stub"])
     os.makedirs(work, exist_ok=True)
     failed = compared = 0
     for elf, ghidra, shift in FIXTURES:
