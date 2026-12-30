@@ -6,7 +6,7 @@
  *
  *   image_base ADDRESS
  *   block  SPACE START SIZE NAME PERMISSIONS INITIALIZED FILE      FILE in OUTDIR has the bytes, "-" if there are none
- *   psym   SPACE ADDRESS NAME TYPE PRIMARY ENTRY                   functions first, then the symbol table
+ *   psym   SPACE ADDRESS NAME TYPE PRIMARY ENTRY THUNKED           functions first, then the symbol table
  *   preloc ADDRESS TYPE SYMBOL-INDEX SYMBOL STATUS LENGTH ADDEND
  *   symbol NAME ADDRESS BINDING                                    symbols of the file
  *   library NAME
@@ -123,14 +123,16 @@ int main(int argc, char** argv) {
     while (functions.hasNext()) {
         const Function* f = functions.next();
         out << "psym\t" << where(f->getEntryPoint()) << "\t" << escaped(f->getName()) << "\tFUNCTION\tprimary\t"
-            << entry(f->getEntryPoint()) << "\n";
+            << entry(f->getEntryPoint()) << "\t"
+            << (f->isThunk() && f->getThunkedFunction() ? std::string(f->getThunkedFunction()->isExternal() ? "" : "ram:") +
+                    escaped(f->getThunkedFunction()->getName()) : "-") << "\n";
     }
     SymbolIterator it = symbols->getAllProgramSymbols(false);
     while (it.hasNext()) {
         const Symbol* s = it.next();
         out << "psym\t" << where(s->getAddress()) << "\t" << escaped(s->getName()) << "\t"
             << symbolTypeToString(s->getSymbolType()) << "\t" << (s->isPrimary() ? "primary" : "-") << "\t"
-            << entry(s->getAddress()) << "\n";
+            << entry(s->getAddress()) << "\t-\n";
     }
 
     for (const Relocation& r : program.getRelocationTable()->getRelocations()) {
