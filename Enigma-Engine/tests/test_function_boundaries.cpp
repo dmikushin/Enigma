@@ -24,6 +24,7 @@
 #include "ghidra/FunctionManager.h"
 #include "ghidra/Function.h"
 #include "ghidra/FunctionBodyFinalizer.h"
+#include "ghidra/DisassemblyAnalyzer.h"
 #include "ghidra/FragmentMergeAnalyzer.h"
 #include "ghidra/ReferenceManager.h"
 #include "ghidra/RefType.h"
@@ -368,6 +369,66 @@ int main() {
                  fm3->getFunctionAt(t3.addr(0x30C0)) == nullptr);
             TEST("fragment merge: entry after padding-separated stub kept",
                  fm3->getFunctionAt(t3.addr(0x30C3)) != nullptr);
+        }
+    }
+
+    // --- FunctionBodyFinalizer: a shared tail belongs to the function in front ---
+    // As in the exception landing pads of vcs1 (bf1f9ec behind _INIT_1980): a later
+    // function jumps into a tail that flow from an earlier function already reaches.
+    // Ghidra's CreateFunctionCmd.subtractBodyFromExisting keeps that tail in the
+    // earlier function, so the later one keeps only its own bytes and its body
+    // begins at its entry. A backward jump to code no other function reaches stays.
+    TestProgram t5;
+    FunctionManager* fm5 = t5.prog.getFunctionManager();
+    DefaultMemory* mem5 = dynamic_cast<DefaultMemory*>(t5.prog.getMemory());
+    TEST("shared tail: memory and function manager", fm5 != nullptr && mem5 != nullptr);
+    if (fm5 && mem5) {
+        std::vector<uint8_t> b5(0x40, 0xCC);
+        // 0x4000: test edi,edi; je 0x4006; xor eax,eax; inc eax; ret
+        b5[0x00] = 0x85; b5[0x01] = 0xFF; b5[0x02] = 0x74; b5[0x03] = 0x02;
+        b5[0x04] = 0x31; b5[0x05] = 0xC0;
+        b5[0x06] = 0xFF; b5[0x07] = 0xC0; b5[0x08] = 0xC3;
+        // 0x4010: xor eax,eax; jmp 0x4006 (into the tail of the function in front)
+        b5[0x10] = 0x31; b5[0x11] = 0xC0; b5[0x12] = 0xEB; b5[0x13] = 0xF2;
+        // 0x402c: inc eax; ret (reached only by the jump at 0x4032)
+        b5[0x2C] = 0xFF; b5[0x2D] = 0xC0; b5[0x2E] = 0xC3;
+        // 0x4030: xor eax,eax; jmp 0x402c (backward, no other function reaches 0x402c)
+        b5[0x30] = 0x31; b5[0x31] = 0xC0; b5[0x32] = 0xEB; b5[0x33] = 0xF8;
+
+        DefaultMemoryBlock* block5 =
+            mem5->createInitializedBlock(".text", t5.addr(0x4000), b5.size());
+        TEST("shared tail: block created", block5 != nullptr);
+        if (block5) {
+            block5->setExecute(true);
+            block5->putBytes(t5.addr(0x4000), b5.data(), static_cast<int>(b5.size()));
+            for (uint64_t off : {0x4000ULL, 0x4010ULL, 0x4030ULL}) {
+                AddressSet body(t5.addr(off), t5.addr(off));
+                fm5->createFunction("func_0x" + std::to_string(off), t5.addr(off),
+                                    body, SourceType::ANALYSIS);
+            }
+            const AddressSet all5(t5.addr(0x4000), t5.addr(0x403F));
+            MessageLog log5;
+            DisassemblyAnalyzer().added(&t5.prog, all5, &monitor, log5);
+            FunctionBodyFinalizer().added(&t5.prog, all5, &monitor, log5);
+
+            Function* fa = fm5->getFunctionAt(t5.addr(0x4000));
+            Function* fb = fm5->getFunctionAt(t5.addr(0x4010));
+            Function* fc = fm5->getFunctionAt(t5.addr(0x4030));
+            TEST("shared tail: functions kept", fa && fb && fc);
+            if (fa && fb && fc) {
+                TEST("shared tail: earlier function keeps 0x4000-0x4008",
+                     fa->getBody().getMinAddress() == t5.addr(0x4000) &&
+                     fa->getBody().getMaxAddress() == t5.addr(0x4008) &&
+                     fa->getBody().getNumAddresses() == 9);
+                TEST("shared tail: later function keeps only its own 4 bytes",
+                     fb->getBody().getMinAddress() == t5.addr(0x4010) &&
+                     fb->getBody().getMaxAddress() == t5.addr(0x4013) &&
+                     fb->getBody().getNumAddresses() == 4);
+                TEST("shared tail: backward-only code stays before its entry",
+                     fc->getBody().getMinAddress() == t5.addr(0x402C) &&
+                     fc->getBody().getMaxAddress() == t5.addr(0x4033) &&
+                     fc->getBody().getNumAddresses() == 7);
+            }
         }
     }
 
