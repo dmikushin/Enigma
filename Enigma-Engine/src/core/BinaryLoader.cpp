@@ -447,9 +447,11 @@ public:
             // which already clips to the first section (hdrSize above).
             uint64_t hdrVa = 0;
             uint64_t hdrSize = phdrs_.empty() ? hdrEnd : 0;
+            uint32_t hdrFlags = 4; // PF_R
             for (const auto& p : phdrs_) {
                 if (p.type != 1 || p.offset != 0 || p.filesz == 0) continue; // PT_LOAD
                 hdrVa = p.vaddr;
+                hdrFlags = p.flags;
                 // A segment at the end of the address space must not wrap around.
                 hdrSize = std::min({hdrEnd, p.filesz, UINT64_MAX - hdrVa});
                 break;
@@ -468,9 +470,8 @@ public:
                     "ELF_HEADER", hdrAddr, static_cast<long long>(hdrBytes.size()), false);
                 if (hdrBlock) {
                     mem->setBytes(hdrAddr, hdrBytes.data(), static_cast<int>(hdrBytes.size()));
-                    hdrBlock->setRead(true);
-                    hdrBlock->setWrite(false);
-                    hdrBlock->setExecute(false);
+                    // Not executable, as the rest of a segment outside every section.
+                    hdrBlock->setPermissions((hdrFlags & 4) != 0, (hdrFlags & 2) != 0, false);
                 }
             }
         }

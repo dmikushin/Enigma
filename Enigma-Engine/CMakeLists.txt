@@ -742,7 +742,7 @@ if(Python3_FOUND)
     # What the ELF loader gives to a program, against dumps of Ghidra's loader
     foreach(field undefined segment_bytes permissions function_names entry_functions
             relocations initialized words slot_labels
-            untyped_symbols)
+            untyped_symbols header_permissions)
         add_test(NAME enigma_test_loader_${field} COMMAND Python3::Interpreter
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_loader_fields.py $<TARGET_FILE:enigma_dump_loader> ${field})
     endforeach()
