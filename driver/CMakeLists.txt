@@ -27,6 +27,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_6
         -DSPECS=${ENIGMA_SLEIGH_DIR}/x86
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/damaged_specs
         -P ${CMAKE_CURRENT_SOURCE_DIR}/test/damaged_specs.cmake)
+    # The PLT entry of atoi is a thunk for the loader. A call of it needs the prototype of the import, which the
+    # bridge gives to a thunk since fc84d062; without that commit this prints atoi().
+    add_test(NAME enigma_driver_thunk_prototype COMMAND enigma-decompile-one ${CMAKE_SOURCE_DIR}/tests/corpus/loader/thunk.elf 401113)
+    set_tests_properties(enigma_driver_thunk_prototype PROPERTIES PASS_REGULAR_EXPRESSION "= atoi\\(param_1\\);")
     add_executable(enigma_driver_repeated_calls test/repeated_calls.cpp)
     target_link_libraries(enigma_driver_repeated_calls PRIVATE enigma_decompiler)
     add_executable(enigma_driver_library_names test/library_names.c)

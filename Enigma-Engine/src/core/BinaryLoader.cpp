@@ -1020,6 +1020,13 @@ private:
                 Function* f = program->getFunctionManager()->createFunction(name, nullptr, at, AddressSet(at, at),
                                                                             SourceType::IMPORTED);
                 if (f) f->setExternal(true);
+                // As in Ghidra, the function at the PLT entry is a thunk of the one in the library.
+                Function* entry = e.entry == 0 ? nullptr : program->getFunctionManager()->getFunctionAt(
+                    Address(ramSpace, static_cast<int64_t>(e.entry + elfLoadBias_)));
+                if (f && entry && entry != f) {
+                    entry->setThunk(true);
+                    entry->setThunkedFunction(f);
+                }
             } else if (e.entry == 0) {
                 Symbol* label = symbols->createLabel(Address(ramSpace, static_cast<int64_t>(e.address)), name,
                                                      SourceType::IMPORTED);

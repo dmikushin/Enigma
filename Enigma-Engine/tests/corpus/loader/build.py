@@ -49,6 +49,11 @@ def main():
             run("gcc", *flags, "-nostdlib", "-Wl,--no-gc-sections,-z,lazy,-z,relro,--hash-style=gnu,--build-id=none,-init,old_init",
                 "-Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2,--export-dynamic", "-o", elf, HERE / "fixture.S", d / "libprovider.so")
             patch(elf, name == "fixed")
+        # Without a dump: for the text of its function caller(), see driver/CMakeLists.txt.
+        (d / "atoi.c").write_text("int atoi(const char *text) { return *text; }\n")
+        run("gcc", "-shared", "-nostdlib", "-fno-builtin", "-Wl,-soname,libatoi.so", "-o", d / "libatoi.so", d / "atoi.c")
+        run("gcc", "-O1", "-no-pie", "-fno-pic", "-fcf-protection=none", "-fno-builtin", "-nostdlib", "-Wl,-z,lazy,--hash-style=gnu,--build-id=none",
+            "-Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2,-Ttext=0x401100", "-o", HERE / "thunk.elf", HERE / "thunk.c", d / "libatoi.so")
     if a.no_dump: return
     corpus = HERE.parent
     for elf in (HERE / "fixed.elf", HERE / "pie.elf", corpus / "x64_dyn.elf", corpus / "arm_dyn.elf", corpus / "aarch64_pie_dyn.elf"):

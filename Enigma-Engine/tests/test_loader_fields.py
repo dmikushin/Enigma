@@ -146,17 +146,15 @@ def undefined(p):
         function = kind == "FUNCTION" or p.undefined[name][0] == STT_NOTYPE and name in slots
         ghidra[name] = ("function" if function else "label", p.in_block(p.external, number(a)))
     enigma = {name: ("function" if kind == "FUNCTION" else "label", p.in_block(p.eexternal, number(a))) for space, a, name, kind, *_ in p.e["psym"] if space == "EXTERNAL"}
-    # An undefined symbol with a value has no place in the block. The value is its PLT entry, where a function of
-    # that name is. The address in the library is a number of each program's own. Accepted difference: Ghidra's
-    # function at the entry is a thunk of the one in the library. Enigma's is not marked as one, because the
-    # bridge gives a thunk no prototype, and then a call of it loses its arguments.
+    # An undefined symbol with a value has no place in the block. The value is its PLT entry, where a function is the
+    # thunk of the one in the library. The address in the library is a number of each program's own.
     for name, (_, value) in p.undefined.items():
         if not value: continue
-        entries = lambda rows: sorted(r[1] for r in rows if r[0] == "ram" and r[2:4] == [name, "FUNCTION"])
+        entries = lambda rows, at: sorted((r[1], r[at]) for r in rows if r[0] == "ram" and r[2:4] == [name, "FUNCTION"])
         library = lambda rows: "function" if any(r[0] == "EXTERNAL" and r[2:4] == [name, "FUNCTION"] for r in rows) else "none"
         outside = lambda a: a if a.startswith("EXTERNAL+") else "outside the block"
-        ghidra[name] = (library(p.g["psym"]), "outside the block", "entry", entries(p.g["psym"]))
-        enigma[name] = (library(p.e["psym"]), outside(enigma[name][1]) if name in enigma else "none", "entry", entries(p.e["psym"]))
+        ghidra[name] = (library(p.g["psym"]), "outside the block", "entry, thunk of", entries(p.g["psym"], 7))
+        enigma[name] = (library(p.e["psym"]), outside(enigma[name][1]) if name in enigma else "none", "entry, thunk of", entries(p.e["psym"], 6))
     wrong, count = differences(ghidra, enigma)
     if len(p.external) != len(p.eexternal): wrong.append(f"size of the block: Ghidra {len(p.external):#x}, Enigma {len(p.eexternal):#x}")
     have = {name for name, in p.e["library"]}
