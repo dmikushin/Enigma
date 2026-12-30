@@ -313,8 +313,8 @@ void applyClibPrototypes(Program* program, int pointerSize, TaskMonitor* monitor
             while (!function->getParameters().empty())
                 function->removeVariable(function->getParameters().front());
             for (size_t i = 0; i < types.size(); ++i)
-                function->addParameter(new ParameterImpl(names[i], types[i], program));
-            function->setReturnType(returned);
+                function->addParameter(new ParameterImpl(names[i], types[i], program), SignatureSource::IMPORTED);
+            function->setReturnType(returned, SignatureSource::IMPORTED);
             // The prototype replaces the table's known signatures, which run after the
             // byte analyzers: a signature object keeps them from replacing this one again,
             // and carries varargs, which the function record itself does not state.
@@ -323,7 +323,7 @@ void applyClibPrototypes(Program* program, int pointerSize, TaskMonitor* monitor
             for (size_t i = 0; i < types.size(); ++i)
                 signature->addArgument(new ParameterDefinitionImpl(names[i], types[i], "", static_cast<int>(i)));
             signature->setHasVarArgs(prototype.variadic);
-            function->setSignature(signature);
+            function->setSignature(signature, SignatureSource::IMPORTED);
             ++applied;
         }
     };

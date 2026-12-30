@@ -215,13 +215,17 @@ def check_prototype_varargs(g, e, shift, wrong):
     check_prototype_field(g, e, shift, wrong, ("varargs",))
 
 
+def check_prototype_source(g, e, shift, wrong):
+    check_prototype_field(g, e, shift, wrong, ("src",))
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     tool, work, checks = sys.argv[1], sys.argv[2], (sys.argv[3:] or
                                                     ["external-location", "external-block", "plt-stub",
                                                      "prototype-params", "prototype-return",
-                                                     "prototype-varargs"])
+                                                     "prototype-varargs", "prototype-source"])
     os.makedirs(work, exist_ok=True)
     failed = compared = 0
     for elf, ghidra, shift in FIXTURES:

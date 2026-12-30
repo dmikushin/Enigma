@@ -57,11 +57,11 @@ public:
 
     SignatureSource getSignatureSource() const {
         SignatureSource s = SignatureSource::UNKNOWN;
-        if (static_cast<uint8_t>(returnTypeSource_) > static_cast<uint8_t>(s)) s = returnTypeSource_;
-        if (static_cast<uint8_t>(callingConventionSource_) > static_cast<uint8_t>(s)) s = callingConventionSource_;
-        if (static_cast<uint8_t>(paramSource_) > static_cast<uint8_t>(s)) s = paramSource_;
-        if (static_cast<uint8_t>(noReturnSource_) > static_cast<uint8_t>(s)) s = noReturnSource_;
-        if (static_cast<uint8_t>(signatureSource_) > static_cast<uint8_t>(s)) s = signatureSource_;
+        if (signatureSourceOutranks(returnTypeSource_, s)) s = returnTypeSource_;
+        if (signatureSourceOutranks(callingConventionSource_, s)) s = callingConventionSource_;
+        if (signatureSourceOutranks(paramSource_, s)) s = paramSource_;
+        if (signatureSourceOutranks(noReturnSource_, s)) s = noReturnSource_;
+        if (signatureSourceOutranks(signatureSource_, s)) s = signatureSource_;
         return s;
     }
     void setSignatureSource(SignatureSource s) { signatureSource_ = s; }
