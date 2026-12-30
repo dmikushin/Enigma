@@ -31,6 +31,7 @@
 #include <printc.hh>
 #include <funcdata.hh>
 #include <fspec.hh>
+#include <varmap.hh>
 #include <globalcontext.hh>
 
 #include <translate.hh>
@@ -203,7 +204,7 @@ static bool declareUsedData(ghidra_decompiler::Architecture& arch, ghidra_decomp
         }
         if (entry) {
             dec::Symbol* symbol = entry->getSymbol();
-            if (!block || !(entry->getAddr() == at) || symbol->isTypeLocked() || symbol->getType()->getSize() != 1 ||
+            if (!block || !(entry->getAddr() == at) || symbol->getType()->getSize() != 1 ||
                 symbol->getType()->getMetatype() != dec::TYPE_UNKNOWN || type->getSize() == 1)
                 continue;
             clearOnce();
@@ -213,7 +214,7 @@ static bool declareUsedData(ghidra_decompiler::Architecture& arch, ghidra_decomp
             std::ostringstream name;
             name << "DAT_" << std::hex << std::setw(8) << std::setfill('0') << offset;
             dec::SymbolEntry* added = global->addSymbol(name.str(), type, at, dec::Address());
-            global->setAttribute(added->getSymbol(), dec::Varnode::namelock);
+            global->setAttribute(added->getSymbol(), dec::Varnode::namelock | dec::Varnode::typelock);
         }
     }
     return changed;
@@ -369,7 +370,34 @@ static bool declareLostArguments(ghidra_decompiler::Funcdata& fd, Program& progr
     return any;
 }
 
+// The decompiler gives a variable whose type is undefined a better one of the same size, for good.
+// What one pass guessed must not be declared to the next, nor to the next function.
+class UndefinedData {
+public:
+    void remember(ghidra_decompiler::Scope* scope) {
+        symbols_.clear();
+        collect(scope);
+    }
+    void restore() {
+        for (const auto& [symbol, type] : symbols_)
+            if (symbol->getType() != type) symbol->getScope()->retypeSymbol(symbol, type);
+    }
+
+private:
+    void collect(ghidra_decompiler::Scope* scope) {
+        for (auto it = scope->begin(); it != scope->end(); ++it) {
+            ghidra_decompiler::Symbol* symbol = (*it)->getSymbol();
+            if (symbol->isTypeLocked() && symbol->getType()->getMetatype() == ghidra_decompiler::TYPE_UNKNOWN)
+                symbols_.emplace_back(symbol, symbol->getType());
+        }
+        for (auto it = scope->childrenBegin(); it != scope->childrenEnd(); ++it)
+            if (!dynamic_cast<const ghidra_decompiler::ScopeLocal*>(it->second)) collect(it->second);
+    }
+    std::vector<std::pair<ghidra_decompiler::Symbol*, ghidra_decompiler::Datatype*>> symbols_;
+};
+
 struct DecompInterface::Impl {
+    UndefinedData undefinedData;
     Program* program;
     LoadImageFromProgram* loader;  // NOT owned — ownership transfers to Architecture
     std::unique_ptr<ProgramArch> arch;
@@ -602,7 +630,9 @@ struct DecompInterface::Impl {
         try {
             fd->getOverride().clearProtoOverrides(); // of an earlier decompilation, see declareLostArguments()
             arch->clearAnalysis(fd);
+            undefinedData.restore();
             const auto perform = [&] {
+                undefinedData.remember(arch->symboltab->getGlobalScope());
                 arch->allacts.getCurrent()->reset(*fd);
                 arch->allacts.getCurrent()->perform(*fd);
             };
@@ -616,6 +646,7 @@ struct DecompInterface::Impl {
                     AnalysisBridge bridge(database, arch.get(), symbolNames, base, base, false);
                     signatures = declareLostArguments(*fd, *program, bridge, memberFunctions);
                 }
+                undefinedData.restore();
                 const bool data = declareUsedData(*arch, *fd, *program);
                 if (signatures && !data) arch->clearAnalysis(fd);
                 if (signatures || data) perform();
@@ -623,6 +654,7 @@ struct DecompInterface::Impl {
                 if (signatures && losesArguments(before, passedArguments(*fd))) {
                     if (std::getenv("ENIGMA_DEBUG")) std::cerr << "[DecompInterface] prototypes of calls withdrawn\n";
                     fd->getOverride().clearProtoOverrides();
+                    undefinedData.restore();
                     arch->clearAnalysis(fd);
                     perform();
                 }
@@ -815,8 +847,9 @@ struct AsmEmit : ghidra_decompiler::AssemblyEmit {
     }
 };
 
-std::string DecompInterface::encodeState() const {
+std::string DecompInterface::encodeState() {
     if (!impl || !impl->arch) return "";
+    impl->undefinedData.restore();
     std::ostringstream out;
     ghidra_decompiler::XmlEncode encoder(out);
     impl->arch->encode(encoder);

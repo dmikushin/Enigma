@@ -389,17 +389,16 @@ void AnalysisBridge::bridgeData() {
     if (!globalScope || !memory || !symbols) return;
 
     // A symbol lets the decompiler recognize the constant that addresses it, and
-    // the type of a string makes it print the text.
-    auto add = [&](const Address& at, const std::string& name, ghidra_decompiler::Datatype* type, bool typed) {
+    // the type of a string makes it print the text. Name and type are locked, as in Ghidra's
+    // HighCodeSymbol: for an undefined type this fixes the size.
+    auto add = [&](const Address& at, const std::string& name, ghidra_decompiler::Datatype* type) {
         ghidra_decompiler::Address to(dataSpace, mapAddress(static_cast<uint64_t>(at.getOffset())));
         if (globalScope->queryContainer(to, 1, ghidra_decompiler::Address())) return;
         std::string nameInScope;
         ghidra_decompiler::Scope* scope = scopeOf(arch_, name, nameInScope);
         ghidra_decompiler::SymbolEntry* entry = scope->addSymbol(nameInScope, type, to, ghidra_decompiler::Address());
         giveToScope(arch_, scope, to);
-        uint32_t locks = ghidra_decompiler::Varnode::namelock;
-        if (typed) locks |= ghidra_decompiler::Varnode::typelock;
-        scope->setAttribute(entry->getSymbol(), locks);
+        scope->setAttribute(entry->getSymbol(), ghidra_decompiler::Varnode::namelock | ghidra_decompiler::Varnode::typelock);
     };
     auto isData = [&](const Address& at) {
         MemoryBlock* block = memory->getBlock(at);
@@ -411,8 +410,12 @@ void AnalysisBridge::bridgeData() {
         std::ostringstream name;
         name << "s_" << std::hex << data->getAddress().getOffset();
         add(data->getAddress(), name.str(),
-            arch_->types->getTypeArray(data->getLength(), arch_->types->getTypeChar(1)), true);
+            arch_->types->getTypeArray(data->getLength(), arch_->types->getTypeChar(1)));
     }
+    // An analyzer has found an address here.
+    std::set<Address> pointers;
+    for (Data* data : program_->getListing()->getAllData())
+        if (data && data->isPointer() && data->getLength() == arch_->types->getSizeOfPointer()) pointers.insert(data->getAddress());
     // As Ghidra's reference analyzers create data: the first instruction that reads or
     // writes an address gives the size of what is there, and an address without a symbol
     // gets a name.
@@ -431,7 +434,10 @@ void AnalysisBridge::bridgeData() {
         if (size && (!known.second || reference->getFromAddress() < known.first))
             known = {reference->getFromAddress(), size};
     }
-    auto undefined = [&](const Address& at) {
+    auto undefined = [&](const Address& at) -> ghidra_decompiler::Datatype* {
+        if (pointers.count(at))
+            return arch_->types->getTypePointer(arch_->types->getSizeOfPointer(),
+                arch_->types->getBase(1, ghidra_decompiler::TYPE_UNKNOWN, "undefined"), 1);
         const auto use = used.find(at);
         if (use == used.end() || !use->second.second)
             return arch_->types->getBase(1, ghidra_decompiler::TYPE_UNKNOWN, "undefined");
@@ -441,12 +447,12 @@ void AnalysisBridge::bridgeData() {
     while (it.hasNext()) {
         Symbol* symbol = it.next();
         if (symbol && symbol->getSymbolType() == SymbolType::GLOBAL_VARIABLE && isData(symbol->getAddress()))
-            add(symbol->getAddress(), symbol->getName(), undefined(symbol->getAddress()), false);
+            add(symbol->getAddress(), symbol->getName(), undefined(symbol->getAddress()));
     }
     for (const auto& use : used) {
         std::ostringstream name;
         name << "DAT_" << std::hex << std::setw(8) << std::setfill('0') << use.first.getOffset();
-        add(use.first, name.str(), undefined(use.first), false);
+        add(use.first, name.str(), undefined(use.first));
     }
 }
 

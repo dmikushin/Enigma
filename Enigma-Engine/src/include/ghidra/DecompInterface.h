@@ -73,8 +73,9 @@ public:
     DecompileResults decompileFunction(Function* function, TaskMonitor* monitor);
 
     /// What the decompiler knows of the program: scopes, symbols, prototypes, properties,
-    /// types and overrides, as its <save_state> element. Empty if no program is open.
-    std::string encodeState() const;
+    /// types and overrides, as its <save_state> element. Empty if no program is open. The
+    /// last decompiled function is no longer valid afterwards.
+    std::string encodeState();
 
     /// Disassemble N instructions at address, return assembly text (one line per instruction)
     std::string disassembleAt(const Address& addr, int numInstructions);
