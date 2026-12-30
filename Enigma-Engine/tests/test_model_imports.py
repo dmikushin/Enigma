@@ -2,6 +2,7 @@
 """The model records of imported functions, compared with Ghidra's dump of the same small ELF.
 
 usage: test_model_imports.py ENIGMA_MODEL_DUMP WORK_DIRECTORY [CHECK...]
+       test_model_imports.py --self-test
 
 Each fixture ELF is dumped by enigma_model_dump and its records of imported functions are compared
 with tests/corpus/imports/NAME.ghidra.jsonl, made by Ghidra 12.1.2 with tools/facts/ModelDump.java.
@@ -184,7 +185,40 @@ def check_plt_stub(g, e, shift, wrong):
         wrong.append(f"{ef['entry']} ({ef['name']}): Enigma has a PLT stub function Ghidra does not")
 
 
+def self_test():
+    """A negative case: a spurious Enigma external or PLT stub record must be flagged."""
+    def fn(entry, **kw):
+        r = {field: None for field in FIELDS}
+        r.update(entry=entry, name="", thunk=False, thunked="", external=False)
+        r.update(kw)
+        return r
+
+    wrong = []
+    check_external_location(
+        {"blocks": [], "functions": [fn("external a", name="a")]},
+        {"blocks": [], "functions": [fn("external a", name="a"), fn("external ghost", name="ghost")]},
+        0, wrong)
+    ok_external = any("external ghost" in w for w in wrong)
+    print(("[PASS] " if ok_external else "[FAIL] ") + "negative.external-location")
+
+    blk = {"name": "EXTERNAL", "start": "1000", "end": "100f"}
+    stub = fn("200", name="f", thunk=True, external=False, thunked="external f",
+              min="200", max="205", size=6, ranges=1, inline=False, library="<EXTERNAL>")
+    extra = fn("208", name="ghost", thunk=True, external=False, thunked="external f",
+               min="208", max="20d", size=6, ranges=1, inline=False, library="<EXTERNAL>")
+    wrong = []
+    check_plt_stub(
+        {"blocks": [blk], "functions": [fn("external f", name="f"), dict(stub)]},
+        {"blocks": [dict(blk)], "functions": [dict(stub), extra]},
+        0, wrong)
+    ok_plt = any("208" in w and "ghost" in w for w in wrong)
+    print(("[PASS] " if ok_plt else "[FAIL] ") + "negative.plt-stub")
+    return 0 if ok_external and ok_plt else 1
+
+
 def main():
+    if len(sys.argv) == 2 and sys.argv[1] == "--self-test":
+        return self_test()
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     tool, work, checks = sys.argv[1], sys.argv[2], (sys.argv[3:] or

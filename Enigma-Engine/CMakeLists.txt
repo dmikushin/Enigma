@@ -784,6 +784,8 @@ if(Python3_FOUND)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_model_imports.py
         $<TARGET_FILE:enigma_model_dump> ${CMAKE_CURRENT_BINARY_DIR}/model_imports)
     set_tests_properties(enigma_test_model_imports PROPERTIES TIMEOUT 60)
+    add_test(NAME enigma_test_model_imports_negative COMMAND Python3::Interpreter
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_model_imports.py --self-test)
     add_test(NAME enigma_test_cli_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_regression.py)
     add_test(NAME enigma_test_corpus_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_corpus_regression.py)
     add_test(NAME enigma_test_determinism_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_determinism_regression.py)
