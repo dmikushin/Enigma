@@ -135,10 +135,19 @@ def undefined(p):
         function = kind == "FUNCTION" or p.undefined[name][0] == STT_NOTYPE and name in slots
         ghidra[name] = ("function" if function else "label", p.in_block(p.external, number(a)))
     enigma = {name: ("function" if kind == "FUNCTION" else "label", p.in_block(p.eexternal, number(a))) for space, a, name, kind, *_ in p.e["psym"] if space == "EXTERNAL"}
-    # An undefined symbol with a value names a PLT entry; Ghidra has no place for it in the block.
+    # An undefined symbol with a value has no place in the block. The value is its PLT entry, where a function of
+    # that name is. The address in the library is a number of each program's own. Accepted difference: Ghidra's
+    # function at the entry is a thunk of the one in the library. Enigma's is not marked as one, because the
+    # bridge gives a thunk no prototype, and then a call of it loses its arguments.
     for name, (_, value) in p.undefined.items():
-        if value and name in enigma and name not in ghidra: del enigma[name]
+        if not value: continue
+        entries = lambda rows: sorted(r[1] for r in rows if r[0] == "ram" and r[2:4] == [name, "FUNCTION"])
+        library = lambda rows: "function" if any(r[0] == "EXTERNAL" and r[2:4] == [name, "FUNCTION"] for r in rows) else "none"
+        outside = lambda a: a if a.startswith("EXTERNAL+") else "outside the block"
+        ghidra[name] = (library(p.g["psym"]), "outside the block", "entry", entries(p.g["psym"]))
+        enigma[name] = (library(p.e["psym"]), outside(enigma[name][1]) if name in enigma else "none", "entry", entries(p.e["psym"]))
     wrong, count = differences(ghidra, enigma)
+    if len(p.external) != len(p.eexternal): wrong.append(f"size of the block: Ghidra {len(p.external):#x}, Enigma {len(p.eexternal):#x}")
     have = {name for name, in p.e["library"]}
     wrong += [f"needed library {n} is missing" for n in needed(p.elf) if n not in have]
     return wrong, count
@@ -240,13 +249,9 @@ def words(p):
                           if status != "APPLIED_OTHER"}
     for a, kind, _, name, status, length, word in p.g["preloc"]:
         if status != "APPLIED": continue
-        # Ghidra writes the address of the PLT entry over the slot which that very entry jumps through.
-        if name in p.undefined and p.undefined[name][1] and kind in JUMP_SLOTS: word = hex(p.external.stop)
-        ghidra[number(a)] = p.in_block(p.external, number(word)) if number(word) != p.external.stop else "EXTERNAL, last"
+        ghidra[number(a)] = p.in_block(p.external, number(word))
         have = p.memory(number(a), int(length))
         enigma[number(a)] = p.in_block(p.eexternal, int.from_bytes(have, "little")) if isinstance(have, bytes) else have
-        if ghidra[number(a)] == "EXTERNAL, last" and isinstance(have, bytes) and \
-           int.from_bytes(have, "little") in range(p.eexternal.start + len(p.external), p.eexternal.stop): enigma[number(a)] = "EXTERNAL, last"
     return differences({**ghidra, **state("g")}, {**enigma, **state("e")})
 
 @field

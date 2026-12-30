@@ -981,13 +981,15 @@ private:
         for (const auto& imp : imports_)
             if (imp.functionName == "(dynamic)" && !imp.libraryName.empty())
                 externals->addExternalLibrary(symbolName(imp.libraryName), "");
-        if (elfExternalSize_ == 0) return;
+        if (elfExternalBase_ == 0) return;
 
-        auto* block = mem->createUninitializedBlock(MemoryBlock::EXTERNAL_BLOCK_NAME,
-            Address(ramSpace, static_cast<int64_t>(elfExternalBase_)), static_cast<long long>(elfExternalSize_), false);
-        block->setPermissions(true, true, false);
-        block->setArtificial(true);
-        block->setComment("NOTE: This block is artificial and allows ELF Relocations to work correctly");
+        if (elfExternalSize_ != 0) {
+            auto* block = mem->createUninitializedBlock(MemoryBlock::EXTERNAL_BLOCK_NAME,
+                Address(ramSpace, static_cast<int64_t>(elfExternalBase_)), static_cast<long long>(elfExternalSize_), false);
+            block->setPermissions(true, true, false);
+            block->setArtificial(true);
+            block->setComment("NOTE: This block is artificial and allows ELF Relocations to work correctly");
+        }
 
         auto& spaces = dynamic_cast<ProgramAddressFactory&>(*program->getAddressFactory());
         auto* space = const_cast<AddressSpace*>(spaces.getAddressSpace("EXTERNAL"));
@@ -1012,7 +1014,7 @@ private:
                 Function* f = program->getFunctionManager()->createFunction(name, nullptr, at, AddressSet(at, at),
                                                                             SourceType::IMPORTED);
                 if (f) f->setExternal(true);
-            } else {
+            } else if (e.entry == 0) {
                 Symbol* label = symbols->createLabel(Address(ramSpace, static_cast<int64_t>(e.address)), name,
                                                      SourceType::IMPORTED);
                 label->setSymbolType(SymbolType::GLOBAL_VARIABLE);
@@ -1568,7 +1570,9 @@ private:
                 if (entry + (is64 ? 24 : 16) > rawData_.size()) continue;
                 const uint16_t shndx = elf16(entry + (is64 ? 6 : 14));
                 uint64_t value = word(entry + (is64 ? 8 : 4));
-                if (shndx == 0 && (value <= 1 || type == kinds.jumpSlot)) { // SHN_UNDEF: another module provides it
+                // SHN_UNDEF: another module provides it. If it has a value all the same, that is its PLT entry in
+                // this file, and the address of the function here.
+                if (shndx == 0 && value <= 1) {
                     if (const uint64_t external = externalOf(sym, entry)) {
                         elfPointers_.emplace_back(where + elfLoadBias_, external + (slot ? 0 : addend));
                     }
@@ -2015,9 +2019,9 @@ private:
         if ((shndx == 0 || shndx == 0xFFF2) && type != 3 && type != 4 && type != 6) { // SHN_UNDEF, SHN_COMMON
             // An undefined function with a value: the value is its PLT entry in this file, and the
             // address of the function for comparisons. The function itself is elsewhere all the same.
-            const bool hasEntry = shndx == 0 && value > 1;
-            addELFExternal(name, type == 1 ? size : 0, type, hasEntry);
-            if (!hasEntry) return;
+            const uint64_t entry = shndx == 0 && value > 1 ? value : 0;
+            addELFExternal(name, type == 1 ? size : 0, type, entry);
+            if (entry == 0) return;
         }
         if (value == 0) return;
         SymbolInfo sym{};
@@ -2037,12 +2041,12 @@ private:
         symbols_.push_back(sym);
     }
 
-    void addELFExternal(const std::string& name, uint64_t size, uint8_t type, bool hasEntry) {
+    void addELFExternal(const std::string& name, uint64_t size, uint8_t type, uint64_t entry) {
         // .dynsym has the name, .symtab the name with its version. Ghidra takes them for one symbol too.
         const size_t version = name.find('@');
         if (version != 0 && version != std::string::npos && elfExternalIndex_.count(name.substr(0, version))) return;
         if (!elfExternalIndex_.emplace(name, elfExternals_.size()).second) return;
-        elfExternals_.push_back({name, size, type, hasEntry, 0});
+        elfExternals_.push_back({name, size, type, entry, 0});
     }
 
     // Linkers write many functions as STT_NOTYPE when they are undefined; a PLT entry shows that it is one.
@@ -2076,23 +2080,26 @@ private:
         auto room = [&](const ElfExternal& e) {
             return e.size == 0 || e.size >= INT32_MAX ? ptr : (e.size + ptr - 1) / ptr * ptr;
         };
-        for (const auto& e : elfExternals_) elfExternalSize_ += room(e);
-        if (end <= top - page && elfExternalSize_ <= top - page - end) {
+        uint64_t size = 0;
+        for (const auto& e : elfExternals_) size += room(e);
+        if (end <= top - page && size <= top - page - end) {
             elfExternalBase_ = std::max(page, (end + page - 1) / page * page);
-        } else if (elfExternalSize_ <= low && (low - elfExternalSize_) / page != 0) {
-            elfExternalBase_ = (low - elfExternalSize_) / page * page;
+        } else if (size <= low && (low - size) / page != 0) {
+            elfExternalBase_ = (low - size) / page * page;
         } else {
             Msg::warn("BinaryLoader", "The address space has no room for the undefined symbols of this ELF; they are dropped");
-            elfExternalSize_ = 0;
+            for (auto& e : elfExternals_) e.address = 0;
             return;
         }
-        // Those with a PLT entry come last: Ghidra places them at that entry only.
+        // Those with a PLT entry come last and are not in the block, because no word points to them; as
+        // functions of the library they need an address all the same.
         uint64_t next = elfExternalBase_;
         for (const bool hasEntry : {false, true})
             for (auto& e : elfExternals_) {
-                if (e.hasEntry != hasEntry) continue;
+                if ((e.entry != 0) != hasEntry) continue;
                 e.address = next;
                 next += room(e);
+                if (!hasEntry) elfExternalSize_ += room(e);
             }
     }
 
@@ -4587,7 +4594,7 @@ private:
         std::string name;
         uint64_t size;     // of a variable, 0 if unknown
         uint8_t type;      // STT_*
-        bool hasEntry;     // symbols_ has its PLT entry
+        uint64_t entry;    // its PLT entry if the symbol states one, else 0; symbols_ has that, too
         uint64_t address;  // that stands for it, see placeELFExternals()
     };
     std::vector<ElfExternal> elfExternals_;
