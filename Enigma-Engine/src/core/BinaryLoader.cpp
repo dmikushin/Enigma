@@ -809,16 +809,14 @@ private:
         std::unordered_set<std::string> seen;
         std::vector<SymbolInfo> kept;
         for (auto& sym : symbols_) {
-            if (sym.elfSymbolType == 3 || sym.elfSymbolType == 4 || sym.elfSymbolType == 6) { // section, file, TLS
-                kept.push_back(std::move(sym));
-                continue;
+            if (sym.elfSymbolType != 3 && sym.elfSymbolType != 4 && sym.elfSymbolType != 6) { // section, file, TLS
+                const auto at = elfPrimaryNames_.emplace(sym.address, sym.name);
+                std::string& present = at.first->second;
+                if (!at.second && (sym.elfSymbolType == 1 || sym.elfSymbolType == 2 || sym.size != 0) &&
+                    sym.name.find('@') == std::string::npos && sym.name[0] != '$' &&
+                    (letter(sym.name) || !letter(present)))
+                    present = sym.name;
             }
-            const auto at = elfPrimaryNames_.emplace(sym.address, sym.name);
-            std::string& present = at.first->second;
-            if (!at.second && (sym.elfSymbolType == 1 || sym.elfSymbolType == 2 || sym.size != 0) &&
-                sym.name.find('@') == std::string::npos && sym.name[0] != '$' &&
-                (letter(sym.name) || !letter(present)))
-                present = sym.name;
             if (seen.insert(sym.name + "@" + std::to_string(sym.address)).second) kept.push_back(std::move(sym));
         }
         symbols_.swap(kept);
@@ -1238,6 +1236,7 @@ private:
 
         placeELFExternals();
         applyELFRelocations();
+        addELFEntryFunctions();
 
         return true;
     }
@@ -1273,6 +1272,67 @@ private:
         }
     }
 
+    // The entries of PT_DYNAMIC, by tag.
+    std::map<uint64_t, uint64_t> readELFDynamic() const {
+        const uint64_t ptr = bitness_ / 8;
+        auto word = [&](uint64_t off) -> uint64_t { return ptr == 8 ? elf64(off) : elf32(off); };
+        std::map<uint64_t, uint64_t> dyn;
+        for (const auto& p : phdrs_) {
+            if (p.type != 2) continue; // PT_DYNAMIC
+            for (uint64_t i = 0; i + 2 * ptr <= p.filesz; i += 2 * ptr) {
+                if (p.offset + i + 2 * ptr > rawData_.size()) break;
+                uint64_t tag = word(p.offset + i);
+                if (tag == 0) break;
+                dyn[tag] = word(p.offset + i + ptr);
+            }
+        }
+        return dyn;
+    }
+
+    // The functions that only the dynamic table names, with the names Ghidra gives them. Their addresses
+    // are in the arrays once the relocations are applied, or from the start if the file is linked at a
+    // fixed address.
+    void addELFEntryFunctions() {
+        auto dyn = readELFDynamic();
+        std::unordered_set<uint64_t> functions{entryPoint_}; // that one is named "entry"
+        for (const auto& s : symbols_)
+            if (s.isFunction) functions.insert(s.address);
+        std::map<uint64_t, uint64_t> code; // start -> end
+        for (const auto& s : sections_)
+            if (s.isAllocated && s.isExecutable && s.virtualSize != 0) {
+                uint64_t& end = code[s.virtualAddress];
+                end = std::max(end, s.virtualAddress + s.virtualSize);
+            }
+        auto add = [&](const std::string& name, uint64_t address) {
+            auto section = code.upper_bound(address);
+            if (section == code.begin() || address >= std::prev(section)->second ||
+                !functions.insert(address).second) return;
+            SymbolInfo sym{};
+            sym.name = name;
+            sym.address = address;
+            sym.isFunction = true;
+            sym.elfSymbolType = 2;
+            symbols_.push_back(sym);
+            elfPrimaryNames_[address] = name;
+        };
+        auto addArray = [&](const std::string& name, uint64_t tag, uint64_t sizeTag) {
+            if (!dyn.count(tag) || !dyn.count(sizeTag)) return;
+            const size_t ptr = static_cast<size_t>(bitness_ / 8);
+            const auto bytes = getBytes(dyn[tag], static_cast<size_t>(std::min<uint64_t>(dyn[sizeTag], rawData_.size())));
+            for (size_t i = 0; (i + 1) * ptr <= bytes.size(); ++i) {
+                uint64_t address = 0;
+                for (size_t k = 0; k < ptr; ++k)
+                    address = address << 8 | bytes[i * ptr + (elfBigEndian_ ? k : ptr - 1 - k)];
+                add(name + std::to_string(i), address);
+            }
+        };
+        if (dyn.count(12)) add("_DT_INIT", dyn[12]);
+        if (dyn.count(13)) add("_DT_FINI", dyn[13]);
+        addArray("_INIT_", 25, 27);
+        addArray("_PREINIT_", 32, 33);
+        addArray("_FINI_", 26, 28);
+    }
+
     // Compute the pointers that ld.so would write for this load address from
     // the PT_DYNAMIC tables (DT_RELA, DT_REL, DT_RELR, DT_JMPREL). They are
     // kept beside rawData_, which stays the unmodified file, and getBytes()
@@ -1294,16 +1354,7 @@ private:
             elfPointers_.emplace_back(linkVa + elfLoadBias_, value);
         };
 
-        std::map<uint64_t, uint64_t> dyn;
-        for (const auto& p : phdrs_) {
-            if (p.type != 2) continue; // PT_DYNAMIC
-            for (uint64_t i = 0; i + 2 * ptr <= p.filesz; i += 2 * ptr) {
-                if (p.offset + i + 2 * ptr > rawData_.size()) break;
-                uint64_t tag = word(p.offset + i);
-                if (tag == 0) break;
-                dyn[tag] = word(p.offset + i + ptr);
-            }
-        }
+        auto dyn = readELFDynamic();
         const uint64_t symtab = dyn.count(6) ? fileOffsetOf(dyn[6]) : INVALID_FILE_OFFSET;
 
         auto table = [&](uint64_t va, uint64_t size, bool rela) {
@@ -2204,24 +2255,6 @@ private:
         return INVALID_FILE_OFFSET;
     }
 
-    std::string elfArrayFunctionName(uint64_t offset) const {
-        const uint64_t ptrSize = bitness_ == 64 ? 8 : 4;
-        for (const auto& s : sections_) {
-            if (s.name != ".init_array" && s.name != ".fini_array") continue;
-            if (offset < s.virtualAddress ||
-                offset >= s.virtualAddress + s.virtualSize) continue;
-            uint64_t index = (offset - s.virtualAddress) / ptrSize;
-            return (s.name == ".init_array" ? "_INIT_" : "_FINI_") +
-                   std::to_string(index);
-        }
-        return {};
-    }
-
-    static bool isElfRelativeRelocation(uint32_t type) {
-        // x86_64, ARM, MIPS, AArch64 RELATIVE relocation types.
-        return type == 8 || type == 23 || type == 3 || type == 1027;
-    }
-
     void parseELF64Relocations() {
         uint64_t shoff = elf64(40);
         uint16_t shnum = elf16(60);
@@ -2289,46 +2322,7 @@ private:
                     }
                 }
                 uint64_t gotSlot = elf64(rOffset); // r_offset = relocated VA
-                uint64_t addend = 0;
-                if (type == 4 && rOffset + 24 <= rawData_.size()) {
-                    addend = elf64(rOffset + 16);
-                } else if (type == 9) {
-                    uint64_t addendOff = elfVaToFileOffset(gotSlot);
-                    if (addendOff != INVALID_FILE_OFFSET &&
-                        addendOff + 8 <= rawData_.size())
-                        addend = elf64(addendOff);
-                }
-
-                if (symName.empty()) {
-                    // The ELF loader marks .init_array/.fini_array targets as
-                    // external entry points; name them _INIT_n/_FINI_n before
-                    // function discovery so the imported name is retained.
-                    if (symIdx == 0 && isElfRelativeRelocation(rType) &&
-                        addend != 0) {
-                        std::string arrayName = elfArrayFunctionName(gotSlot);
-                        if (!arrayName.empty()) {
-                            bool exists = false;
-                            for (const auto& s : symbols_) {
-                                if (s.isFunction && s.address == addend) {
-                                    exists = true;
-                                    break;
-                                }
-                            }
-                            if (!exists) {
-                                SymbolInfo sym{};
-                                sym.name = arrayName;
-                                sym.address = addend;
-                                sym.size = 0;
-                                sym.isFunction = true;
-                                sym.isExternal = false;
-                                sym.elfSymbolType = 2;
-                                symbols_.push_back(sym);
-                            }
-                        }
-                    }
-                    continue;
-                }
-                if (symName == "(dynamic)") continue;
+                if (symName.empty() || symName == "(dynamic)") continue;
 
                 if (rType == jsType) {
                     // JUMP_SLOT: function import. Name both the GOT slot
