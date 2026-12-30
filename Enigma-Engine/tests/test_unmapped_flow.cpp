@@ -6,6 +6,7 @@
 //
 // Each ELF goes through both front ends: DecompInterface and the command line tool, whose load
 // images are different classes.
+#include "ghidra/PassedArguments.h"
 #include "ghidra/Address.h"
 #include "ghidra/AddressSpace.h"
 #include "ghidra/BinaryLoader.h"
@@ -26,6 +27,7 @@
 namespace {
 
 bool functionHasSize = true;
+std::string functionName = "function";
 std::string secondStub; // a function at secondStubAddress, if it has a name
 constexpr uint64_t codeAddress = 0x401000, stubAddress = 0x402000, tableAddress = 0x403000, secondStubAddress = stubAddress + 16;
 int failures = 0;
@@ -68,11 +70,11 @@ std::string elf(const std::vector<Section>& sections, const std::string& stubNam
     const uint64_t symbols = file.size();
     file.resize(file.size() + 24);
     append({{1, 4}, {0x12, 1}, {0, 1}, {1, 2}, {codeAddress, 8}, {functionHasSize ? sections[0].bytes.size() : 0, 8}});
-    append({{10, 4}, {0x12, 1}, {0, 1}, {2, 2}, {stubAddress, 8}, {1, 8}});
+    append({{functionName.size() + 2, 4}, {0x12, 1}, {0, 1}, {2, 2}, {stubAddress, 8}, {1, 8}});
     if (!secondStub.empty())
-        append({{11 + stubName.size(), 4}, {0x12, 1}, {0, 1}, {2, 2}, {secondStubAddress, 8}, {1, 8}});
+        append({{functionName.size() + stubName.size() + 3, 4}, {0x12, 1}, {0, 1}, {2, 2}, {secondStubAddress, 8}, {1, 8}});
     const uint64_t strings = file.size();
-    file += std::string("\0function\0", 10) + stubName + '\0' + secondStub + '\0';
+    file += '\0' + functionName + '\0' + stubName + '\0' + secondStub + '\0';
     const uint64_t names = file.size();
     file += std::string("\0.s\0.symtab\0.strtab\0", 20);
     const uint64_t headers = file.size();
@@ -124,11 +126,13 @@ std::string throughTool(const std::string& path) {
 }
 
 struct Expected { std::vector<std::string> present, absent; };
+bool withTool = true; // the tool has a pipeline of its own, which gives calls no prototypes
 
 void run(const std::string& name, const std::vector<Section>& sections, const std::string& stub, const Expected& e) {
     const std::string path = work + "/" + name + ".elf";
     std::ofstream(path, std::ios::binary) << elf(sections, stub);
     for (const bool cli : {false, true}) {
+        if (cli && !withTool) continue;
         const std::string text = cli ? throughTool(path) : throughInterface(path);
         bool ok = true;
         for (const auto& p : e.present) ok = ok && text.find(p) != std::string::npos;
@@ -207,7 +211,38 @@ int main(int argc, char** argv) {
     secondStub = "_Z4notePKcz";
     run("argument_of_variadic_call", {{codeAddress, variadic, true}, stubs}, "_Z4stopPKcS0_i4Kind",
         {{",0,0);", ",200,0);"}, {}});
+    // note(this); stop(this, this, 5): nothing writes ECX after note(), it holds garbage.
+    const std::string unwritten(
+        "\x53\x48\x89\xfb\x31\xc0\xe8\x05\x10\x00\x00\xba\x05\x00\x00\x00\x48\x89\xde\x48\x89\xdf\xe8\xe5"
+        "\x0f\x00\x00\x5b\xc3", 29);
+    withTool = false;
+    run("argument_nobody_writes", {{codeAddress, unwritten, true}, stubs}, "_Z4stopPKcS0_i4Kind",
+        {{"param_1,5);"}, {"CX"}});
+    // run(this, int) { note(this); stop(this, garbage, garbage, 1); }: the first pass finds one argument,
+    // and nothing may be made up to reach the fourth.
+    const std::string hole(
+        "\x53\x48\x89\xfb\x31\xc0\xe8\x05\x10\x00\x00\xb9\x01\x00\x00\x00\x48\x89\xdf\xe8\xe8\x0f\x00\x00"
+        "\x5b\xc3", 26);
+    functionName = "_Z3runPvi";
+    run("argument_behind_garbage", {{codeAddress, hole, true}, stubs}, "_Z4stopPKcS0_i4Kind",
+        {{"stop(param_1);"}, {}});
+    functionName = "function";
     secondStub.clear();
+    // mov ecx,1; jmp stop: the fourth register is written for stop(), the others are passed on.
+    const std::string forwarded(
+        "\xb9\x01\x00\x00\x00\xe9\xf6\x0f\x00\x00", 10);
+    run("arguments_passed_on", {{codeAddress, forwarded, true}, ret}, "_Z4stopPKcS0_i4Kind",
+        {{"stop(param_1,", ",1);"}, {}});
+    // mov cl,1; jmp stop: this writes a part of the fourth register only.
+    const std::string partial(
+        "\xb1\x01\xe9\xf9\x0f\x00\x00", 7);
+    run("part_of_an_argument", {{codeAddress, partial, true}, ret}, "_Z4stopPKcS0_i4Kind", {{"stop();"}, {}});
+
+    withTool = true;
+
+    const ghidra::PassedArguments passed{{0x10, 2}, {0x20, 0}};
+    check("losesArguments", !ghidra::losesArguments(passed, passed) && !ghidra::losesArguments(passed, {{0x10, 3}, {0x20, 0}, {0x30, 1}}) &&
+          ghidra::losesArguments(passed, {{0x10, 1}, {0x20, 0}}) && ghidra::losesArguments(passed, {{0x10, 2}}), "");
     run("enumeration_by_value", {{codeAddress, enumeration, true}, ret}, "_Z4sendPvi4Kind", {{"7,0)"}, {}});
     return failures != 0;
 }

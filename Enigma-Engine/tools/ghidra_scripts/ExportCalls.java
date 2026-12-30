@@ -1,7 +1,7 @@
-// postScript after DecompileOne.java, which leaves its signatures in the program: address and
-// arguments of every call Ghidra's decompiler sees in one function, for tools/parity_gate2.py.
+// postScript after DecompileOne.java, which leaves its signatures in the program: address,
+// target and arguments of every call Ghidra's decompiler sees in one function, for tools/parity_gate2.py.
 // usage: ExportCalls.java ADDRESS(hex) TEXT OUT
-// A constant is printed as its value and size, anything else as '?'. TEXT is the C that
+// '-' is an indirect target; a constant is its value (hexadecimal) and size, anything else '?'. TEXT is the C that
 // DecompileOne.java wrote: the script fails if this decompilation gives another one.
 import ghidra.app.decompiler.*;
 import ghidra.app.script.GhidraScript;
@@ -28,6 +28,7 @@ public class ExportCalls extends GhidraScript {
             PcodeOpAST op = ops.next();
             if (op.getOpcode() != PcodeOp.CALL && op.getOpcode() != PcodeOp.CALLIND) continue;
             out.append("[calls] " + Long.toHexString(op.getSeqnum().getTarget().getOffset()));
+            out.append(op.getOpcode() == PcodeOp.CALL ? " " + Long.toHexString(op.getInput(0).getOffset()) : " -");
             for (int k = 1; k < op.getNumInputs(); k++) {
                 Varnode vn = op.getInput(k);
                 while (vn.getDef() != null && (vn.getDef().getOpcode() == PcodeOp.COPY || vn.getDef().getOpcode() == PcodeOp.CAST))

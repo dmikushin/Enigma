@@ -15,6 +15,7 @@
 #include <ghidra/Variable.h>
 #include <ghidra/Instruction.h>
 #include <ghidra/Listing.h>
+#include <ghidra/PassedArguments.h>
 #include <ghidra/ReferenceManager.h>
 #include <ghidra/AutoAnalysisManager.h>
 #include <ghidra/TaskMonitor.h>
@@ -218,12 +219,13 @@ static bool declareUsedData(ghidra_decompiler::Architecture& arch, ghidra_decomp
     return changed;
 }
 
-// Finds out from the instructions whether every path to a call writes a register after the
-// last call before it. A value from before that call is gone, and one the function was
-// entered with is not evidence that anybody passes it on.
-class WrittenBefore {
+// Finds out from the instructions what a register holds in front of a call: Written if every
+// path writes all of it after the last call before this one, Kept if some path still has the
+// value the function was entered with, Lost if on some path a call has destroyed it.
+class HeldBefore {
 public:
-    WrittenBefore(ghidra_decompiler::Funcdata& fd, Program& program, AddressSpace* ram)
+    enum Held { Written, Kept, Lost };
+    HeldBefore(ghidra_decompiler::Funcdata& fd, Program& program, AddressSpace* ram)
         : fd_(fd), listing_(program.getListing()), references_(program.getReferenceManager()), ram_(ram) {
         for (ghidra_decompiler::int4 i = 0; i < fd.numJumpTables(); ++i) {
             const ghidra_decompiler::JumpTable* table = fd.getJumpTable(i);
@@ -232,22 +234,25 @@ public:
         }
     }
 
-    bool operator()(uint64_t call, const ghidra_decompiler::VarnodeData& reg) {
+    Held operator()(uint64_t call, const ghidra_decompiler::VarnodeData& reg) {
+        Held held = Written;
         std::set<uint64_t> seen;
         std::vector<uint64_t> todo;
         const uint64_t entry = fd_.getAddress().getOffset();
-        if (call == entry || !addPredecessors(call, todo)) return false;
+        if (call == entry) return Kept;
+        if (!addPredecessors(call, todo)) return Lost;
         while (!todo.empty()) {
             const uint64_t at = todo.back();
             todo.pop_back();
             if (!seen.insert(at).second) continue;
             Effect effect{reg};
             fd_.getArch()->translate->oneInstruction(effect, ghidra_decompiler::Address(fd_.getAddress().getSpace(), at));
-            if (effect.calls) return false;
+            if (effect.calls) return Lost;
             if (effect.writes) continue;
-            if (at == entry || !addPredecessors(at, todo)) return false;
+            if (at == entry) held = Kept;
+            if (!addPredecessors(at, todo) && at != entry) return Lost;
         }
-        return true;
+        return held;
     }
 
 private:
@@ -257,10 +262,13 @@ private:
                   ghidra_decompiler::VarnodeData*, ghidra_decompiler::int4) override {
             calls |= op == ghidra_decompiler::CPUI_CALL || op == ghidra_decompiler::CPUI_CALLIND ||
                      op == ghidra_decompiler::CPUI_CALLOTHER;
-            writes |= out && out->space == reg.space && out->offset == reg.offset;
+            conditional |= op == ghidra_decompiler::CPUI_CBRANCH; // CMOV: what follows may not happen
+            // MOV CL,1 leaves the rest of ECX as it was.
+            writes |= !conditional && out && out->space == reg.space && out->offset <= reg.offset &&
+                      out->offset + out->size >= reg.offset + reg.size;
         }
         const ghidra_decompiler::VarnodeData& reg;
-        bool calls = false, writes = false;
+        bool calls = false, writes = false, conditional = false;
     };
 
     // The instructions that lead to `at`; false if there is none that we know.
@@ -286,9 +294,8 @@ private:
     std::map<uint64_t, std::set<uint64_t>> switches_; // case -> its indirect jumps
 };
 
-// Address of each call -> how many arguments the decompiler passes
-static std::map<uint64_t, int> passedArguments(const ghidra_decompiler::Funcdata& fd) {
-    std::map<uint64_t, int> passed;
+static PassedArguments passedArguments(const ghidra_decompiler::Funcdata& fd) {
+    PassedArguments passed;
     for (ghidra_decompiler::int4 i = 0; i < fd.numCalls(); ++i) {
         const ghidra_decompiler::PcodeOp* op = fd.getCallSpecs(i)->getOp();
         const int count = op->numInput() - 1;
@@ -298,20 +305,23 @@ static std::map<uint64_t, int> passedArguments(const ghidra_decompiler::Funcdata
     return passed;
 }
 
-// Address and arguments of every call, for tools/parity_gate2.py: a constant as its value and
-// size, anything else as '?'. The text has no addresses, and its names are what is tested.
+// Address, target and arguments of every call, for tools/parity_gate2.py: '-' for an indirect
+// target; a constant as its value (hexadecimal) and size (decimal), anything else as '?'. The
+// text has no addresses, and its names are what is tested.
 static void listCalls(const ghidra_decompiler::Funcdata& fd) {
     std::ostringstream out;
     out << std::hex << "[calls] function " << fd.getAddress().getOffset() << "\n";
     for (ghidra_decompiler::int4 i = 0; i < fd.numCalls(); ++i) {
         const ghidra_decompiler::PcodeOp* op = fd.getCallSpecs(i)->getOp();
-        out << "[calls] " << op->getAddr().getOffset();
+        out << "[calls] " << op->getAddr().getOffset() << " ";
+        if (op->code() == ghidra_decompiler::CPUI_CALL) out << fd.getCallSpecs(i)->getEntryAddress().getOffset();
+        else out << "-";
         for (ghidra_decompiler::int4 k = 1; k < op->numInput(); ++k) {
             const ghidra_decompiler::Varnode* vn = op->getIn(k);
             while (vn->isWritten() && (vn->getDef()->code() == ghidra_decompiler::CPUI_COPY ||
                                        vn->getDef()->code() == ghidra_decompiler::CPUI_CAST))
                 vn = vn->getDef()->getIn(0);
-            if (vn->isConstant()) out << " " << vn->getOffset() << ":" << vn->getSize();
+            if (vn->isConstant()) out << " " << vn->getOffset() << ":" << std::dec << vn->getSize() << std::hex;
             else out << " ?";
         }
         out << "\n";
@@ -320,17 +330,18 @@ static void listCalls(const ghidra_decompiler::Funcdata& fd) {
 }
 
 // The decompiler infers the arguments of a call whose prototype is unknown and may lose some.
-// Where the callee's mangled name states more parameters, and every missing one is in a
-// register that is written for this very call, the call gets the name's prototype. It is
-// given to that call alone: at another call of the function the registers may hold nothing.
-// Returns whether any call got one.
+// Where the callee's mangled name states more parameters, and the register of a missing one is
+// written for this very call, the call gets the name's prototype up to the last such
+// parameter. By the order of the registers it passes those before as well: written, or as the
+// function was entered with them. It is given to that call alone: at another call of the
+// function the registers may hold nothing. Returns whether any call got one.
 static bool declareLostArguments(ghidra_decompiler::Funcdata& fd, Program& program, AnalysisBridge& bridge,
                                  const std::set<uint64_t>& members) {
     auto* functions = program.getFunctionManager();
     const auto* spaces = program.getAddressFactory();
     auto* ram = spaces ? const_cast<AddressSpace*>(spaces->getDefaultAddressSpace()) : nullptr;
     if (!functions || !ram || !program.getListing() || !program.getReferenceManager()) return false;
-    WrittenBefore written(fd, program, ram);
+    HeldBefore heldBefore(fd, program, ram);
     ghidra_decompiler::Architecture* arch = fd.getArch();
     bool any = false;
     for (ghidra_decompiler::int4 i = 0; i < fd.numCalls(); ++i) {
@@ -355,15 +366,23 @@ static bool declareLostArguments(ghidra_decompiler::Funcdata& fd, Program& progr
         if (!complete || !certain || pieces.intypes.size() <= passed) continue;
         std::vector<ghidra_decompiler::ParameterPieces> storage; // [0] is the returned value
         pieces.model->assignParameterStorage(pieces, storage, true);
-        bool proven = storage.size() == pieces.intypes.size() + 1;
-        for (size_t k = passed + 1; proven && k < storage.size(); ++k) {
+        if (storage.size() != pieces.intypes.size() + 1) continue;
+        size_t proven = 0;
+        for (size_t k = passed + 1; k < storage.size(); ++k) {
             const ghidra_decompiler::Address& at = storage[k].addr;
-            proven = !at.isInvalid() && at.getSpace() != arch->getDefaultDataSpace() &&
-                     at.getSpace()->getType() == ghidra_decompiler::IPTR_PROCESSOR &&
-                     written(call->getOp()->getAddr().getOffset(),
-                             {at.getSpace(), at.getOffset(), static_cast<ghidra_decompiler::uint4>(storage[k].type->getSize())});
+            if (at.isInvalid() || at.getSpace() == arch->getDefaultDataSpace() ||
+                at.getSpace()->getType() != ghidra_decompiler::IPTR_PROCESSOR) break;
+            const auto held = heldBefore(call->getOp()->getAddr().getOffset(),
+                {at.getSpace(), at.getOffset(), static_cast<ghidra_decompiler::uint4>(storage[k].type->getSize())});
+            if (held == HeldBefore::Lost) break;
+            if (held == HeldBefore::Written) proven = k;
         }
         if (!proven) continue;
+        if (proven < pieces.intypes.size()) {
+            pieces.intypes.resize(proven);
+            pieces.innames.resize(proven);
+            pieces.firstVarArgSlot = -1;
+        }
         auto* prototype = new ghidra_decompiler::FuncProto;
         prototype->setInternal(pieces.model, arch->types->getTypeVoid());
         prototype->setPieces(pieces);
@@ -613,7 +632,7 @@ struct DecompInterface::Impl {
             };
             perform();
             if (program && fd->isProcStarted() && !fd->hasNoCode()) {
-                const std::map<uint64_t, int> before = passedArguments(*fd);
+                const PassedArguments before = passedArguments(*fd);
                 auto* database = dynamic_cast<ProgramDB*>(program);
                 bool signatures = false;
                 if (database) {
@@ -624,15 +643,8 @@ struct DecompInterface::Impl {
                 const bool data = declareUsedData(*arch, *fd, *program);
                 if (signatures && !data) arch->clearAnalysis(fd);
                 if (signatures || data) perform();
-                // An argument given to one call must not be taken from another.
-                const auto fewer = [&] {
-                    for (const auto& [address, count] : passedArguments(*fd)) {
-                        const auto known = before.find(address);
-                        if (known != before.end() && count < known->second) return true;
-                    }
-                    return false;
-                };
-                if (signatures && fewer()) {
+                // An argument given to one call must not be taken from another, nor a call vanish.
+                if (signatures && losesArguments(before, passedArguments(*fd))) {
                     if (std::getenv("ENIGMA_DEBUG")) std::cerr << "[DecompInterface] prototypes of calls withdrawn\n";
                     fd->getOverride().clearProtoOverrides();
                     arch->clearAnalysis(fd);
