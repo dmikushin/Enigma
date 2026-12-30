@@ -72,6 +72,11 @@ public:
 
     /// Register strings and named data as symbols of the decompiler's global scope
     void bridgeData();
+
+    /// The type of data at `at` that instructions read or write with `size` bytes, 0 if only
+    /// its address is taken: a pointer if it holds one, else undefined.
+    static ghidra_decompiler::Datatype* usedDataType(ghidra_decompiler::Architecture& arch, Program& program,
+                                                     const Address& at, int size);
     void bridgeLabels();
     void bridgeReadOnlyRanges();
     void bridgeNoReturnFlags();

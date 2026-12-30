@@ -194,7 +194,7 @@ static bool declareUsedData(ghidra_decompiler::Architecture& arch, ghidra_decomp
         if (block && block->isExecute()) continue;
         const dec::Address at(arch.getDefaultDataSpace(), offset);
         // Nothing can be laid out in memory the file does not have: there Ghidra only has a name.
-        dec::Datatype* type = block ? arch.types->getBase(first.second, dec::TYPE_UNKNOWN)
+        dec::Datatype* type = block ? AnalysisBridge::usedDataType(arch, program, Address(ram, static_cast<int64_t>(offset)), first.second)
                                     : arch.types->getBase(1, dec::TYPE_UNKNOWN, "undefined");
         dec::SymbolEntry* entry = global->queryContainer(at, 1, dec::Address());
         if (entry && entry->getAddr() == at && !entry->getSymbol()->isNameLocked()) {

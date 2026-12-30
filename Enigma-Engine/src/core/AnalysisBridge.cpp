@@ -380,6 +380,43 @@ void AnalysisBridge::bridgeTypes() {
     }
 }
 
+// Whether Ghidra's OperandReferenceAnalyzer makes a pointer of the word at an address that code
+// refers to (checkForPointer). Enigma runs that analyzer for PE files only.
+// Size and byte order are the architecture's: the program says 4 and big-endian for x86-64.
+static bool holdsPointer(const ghidra_decompiler::Architecture& arch, Program& program, const Address& at) {
+    Memory* memory = program.getMemory();
+    const int size = arch.types->getSizeOfPointer();
+    const bool big = arch.translate->isBigEndian();
+    if (size != 4 && size != 8) return false;
+    MemoryBlock* block = memory->getBlock(at);
+    if (!block || !block->isInitialized() || !block->contains(at.add(size - 1))) return false;
+    const uint64_t value = size == 8 ? memory->getLong(at, big) : memory->getInt(at, big);
+    if (value < 4096) return false;
+    const Address to(const_cast<AddressSpace*>(at.getAddressSpace()), static_cast<int64_t>(value));
+    if (!memory->getBlock(to)) {
+        const Symbol* symbol = program.getSymbolTable()->getPrimarySymbol(to);
+        if (!symbol || symbol->getSource() == SourceType::DEFAULT) return false;
+    }
+    // Another reference goes into the middle of the word.
+    for (int i = 1; i < size; ++i)
+        if (!program.getReferenceManager()->getReferencesTo(at.add(i)).empty()) return false;
+    const CodeUnit* unit = program.getListing()->getCodeUnitContaining(to);
+    if (unit && !(unit->getAddress() == to)) return false;
+    const Instruction* instruction = program.getListing()->getInstructionAt(to);
+    if (!instruction || program.getFunctionManager()->getFunctionAt(to)) return true;
+    // Code that is no function must be reached by nothing but jumps, and lie outside of functions.
+    return !instruction->getFallFrom().isValid() && !program.getFunctionManager()->getFunctionContaining(to);
+}
+
+ghidra_decompiler::Datatype* AnalysisBridge::usedDataType(ghidra_decompiler::Architecture& arch, Program& program,
+                                                          const Address& at, int size) {
+    ghidra_decompiler::TypeFactory* types = arch.types;
+    ghidra_decompiler::Datatype* undefined = types->getBase(1, ghidra_decompiler::TYPE_UNKNOWN, "undefined");
+    if (holdsPointer(arch, program, at))
+        return types->getTypePointer(types->getSizeOfPointer(), undefined, arch.getDefaultDataSpace()->getWordSize());
+    return size ? types->getBase(size, ghidra_decompiler::TYPE_UNKNOWN) : undefined;
+}
+
 void AnalysisBridge::bridgeData() {
     if (!program_ || !arch_ || !arch_->types) return;
     ghidra_decompiler::Scope* globalScope = getGlobalScope();
@@ -412,10 +449,6 @@ void AnalysisBridge::bridgeData() {
         add(data->getAddress(), name.str(),
             arch_->types->getTypeArray(data->getLength(), arch_->types->getTypeChar(1)));
     }
-    // An analyzer has found an address here.
-    std::set<Address> pointers;
-    for (Data* data : program_->getListing()->getAllData())
-        if (data && data->isPointer() && data->getLength() == arch_->types->getSizeOfPointer()) pointers.insert(data->getAddress());
     // As Ghidra's reference analyzers create data: the first instruction that reads or
     // writes an address gives the size of what is there, and an address without a symbol
     // gets a name.
@@ -434,14 +467,10 @@ void AnalysisBridge::bridgeData() {
         if (size && (!known.second || reference->getFromAddress() < known.first))
             known = {reference->getFromAddress(), size};
     }
-    auto undefined = [&](const Address& at) -> ghidra_decompiler::Datatype* {
-        if (pointers.count(at))
-            return arch_->types->getTypePointer(arch_->types->getSizeOfPointer(),
-                arch_->types->getBase(1, ghidra_decompiler::TYPE_UNKNOWN, "undefined"), 1);
+    auto undefined = [&](const Address& at) {
         const auto use = used.find(at);
-        if (use == used.end() || !use->second.second)
-            return arch_->types->getBase(1, ghidra_decompiler::TYPE_UNKNOWN, "undefined");
-        return arch_->types->getBase(use->second.second, ghidra_decompiler::TYPE_UNKNOWN);
+        if (use == used.end()) return arch_->types->getBase(1, ghidra_decompiler::TYPE_UNKNOWN, "undefined");
+        return usedDataType(*arch_, *program_, at, use->second.second);
     };
     SymbolIterator it = symbols->getAllProgramSymbols();
     while (it.hasNext()) {
