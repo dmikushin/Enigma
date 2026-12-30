@@ -156,6 +156,35 @@ static void giveToScope(ghidra_decompiler::Architecture* arch, ghidra_decompiler
         arch->symboltab->addRange(scope, address.getSpace(), address.getOffset(), address.getOffset());
 }
 
+// A function, or data of a type, with a name and another label to print: "f.part.0" and
+// "f_part_0". Ghidra's client sends both; only decoding sets a label.
+static ghidra_decompiler::Symbol* addLabelledSymbol(ghidra_decompiler::Architecture* arch, ghidra_decompiler::Scope* scope,
+        const ghidra_decompiler::Address& address, const std::string& name, const std::string& label, ghidra_decompiler::Datatype* type) {
+    namespace dec = ghidra_decompiler;
+    const dec::ElementId& element = type ? dec::ELEM_SYMBOL : dec::ELEM_FUNCTIONSHELL;
+    std::ostringstream xml;
+    dec::XmlEncode encoder(xml, false);
+    encoder.openElement(dec::ELEM_MAPSYM);
+    encoder.openElement(element);
+    encoder.writeString(dec::ATTRIB_NAME, name);
+    encoder.writeString(dec::ATTRIB_LABEL, label);
+    if (type) {
+        encoder.writeBool(dec::ATTRIB_TYPELOCK, true);
+        encoder.writeBool(dec::ATTRIB_NAMELOCK, true);
+        encoder.writeSignedInteger(dec::ATTRIB_CAT, -1);
+        type->encodeRef(encoder);
+    }
+    encoder.closeElement(element);
+    address.encode(encoder);
+    encoder.openElement(dec::ELEM_RANGELIST);
+    encoder.closeElement(dec::ELEM_RANGELIST);
+    encoder.closeElement(dec::ELEM_MAPSYM);
+    std::istringstream in(xml.str());
+    dec::XmlDecode decoder(arch);
+    decoder.ingestStream(in);
+    return scope->addMapSym(decoder);
+}
+
 ghidra_decompiler::FunctionSymbol* AnalysisBridge::addFunctionSymbol(ghidra_decompiler::Architecture* arch,
         const ghidra_decompiler::Address& address, const std::string& name) {
     namespace dec = ghidra_decompiler;
@@ -167,23 +196,7 @@ ghidra_decompiler::FunctionSymbol* AnalysisBridge::addFunctionSymbol(ghidra_deco
     if (given == label) {
         symbol = scope->addFunction(address, label);
     } else {
-        // "f.part.0" is the name and "f_part_0" the label to print: both, as Ghidra's client
-        // sends them. Only decoding sets a label.
-        std::ostringstream xml;
-        dec::XmlEncode encoder(xml, false);
-        encoder.openElement(dec::ELEM_MAPSYM);
-        encoder.openElement(dec::ELEM_FUNCTIONSHELL);
-        encoder.writeString(dec::ATTRIB_NAME, given);
-        encoder.writeString(dec::ATTRIB_LABEL, label);
-        encoder.closeElement(dec::ELEM_FUNCTIONSHELL);
-        address.encode(encoder);
-        encoder.openElement(dec::ELEM_RANGELIST);
-        encoder.closeElement(dec::ELEM_RANGELIST);
-        encoder.closeElement(dec::ELEM_MAPSYM);
-        std::istringstream in(xml.str());
-        dec::XmlDecode decoder(arch);
-        decoder.ingestStream(in);
-        symbol = dynamic_cast<dec::FunctionSymbol*>(scope->addMapSym(decoder));
+        symbol = dynamic_cast<dec::FunctionSymbol*>(addLabelledSymbol(arch, scope, address, given, label, nullptr));
     }
     giveToScope(arch, scope, address);
     return symbol;
@@ -448,6 +461,25 @@ ghidra_decompiler::Datatype* AnalysisBridge::usedDataType(ghidra_decompiler::Arc
                      : types->getBase(size, ghidra_decompiler::TYPE_UNKNOWN);
 }
 
+std::string AnalysisBridge::defaultDataName(ghidra_decompiler::Architecture& arch, Program& program, const Address& at,
+                                            const ghidra_decompiler::Datatype* type) {
+    std::ostringstream name;
+    if (type && type->getMetatype() == ghidra_decompiler::TYPE_PTR) {
+        const bool big = arch.translate->isBigEndian();
+        const uint64_t to = type->getSize() == 8 ? program.getMemory()->getLong(at, big)
+                                                 : static_cast<uint32_t>(program.getMemory()->getInt(at, big));
+        const Address target(const_cast<AddressSpace*>(at.getAddressSpace()), static_cast<int64_t>(to));
+        const Symbol* symbol = program.getSymbolTable()->getPrimarySymbol(target);
+        name << "PTR_" << (symbol && symbol->getSource() != SourceType::DEFAULT ? symbol->getName()
+                           : program.getFunctionManager()->getFunctionAt(target) ? "FUN"
+                           : program.getListing()->getInstructionAt(target) ? "LAB" : "DAT") << "_";
+    } else {
+        name << "DAT_";
+    }
+    name << std::hex << std::setw(8) << std::setfill('0') << at.getOffset();
+    return name.str();
+}
+
 void AnalysisBridge::bridgeData() {
     if (!program_ || !arch_ || !arch_->types) return;
     ghidra_decompiler::Scope* globalScope = getGlobalScope();
@@ -464,9 +496,15 @@ void AnalysisBridge::bridgeData() {
         if (globalScope->queryContainer(to, 1, ghidra_decompiler::Address())) return;
         std::string nameInScope;
         ghidra_decompiler::Scope* scope = scopeOf(arch_, name, nameInScope);
-        ghidra_decompiler::SymbolEntry* entry = scope->addSymbol(nameInScope, type, to, ghidra_decompiler::Address());
+        const std::vector<std::string> path = demangledPath(name);
+        const std::string& given = path.empty() ? name : path.back();
+        if (given == nameInScope) {
+            ghidra_decompiler::SymbolEntry* entry = scope->addSymbol(nameInScope, type, to, ghidra_decompiler::Address());
+            scope->setAttribute(entry->getSymbol(), ghidra_decompiler::Varnode::namelock | ghidra_decompiler::Varnode::typelock);
+        } else {
+            addLabelledSymbol(arch_, scope, to, given, nameInScope, type);
+        }
         giveToScope(arch_, scope, to);
-        scope->setAttribute(entry->getSymbol(), ghidra_decompiler::Varnode::namelock | ghidra_decompiler::Varnode::typelock);
     };
     auto isData = [&](const Address& at) {
         MemoryBlock* block = memory->getBlock(at);
@@ -493,7 +531,8 @@ void AnalysisBridge::bridgeData() {
         const Instruction* user = listing->getInstructionAt(reference->getFromAddress());
         if (!user) continue;
         const RefType* use = reference->getReferenceType();
-        int size = use->isRead() || use->isWrite() ? user->getOperandSize(reference->getOperandIndex()) : 0;
+        // Ghidra creates data where an instruction reads, not where it only writes.
+        int size = use->isRead() && !use->isWrite() ? user->getOperandSize(reference->getOperandIndex()) : 0;
         if (size != 1 && size != 2 && size != 4 && size != 8) size = 0;
         auto& known = used.emplace(reference->getToAddress(), std::make_pair(reference->getFromAddress(), 0)).first->second;
         if (size && (!known.second || reference->getFromAddress() < known.first))
@@ -511,9 +550,8 @@ void AnalysisBridge::bridgeData() {
             add(symbol->getAddress(), symbol->getName(), undefined(symbol->getAddress()));
     }
     for (const auto& use : used) {
-        std::ostringstream name;
-        name << "DAT_" << std::hex << std::setw(8) << std::setfill('0') << use.first.getOffset();
-        add(use.first, name.str(), undefined(use.first));
+        ghidra_decompiler::Datatype* type = undefined(use.first);
+        add(use.first, defaultDataName(*arch_, *program_, use.first, type), type);
     }
 }
 

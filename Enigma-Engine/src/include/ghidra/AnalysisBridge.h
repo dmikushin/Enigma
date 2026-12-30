@@ -74,6 +74,10 @@ public:
     /// Register strings and named data as symbols of the decompiler's global scope
     void bridgeData();
 
+    /// The name of data without a symbol: PTR_ and what is there for a pointer, else DAT_
+    static std::string defaultDataName(ghidra_decompiler::Architecture& arch, Program& program, const Address& at,
+                                       const ghidra_decompiler::Datatype* type);
+
     /// Make parameter names like param_1 a proposal, as Ghidra does for every function but the
     /// one that is decompiled
     static void unlockDefaultNames(ghidra_decompiler::FuncProto& prototype);

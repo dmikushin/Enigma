@@ -12,7 +12,7 @@
 #include <ghidra/AnalysisBridge.h>
 #include <ghidra/DemangledName.h>
 #include <ghidra/DemangledSignatureAnalyzer.h>
-#include <ghidra/StackLocals.h>
+#include <ghidra/FunctionTrace.h>
 #include <ghidra/Variable.h>
 #include <ghidra/Instruction.h>
 #include <ghidra/Listing.h>
@@ -157,67 +157,34 @@ public:
     }
 };
 
-// Symbols for the global variables a decompiled function reads or writes, with the size the
-// first instruction uses. Ghidra's constant propagation finds these references before it
-// decompiles, also those through a pointer in the GOT; here the decompiler finds them.
+// Data the decompiler itself found the address of. No instruction refers to it: then Ghidra's
+// client calls it UNK_..., if there is memory at all, and does not know its size.
 // Returns whether anything changed: then the analysis of the function has been cleared.
 static bool declareUsedData(ghidra_decompiler::Architecture& arch, ghidra_decompiler::Funcdata& fd, Program& program) {
     namespace dec = ghidra_decompiler;
-    constexpr uint64_t lowest = 0x1000; // below it an offset from a null pointer is more likely
     const dec::AddrSpace* space = arch.getDefaultDataSpace();
-    std::map<uint64_t, std::pair<uint64_t, int>> used; // address -> first instruction, size
-    for (auto it = fd.beginLoc(); it != fd.endLoc(); ++it) {
-        const dec::Varnode* vn = *it;
-        const int size = vn->getSize();
-        if (vn->getSpace() != space || vn->getOffset() < lowest || (size != 1 && size != 2 && size != 4 && size != 8))
-            continue;
-        const auto use = [&](const dec::PcodeOp* op) {
-            if (op->code() == dec::CPUI_MULTIEQUAL || op->code() == dec::CPUI_INDIRECT) return;
-            const std::pair<uint64_t, int> here(op->getAddr().getOffset(), size);
-            auto& known = used.emplace(vn->getOffset(), here).first->second;
-            if (here.first < known.first) known = here;
-        };
-        if (vn->isWritten()) use(vn->getDef());
-        for (auto op = vn->beginDescend(); op != vn->endDescend(); ++op) use(*op);
-    }
-
     const auto* spaces = program.getAddressFactory();
     auto* ram = spaces ? const_cast<AddressSpace*>(spaces->getDefaultAddressSpace()) : nullptr;
     if (!ram) return false;
+    std::set<uint64_t> used;
+    for (auto it = fd.beginLoc(); it != fd.endLoc(); ++it)
+        if ((*it)->getSpace() == space) used.insert((*it)->getOffset());
+
     dec::Scope* global = arch.symboltab->getGlobalScope();
     bool changed = false;
-    const auto clearOnce = [&] { // the analysis refers to the symbols that are about to change
-        if (!changed) arch.clearAnalysis(&fd);
-        changed = true;
-    };
-    for (const auto& [offset, first] : used) {
+    for (const uint64_t offset : used) {
         const MemoryBlock* block = program.getMemory()->getBlock(Address(ram, static_cast<int64_t>(offset)));
-        if (block && block->isExecute()) continue;
+        if (!block || block->isExecute()) continue;
         const dec::Address at(arch.getDefaultDataSpace(), offset);
-        dec::Datatype* type = block ? AnalysisBridge::usedDataType(arch, program, Address(ram, static_cast<int64_t>(offset)), first.second)
-                                    : nullptr;
         dec::SymbolEntry* entry = global->queryContainer(at, 1, dec::Address());
-        if (entry && entry->getAddr() == at && !entry->getSymbol()->isNameLocked()) {
-            clearOnce(); // the decompiler made this symbol itself, a moment ago: uRam...
-            entry->getSymbol()->getScope()->removeSymbol(entry->getSymbol());
-            entry = nullptr;
-        }
-        if (entry) {
-            dec::Symbol* symbol = entry->getSymbol();
-            if (!block || !(entry->getAddr() == at) || symbol->getType()->getSize() != 1 ||
-                symbol->getType()->getMetatype() != dec::TYPE_UNKNOWN || type == symbol->getType())
-                continue;
-            clearOnce();
-            symbol->getScope()->retypeSymbol(symbol, type);
-        } else {
-            clearOnce();
-            std::ostringstream name;
-            name << "DAT_" << std::hex << std::setw(8) << std::setfill('0') << offset;
-            // Nothing can be laid out in memory the file does not have: there Ghidra only has a label.
-            dec::Symbol* added = type ? global->addSymbol(name.str(), type, at, dec::Address())->getSymbol()
-                                      : global->addCodeLabel(at, name.str());
-            global->setAttribute(added, dec::Varnode::namelock | dec::Varnode::typelock);
-        }
+        if (entry && (!(entry->getAddr() == at) || entry->getSymbol()->isNameLocked())) continue;
+        if (!changed) arch.clearAnalysis(&fd); // it refers to the symbols that are about to change
+        changed = true;
+        if (entry) entry->getSymbol()->getScope()->removeSymbol(entry->getSymbol()); // the decompiler's own uRam...
+        std::ostringstream name;
+        name << "UNK_" << std::hex << std::setw(8) << std::setfill('0') << offset;
+        dec::Symbol* added = global->addSymbol(name.str(), arch.types->getBase(1, dec::TYPE_UNKNOWN, "undefined"), at, dec::Address())->getSymbol();
+        global->setAttribute(added, dec::Varnode::namelock | dec::Varnode::typelock);
     }
     return changed;
 }
@@ -638,7 +605,11 @@ struct DecompInterface::Impl {
             decompiled = fd;
             for (ghidra_decompiler::int4 i = 0; i < fd->getFuncProto().numParams(); ++i)
                 fd->getFuncProto().getParam(i)->setNameLock(true);
-            if (program) declareStackLocals(*fd, *program);
+            if (program) {
+                const FunctionTrace trace = traceFunction(*fd, *program);
+                declareStackLocals(*fd, trace);
+                declareTracedData(*fd, *program, trace);
+            }
             undefinedData.restore();
             const auto perform = [&] {
                 undefinedData.remember(arch->symboltab->getGlobalScope());
@@ -866,7 +837,7 @@ std::string DecompInterface::encodeState() {
     impl->undefinedData.restore();
     if (impl->decompiled) { // without what the decompiler found out itself
         impl->arch->clearAnalysis(impl->decompiled);
-        if (impl->program) declareStackLocals(*impl->decompiled, *impl->program, true);
+        if (impl->program) declareStackLocals(*impl->decompiled, traceFunction(*impl->decompiled, *impl->program), true);
     }
     std::ostringstream out;
     ghidra_decompiler::XmlEncode encoder(out);
