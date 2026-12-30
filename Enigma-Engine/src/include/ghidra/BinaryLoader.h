@@ -102,6 +102,10 @@ struct RelocationInfo {
     int64_t type;
     std::string symbolName;
     std::string libraryName;
+    // ELF: the symbol's index in the table of the relocation, and the addend
+    // of the entry, or for a REL table the one in the relocated word.
+    uint64_t symbolIndex = 0;
+    int64_t addend = 0;
 };
 
 class BinaryLoader {

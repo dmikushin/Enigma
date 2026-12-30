@@ -23,6 +23,7 @@
 #include "ghidra/Msg.h"
 #include "ghidra/AutoNaming.h"
 #include "ghidra/ProgramAddressFactory.h"
+#include "ghidra/RelocationTableImpl.h"
 #include "ghidra/LanguageID.h"
 #include "ghidra/CompilerSpecID.h"
 
@@ -224,6 +225,7 @@ public:
         elfPrimaryNames_.swap(names);
         for (auto& i : imports_)
             if (i.address != 0) move(i.address);
+        for (auto& r : relocations_) move(r.address);
         if (entryPoint_ != 0) move(entryPoint_);
         imageBase_ = newBase;
         elfImageEnd_ += delta;
@@ -616,7 +618,10 @@ public:
             }
         }
 
-        if (formatName_ == "ELF") populateELFExternals(program, mem, ramSpace);
+        if (formatName_ == "ELF") {
+            populateELFExternals(program, mem, ramSpace);
+            populateELFRelocations(program, ramSpace);
+        }
 
         // GP-5900: normal exports become labels at their image address;
         // forwarded exports (RVA inside the export directory) become an
@@ -748,6 +753,27 @@ public:
     }
 
 private:
+    // A record has the values {symbol index, addend} and, if the loader wrote the word, what the file has there.
+    void populateELFRelocations(ProgramDB* program, AddressSpace* ramSpace) const {
+        auto* table = dynamic_cast<RelocationTableImpl*>(program->getRelocationTable());
+        if (!table) return;
+        const size_t ptr = static_cast<size_t>(bitness_ / 8);
+        for (const auto& r : relocations_) {
+            const auto written = std::lower_bound(elfPointers_.begin(), elfPointers_.end(), r.address,
+                [](const std::pair<uint64_t, uint64_t>& p, uint64_t va) { return p.first < va; });
+            const uint64_t off = phdrVaToFileOffset(r.address);
+            std::vector<uint8_t> bytes;
+            if (written != elfPointers_.end() && written->first == r.address && off < rawData_.size() &&
+                ptr <= rawData_.size() - off)
+                bytes.assign(rawData_.begin() + static_cast<std::ptrdiff_t>(off),
+                             rawData_.begin() + static_cast<std::ptrdiff_t>(off + ptr));
+            table->addRelocation(Address(ramSpace, static_cast<int64_t>(r.address)),
+                                 bytes.empty() ? Relocation::Status::UNSUPPORTED : Relocation::Status::APPLIED,
+                                 static_cast<int>(r.type), {static_cast<int64_t>(r.symbolIndex), r.addend}, bytes,
+                                 symbolName(r.symbolName));
+        }
+    }
+
     void populateFunction(ProgramDB* program, DefaultMemory* mem, AddressSpace* ramSpace, const SymbolInfo& sym) {
         FunctionManager* funcMgr = program->getFunctionManager();
         Address entryAddr(ramSpace, static_cast<int64_t>(sym.address));
@@ -1236,6 +1262,7 @@ private:
 
         placeELFExternals();
         applyELFRelocations();
+        recordELFRelocations();
         addELFEntryFunctions();
 
         return true;
@@ -1287,6 +1314,102 @@ private:
             }
         }
         return dyn;
+    }
+
+    // Every entry of the relocation tables: those that have a section, else those of PT_DYNAMIC.
+    void recordELFRelocations() {
+        const bool is64 = bitness_ == 64;
+        const uint64_t ptr = is64 ? 8 : 4;
+        auto word = [&](uint64_t off) -> uint64_t { return is64 ? elf64(off) : elf32(off); };
+        // Each entry of a sound file is read once; tables that share their bytes must not multiply it.
+        uint64_t left = rawData_.size() / ptr;
+        ElfPointerRelocs kinds{};
+        const uint32_t relative = elfPointerRelocs(kinds) ? kinds.relative : 0;
+        auto add = [&](uint64_t address, uint32_t type, uint64_t symbol, const std::string& name, bool hasAddend,
+                       uint64_t addend) {
+            if (!hasAddend) { // a REL table: it is at the address
+                const uint64_t at = phdrVaToFileOffset(address);
+                addend = at == INVALID_FILE_OFFSET ? 0 : word(at);
+            }
+            RelocationInfo r{};
+            r.address = address;
+            r.type = type;
+            r.symbolName = name;
+            r.symbolIndex = symbol;
+            r.addend = is64 ? static_cast<int64_t>(addend) : static_cast<int32_t>(addend);
+            relocations_.push_back(r);
+        };
+        // `base` is what the addresses of the table are relative to.
+        auto table = [&](uint64_t off, uint64_t size, bool rela, uint64_t base, uint64_t symtab, uint64_t strtab) {
+            const uint64_t ent = (rela ? 3 : 2) * ptr;
+            if (off >= rawData_.size()) return;
+            for (uint64_t i = 0; i + ent <= size && off + i + ent <= rawData_.size() && left != 0; i += ent) {
+                --left;
+                const uint64_t info = word(off + i + ptr);
+                const uint32_t type = static_cast<uint32_t>(is64 ? info & 0xFFFFFFFF : info & 0xFF);
+                const uint64_t symbol = is64 ? info >> 32 : info >> 8;
+                if (type == 0) continue; // R_*_NONE
+                std::string name;
+                if (symbol != 0 && symtab < rawData_.size())
+                    if (const uint32_t at = elf32(symtab + symbol * (is64 ? 24 : 16))) name = readStringAtOffset(strtab + at);
+                add(base + word(off + i), type, symbol, name, rela, rela ? word(off + i + 2 * ptr) : 0);
+            }
+        };
+        auto packed = [&](uint64_t off, uint64_t size) { // DT_RELR
+            if (off < rawData_.size() && relative != 0)
+                forEachELFRelr(off, size, [&](uint64_t va) {
+                    if (left == 0) return;
+                    --left;
+                    add(va, relative, 0, "", false, 0);
+                });
+        };
+
+        const uint64_t shoff = is64 ? elf64(40) : elf32(32);
+        const uint16_t shentsize = elf16(is64 ? 58 : 46), shnum = elf16(is64 ? 60 : 48);
+        // The fields of section header i at the offsets for ELF64 and ELF32.
+        auto header = [&](uint64_t i, uint64_t at64, uint64_t at32) { return word(shoff + i * shentsize + (is64 ? at64 : at32)); };
+        for (uint64_t i = 0; shoff != 0 && i < shnum; ++i) {
+            const uint32_t type = elf32(shoff + i * shentsize + 4);
+            if (type != 4 && type != 9 && type != 19) continue; // SHT_RELA, SHT_REL, SHT_RELR
+            const uint64_t off = header(i, 24, 16), size = header(i, 32, 20);
+            if (type == 19) {
+                packed(off, size);
+                continue;
+            }
+            const uint32_t symbols = elf32(shoff + i * shentsize + (is64 ? 40 : 24)); // sh_link
+            const uint32_t strings = elf32(shoff + uint64_t{symbols} * shentsize + (is64 ? 40 : 24));
+            // In an object file an address is an offset into the section sh_info.
+            const uint64_t base = elf16(16) == 1 ? header(elf32(shoff + i * shentsize + (is64 ? 44 : 28)), 16, 12) : 0;
+            table(off, size, type == 4, base, symbols != 0 ? header(symbols, 24, 16) : INVALID_FILE_OFFSET,
+                  header(strings, 24, 16));
+        }
+        if (shoff != 0 && shnum != 0) return;
+        auto dyn = readELFDynamic();
+        const uint64_t symtab = dyn.count(6) ? phdrVaToFileOffset(dyn[6]) : INVALID_FILE_OFFSET;
+        const uint64_t strtab = dyn.count(5) ? phdrVaToFileOffset(dyn[5]) : INVALID_FILE_OFFSET;
+        if (dyn.count(7)) table(phdrVaToFileOffset(dyn[7]), dyn[8], true, 0, symtab, strtab);
+        if (dyn.count(17)) table(phdrVaToFileOffset(dyn[17]), dyn[18], false, 0, symtab, strtab);
+        if (dyn.count(23)) table(phdrVaToFileOffset(dyn[23]), dyn[2], dyn[20] == 7, 0, symtab, strtab);
+        if (dyn.count(36)) packed(phdrVaToFileOffset(dyn[36]), dyn[35]);
+    }
+
+    // Call `visit` with the link-time address of every pointer of a DT_RELR table: an even word is an
+    // address to relocate; an odd word is a bitmap over the pointers that follow the last one.
+    template <class Visit>
+    void forEachELFRelr(uint64_t off, uint64_t size, Visit visit) const {
+        const uint64_t ptr = bitness_ / 8;
+        uint64_t next = 0;
+        for (uint64_t i = 0; i + ptr <= size && off + i + ptr <= rawData_.size(); i += ptr) {
+            uint64_t e = ptr == 8 ? elf64(off + i) : elf32(off + i);
+            if ((e & 1) == 0) {
+                visit(e);
+                next = e + ptr;
+                continue;
+            }
+            for (uint64_t k = 0; (e >>= 1) != 0; ++k)
+                if (e & 1) visit(next + k * ptr);
+            next += (8 * ptr - 1) * ptr;
+        }
     }
 
     // The functions that only the dynamic table names, with the names Ghidra gives them. Their addresses
@@ -1399,28 +1522,11 @@ private:
         if (dyn.count(17)) table(dyn[17], dyn[18], false);       // DT_REL, DT_RELSZ
         if (dyn.count(23)) table(dyn[23], dyn[2], dyn[20] == 7); // DT_JMPREL, DT_PLTRELSZ, DT_PLTREL
 
-        // DT_RELR: an even word is an address to relocate; an odd word is a
-        // bitmap over the pointers that follow the last one.
-        if (dyn.count(36)) {
-            const uint64_t off = fileOffsetOf(dyn[36]);
-            auto relative = [&](uint64_t linkVa) {
+        if (dyn.count(36) && fileOffsetOf(dyn[36]) != INVALID_FILE_OFFSET)
+            forEachELFRelr(fileOffsetOf(dyn[36]), dyn[35], [&](uint64_t linkVa) {
                 uint64_t at = fileOffsetOf(linkVa);
                 if (at != INVALID_FILE_OFFSET) put(linkVa, elfLoadBias_ + word(at));
-            };
-            uint64_t next = 0;
-            for (uint64_t i = 0; off != INVALID_FILE_OFFSET && i + ptr <= dyn[35] &&
-                                 off + i + ptr <= rawData_.size(); i += ptr) {
-                uint64_t e = word(off + i);
-                if ((e & 1) == 0) {
-                    relative(e);
-                    next = e + ptr;
-                    continue;
-                }
-                for (uint64_t k = 0; (e >>= 1) != 0; ++k)
-                    if (e & 1) relative(next + k * ptr);
-                next += (8 * ptr - 1) * ptr;
-            }
-        }
+            });
         std::stable_sort(elfPointers_.begin(), elfPointers_.end(),
                          [](const auto& a, const auto& b) { return a.first < b.first; });
     }
@@ -2244,15 +2350,6 @@ private:
         if (arch == "PowerPC") return 21;
         if (arch == "RISCV") return 5;
         return 7;
-    }
-
-    uint64_t elfVaToFileOffset(uint64_t va) const {
-        for (const auto& s : sections_) {
-            if (s.fileSize == 0) continue;
-            if (va >= s.virtualAddress && va < s.virtualAddress + s.fileSize)
-                return s.fileOffset + (va - s.virtualAddress);
-        }
-        return INVALID_FILE_OFFSET;
     }
 
     void parseELF64Relocations() {
