@@ -748,6 +748,11 @@ add_test(NAME enigma_test_assembler_patching COMMAND enigma_test_assembler_patch
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
     add_test(NAME enigma_test_sysv_prototypes COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sysv_prototypes.py $<TARGET_FILE:enigma_decompile_full>)
+    # Strings behind and in printable runs of 300,000 bytes; a quadratic search runs into the timeout
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/strings)
+    add_test(NAME enigma_test_strings COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_strings.py
+        $<TARGET_FILE:enigma_model_dump> ${CMAKE_CURRENT_BINARY_DIR}/strings)
+    set_tests_properties(enigma_test_strings PROPERTIES TIMEOUT 60)
     add_test(NAME enigma_test_cli_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_regression.py)
     add_test(NAME enigma_test_corpus_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_corpus_regression.py)
     add_test(NAME enigma_test_determinism_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_determinism_regression.py)
