@@ -798,6 +798,10 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
         fd->getFuncProto().setPieces(pieces);
         if (!returnKnown) fd->getFuncProto().setOutputLock(false);
         if (!isDeclaredSignature(source)) setConvention(*fd, func->getName());
+        // Names made up for want of a better one are no more than a proposal (Ghidra:
+        // LocalSymbolMap.isUserDefinedName).
+        for (int i = 0; i < fd->getFuncProto().numParams(); ++i)
+            if (fd->getFuncProto().getParam(i)->getName().compare(0, 6, "param_") == 0) fd->getFuncProto().getParam(i)->setNameLock(false);
     }
 }
 
