@@ -592,6 +592,10 @@ target_include_directories(enigma_dump_functions SYSTEM PRIVATE ${CMAKE_SOURCE_D
 target_compile_definitions(enigma_dump_functions PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
 enigma_apply_warning_policy(enigma_dump_functions)
 
+add_executable(enigma_dump_loader tools/enigma_dump_loader.cpp)
+target_link_libraries(enigma_dump_loader PRIVATE enigma_engine)
+enigma_apply_warning_policy(enigma_dump_loader)
+
 add_executable(enigma_dump_listing tools/enigma_dump_listing.cpp)
 target_link_libraries(enigma_dump_listing PRIVATE enigma_engine)
 target_include_directories(enigma_dump_listing SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/src/decompiler)
@@ -735,6 +739,11 @@ if(Python3_FOUND)
     add_test(NAME enigma_test_cli_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_regression.py)
     add_test(NAME enigma_test_corpus_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_corpus_regression.py)
     add_test(NAME enigma_test_determinism_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_determinism_regression.py)
+    # What the ELF loader gives to a program, against dumps of Ghidra's loader
+    foreach(field )
+        add_test(NAME enigma_test_loader_${field} COMMAND Python3::Interpreter
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_loader_fields.py $<TARGET_FILE:enigma_dump_loader> ${field})
+    endforeach()
 else()
     message(STATUS "Python3 not found: the Python regression tests are not registered")
 endif()
