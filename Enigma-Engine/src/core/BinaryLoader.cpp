@@ -621,6 +621,11 @@ public:
         for (const auto& imp : imports_) {
             if (imp.address > 0) {
                 Address impAddr(ramSpace, static_cast<int64_t>(imp.address));
+                if (formatName_ == "ELF") {
+                    // The name belongs to the PLT entry. The GOT slot beside it is a pointer to the import.
+                    const MemoryBlock* block = mem->getBlock(impAddr);
+                    if (!block || !block->isExecute() || isELFRelocated(imp.address, 1)) continue;
+                }
                 symTable->createLabel(impAddr, symbolName(imp.functionName), SourceType::IMPORTED);
             }
         }
