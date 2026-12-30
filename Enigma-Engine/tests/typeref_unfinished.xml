@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<xml_savefile name="typeref" target="x86:LE:64:default:gcc" adjustvma="0x0">
+  <binaryimage arch="x86:LE:64:default:gcc">
+    <bytechunk space="ram" offset="0x401000" readonly="true">c3</bytechunk>
+  </binaryimage>
+  <save_state loadersymbols="false">
+    <typegrp>
+      <type name="_IO_marker" id="0xcfa138ca8cb36fbb" size="8" metatype="struct" alignment="8">
+        <field name="file" offset="0">
+          <type name="" size="8" metatype="ptr">
+              <typeref name="_IO_FILE" id="0xdfb7e45fb81c196b"/>
+            </type>
+        </field>
+      </type>
+      <type name="_IO_FILE" id="0xdfb7e45fb81c196b" size="0" metatype="struct" alignment="8"></type>
+    </typegrp>
+  </save_state>
+</xml_savefile>

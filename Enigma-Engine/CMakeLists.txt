@@ -234,6 +234,14 @@ endif()
 
 enable_testing()
 
+add_executable(enigma_test_typeref tests/test_typeref.cpp)
+target_link_libraries(enigma_test_typeref PRIVATE decompiler)
+enigma_apply_warning_policy(enigma_test_typeref)
+foreach(case IN ITEMS forward explicit_id split_id unfinished nonstruct after_typegrp)
+    add_test(NAME typeref_${case} COMMAND enigma_test_typeref ${case}
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${ENIGMA_SLEIGH_DIR}/x86")
+endforeach()
+
 add_executable(enigma_test_compile tests/test_compile.cpp)
 target_link_libraries(enigma_test_compile PRIVATE enigma_engine)
 target_compile_definitions(enigma_test_compile PRIVATE ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")

@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<xml_savefile name="typeref" target="x86:LE:64:default:gcc" adjustvma="0x0">
+  <binaryimage arch="x86:LE:64:default:gcc">
+    <bytechunk space="ram" offset="0x401000" readonly="true">c3</bytechunk>
+  </binaryimage>
+  <save_state loadersymbols="false">
+    <typegrp>
+      <type name="_IO_marker" id="0xcfa138ca8cb36fbb" size="8" metatype="struct" alignment="8">
+        
+      </type>
+      
+    </typegrp>
+    <db scopeidbyname="true">
+      <scope name="" id="0x0">
+        <rangelist><range space="ram" first="0x0" last="0xffffffffffffffff"/></rangelist>
+        <symbollist>
+          <mapsym>
+            <symbol name="late" id="0x4000000000000001" namelock="true" typelock="true" cat="-1">
+              <type name="" size="8" metatype="ptr">
+              <typeref name="Missing" id="0xffffffffffffffff"/>
+            </type>
+            </symbol>
+            <addr space="ram" offset="0x401000"/>
+            <rangelist/>
+          </mapsym>
+        </symbollist>
+      </scope>
+    </db>
+  </save_state>
+</xml_savefile>
