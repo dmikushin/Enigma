@@ -40,13 +40,23 @@ def load(path, side_base=None):
         elif k == "sdata": d["sdata"][r["at"]] = r
     return d
 
-def compare(g, e):
+def in_range(b, a):
+    try: return int(b["start"], 16) <= int(a, 16) <= int(b["end"], 16)
+    except ValueError: return False
+
+def in_block(d, name, a): return any(b["name"] == name and in_range(b, a) for b in d["blk"])
+
+def compare(g, e, shift=0):
     out = []
     def miss(cls, fn, item, a, b): out.append({"class": cls, "fn": fn, "item": item, "ghidra": a, "enigma": b})
     for f in sorted(g["fn"].keys() | e["fn"].keys()):
         x, y = g["fn"].get(f), e["fn"].get(f)
-        if y is None: miss("function:external-only-ghidra" if x["external"] else "function:only-ghidra", f, "function", x["name"], None); continue
-        if x is None: miss("function:external-only-enigma" if y["external"] else "function:only-enigma", f, "function", None, y["name"]); continue
+        if y is None:
+            kind = "external" if x["external"] else "in-EXTERNAL-block" if in_block(g, "EXTERNAL", f) else "plt-stub" if in_block(g, ".plt", f) else "default-name" if "FUN_" in x["name"] else "named"
+            miss(f"function:only-ghidra:{kind}", f, "function", x["name"], None); continue
+        if x is None:
+            kind = "external" if y["external"] else "unmapped" if not any(in_range(b, f) for b in e["blk"]) else "default-name" if y["name"].startswith("func_0x") else "named"
+            miss(f"function:only-enigma:{kind}", f, "function", None, y["name"]); continue
         for c in FIELDS:
             a, b = x[c], y[c]
             if c == "custom" and b is None:
@@ -54,7 +64,7 @@ def compare(g, e):
                 continue
             if a != b:
                 cls = c
-                if c == "name": cls = "name:mangled-in-enigma" if b.startswith("_Z") else "name:other"
+                if c == "name": cls = "name:mangled-in-enigma" if b.startswith("_Z") else "name:default-spelling" if "FUN_" in a and b.startswith("func_0x") else "name:other"
                 if c == "cc": cls = f"cc:{a}->{b}"
                 if c == "ret": cls = "ret:unset-in-enigma" if b == "undefined" else "ret:unset-in-ghidra" if a == "undefined" else "ret:type"
                 if c == "nparams": cls = "nparams:fewer-in-enigma" if b < a else "nparams:more-in-enigma"
@@ -63,12 +73,21 @@ def compare(g, e):
                 if isinstance(a, bool): cls = f"{c}:only-{'ghidra' if a else 'enigma'}"
                 miss(cls, f, c, a, b)
         ra, rb = g["ref"].get(f, set()), e["ref"].get(f, set())
-        pa, pb = {(r[0], r[1]): r[2] for r in ra - rb}, {(r[0], r[1]): r[2] for r in rb - ra}
+        pa, pb = collections.defaultdict(set), collections.defaultdict(set)  # (from, to) -> kinds only this side has
+        for r in ra - rb: pa[r[:2]].add(r[2])
+        for r in rb - ra: pb[r[:2]].add(r[2])
+        if shift:  # a constant that is no address of the program is the same number on both sides, not the same offset
+            for q in list(pb):
+                try: other = (q[0], f"{int(q[1], 16) - shift:x}")
+                except ValueError: continue
+                if other in pa and pa[other] == pb[q]: miss("artifact:absolute-target-rebased", f, f"{q[0]}->{q[1]}", *(" ".join(sorted(d.pop(k))) for d, k in ((pa, other), (pb, q))))
         for p in sorted(pa.keys() | pb.keys()):
-            a, b = pa.get(p), pb.get(p)
+            x_, y_ = pa.get(p, set()), pb.get(p, set())
             stack = "stack-" if p[1].startswith("stack:") else ""
-            cls = f"ref:{stack}kind:{a}->{b}" if a and b else f"ref:{stack}only-ghidra:{a}" if a else f"ref:{stack}only-enigma:{b}"
-            miss(cls, f, f"{p[0]}->{p[1]}", a, b)
+            if len(x_) == len(y_) == 1:
+                miss(f"ref:{stack}kind:{min(x_)}->{min(y_)}", f, f"{p[0]}->{p[1]}", min(x_), min(y_)); continue
+            for k in sorted(x_): miss(f"ref:{stack}only-ghidra:{k}", f, f"{p[0]}->{p[1]}", k, None)
+            for k in sorted(y_): miss(f"ref:{stack}only-enigma:{k}", f, f"{p[0]}->{p[1]}", None, k)
         sa, sb = g["sw"].get(f, {}), e["sw"].get(f, {})
         for at in sorted(sa.keys() | sb.keys()):
             a, b = sa.get(at), sb.get(at)
@@ -80,9 +99,6 @@ def compare(g, e):
         ta, tb = g["str"].get(f, set()), e["str"].get(f, set())
         for s in sorted(ta ^ tb): miss("string-ref:only-" + ("ghidra" if s in ta else "enigma"), f, f"{s[0]}->{s[1]}", s[2] if s in ta else None, s[2] if s in tb else None)
     return out
-
-def base_of(d, other):
-    return d
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(); p.add_argument("files", nargs="*"); p.add_argument("--runs"); p.add_argument("--ids"); p.add_argument("--out")
@@ -99,7 +115,7 @@ if __name__ == "__main__":
         g, e = load(gp, a.base[0]), load(ep, a.base[1])
         total |= {(ident, f) for f in g["fn"].keys() | e["fn"].keys()}
         matched += len(g["fn"].keys() & e["fn"].keys())
-        for m in compare(g, e):
+        for m in compare(g, e, a.base[0] - a.base[1]):
             per[m["class"]] += 1; funcs[m["class"]].add((ident, m["fn"])); bad.add((ident, m["fn"])); example.setdefault(m["class"], (ident, m))
             if sink: sink.write(json.dumps({"input": ident, **m} if ident else m) + "\n")
     print(f"functions={len(total)} in_both={matched} mismatchedFunctions={len(bad)} mismatches={sum(per.values())}")

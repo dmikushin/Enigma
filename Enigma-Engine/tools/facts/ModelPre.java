@@ -24,8 +24,12 @@ public class ModelPre extends GhidraScript {
         final Deque<String> active = new ArrayDeque<>();
         Map<String, String[]> last;
         int seq = 0;
+        long seen = -1;
         Trace(Program p, Writer o) { program = p; out = o; }
         synchronized void mark(String fallback) {
+            long number = program.getModificationNumber();
+            if (number == seen) { seq++; return; }  // nothing in the program changed since the last snapshot
+            seen = number;
             try {
                 Map<String, String[]> now = ModelRecords.snapshot(program);
                 ModelRecords.changes(last == null ? new TreeMap<>() : last, now, active.isEmpty() ? fallback : active.peek(), seq++, out);

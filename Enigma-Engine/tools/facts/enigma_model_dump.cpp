@@ -1,7 +1,8 @@
 // Reads Enigma's model of an ELF file, after its analysis, into the JSONL records ModelDump.java
 // writes for Ghidra. SCHEMA.md describes them.
 //
-//     enigma_model_dump ELF OUT [--trace FILE] [--only|--without LIST] [--native] [--bridge ADDRESS MEMBERS XML]
+//     enigma_model_dump ELF OUT [--trace FILE] [--only|--without LIST] [--native]
+//     ... [--bridge ADDRESS MEMBERS XML]
 //
 // --bridge also decompiles the function at ADDRESS, whose callees in the file MEMBERS take `this`, and
 // writes to XML what the decompiler was told of the program; DumpBridge.java does this for Ghidra.
@@ -92,7 +93,10 @@ template <class C> static std::string joined(const C& items) {
     return b;
 }
 
-static std::string bodyKey(Function* f) { return f->isExternal() ? "external " + f->getName() : at(f->getEntryPoint()); }
+// Ghidra has up to three functions for an import: the stub in .plt, a thunk in the EXTERNAL block and the external
+// function. Enigma has one, at the stub, marked external: it is keyed by its address like the stub.
+static bool placed(const Function* f) { return f->getEntryPoint().isMemoryAddress(); }
+static std::string bodyKey(Function* f) { return placed(f) ? at(f->getEntryPoint()) : "external " + f->getName(); }
 
 constexpr const char* GROUPS[] = {"body", "sig", "flags", "refs", "switches", "strings"};
 using Groups = std::array<std::string, 6>;
@@ -161,7 +165,7 @@ public:
                q(!thunked ? "" : thunked->isExternal() ? "external " + thunked->getName() : at(thunked->getEntryPoint())) +
                ",\"inline\":" + flag(f->isInline()) + ",\"custom\":null,\"external\":" + flag(static_cast<const Function*>(f)->isExternal()) +
                ",\"library\":" + q(library) + ",\"fixup\":" + q(f->getCallFixup());
-        if (f->isExternal()) return g;
+        if (!placed(f)) return g;
 
         std::set<std::string> refs, strings, switches;
         std::unique_ptr<AddressRangeIterator> ranges(body.getAddressRanges());
@@ -290,7 +294,7 @@ int main(int argc, char** argv) {
         else usage = true;
     }
     if (usage || target.empty() || (native && (!trace.empty() || !mode.empty()))) {
-        std::cerr << "usage: enigma_model_dump ELF OUT [--trace FILE] [--only|--without LIST] | --native   [--bridge ADDRESS MEMBERS XML]\n";
+        std::cerr << "usage: enigma_model_dump ELF OUT [--trace FILE] [--only|--without LIST] | --native\n";
         return 2;
     }
     std::set<std::string> listed;
