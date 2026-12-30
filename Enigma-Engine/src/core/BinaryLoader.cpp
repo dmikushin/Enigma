@@ -451,7 +451,7 @@ public:
                 hdrSize = std::min(hdrSize, section.virtualAddress > hdrVa
                                                 ? section.virtualAddress - hdrVa : 0);
             }
-            if (hdrSize > 64) {
+            if (hdrSize > 0) {
                 std::vector<uint8_t> hdrBytes(rawData_.begin(),
                                               rawData_.begin() + static_cast<std::ptrdiff_t>(hdrSize));
                 Address hdrAddr(ramSpace, static_cast<int64_t>(hdrVa));
@@ -583,6 +583,7 @@ public:
                     static_cast<long long>(section.virtualSize - held), false));
             }
         }
+        if (formatName_ == "ELF") populateELFSegmentRest(mem, ramSpace, fileBudget);
 
         for (const auto& sym : symbols_) {
             if (sym.isFunction && sym.address > 0) {
@@ -769,6 +770,56 @@ public:
     }
 
 private:
+    // Map the file bytes of PT_LOAD segments that no section describes, as the process has them. As in
+    // Ghidra, such a block is not executable, so that no analyzer takes it for code, and up to 255 zeros
+    // are padding between sections.
+    void populateELFSegmentRest(DefaultMemory* mem, AddressSpace* ramSpace, uint64_t& fileBudget) const {
+        std::map<uint64_t, uint64_t> mapped; // start -> end of the memory there is, without overlaps
+        auto add = [&](uint64_t start, uint64_t end) {
+            auto it = mapped.upper_bound(start);
+            if (it != mapped.begin() && std::prev(it)->second >= start) --it;
+            while (it != mapped.end() && it->first <= end) {
+                start = std::min(start, it->first);
+                end = std::max(end, it->second);
+                it = mapped.erase(it);
+            }
+            mapped.emplace(start, end);
+        };
+        for (const MemoryBlock* b : mem->getBlocks())
+            add(b->getStart().getUnsignedOffset(), b->getStart().getUnsignedOffset() + static_cast<uint64_t>(b->getSize()));
+
+        for (size_t i = 0; i < phdrs_.size(); ++i) {
+            const auto& p = phdrs_[i];
+            if (p.type != 1 || p.offset >= rawData_.size()) continue; // PT_LOAD
+            const uint64_t end = p.vaddr + std::min({p.filesz, p.memsz, uint64_t{rawData_.size()} - p.offset,
+                                                     UINT64_MAX - p.vaddr});
+            int part = 0;
+            for (uint64_t at = p.vaddr; at < end;) {
+                auto next = mapped.upper_bound(at);
+                if (next != mapped.begin() && std::prev(next)->second > at) {
+                    at = std::prev(next)->second;
+                    continue;
+                }
+                const uint64_t stop = next == mapped.end() ? end : std::min(end, next->first), size = stop - at;
+                const auto first = rawData_.begin() + static_cast<std::ptrdiff_t>(p.offset + (at - p.vaddr));
+                if (size <= fileBudget && (size > 255 || std::any_of(first, first + static_cast<std::ptrdiff_t>(size),
+                                                                     [](uint8_t b) { return b != 0; }))) {
+                    fileBudget -= size;
+                    std::vector<uint8_t> bytes(first, first + static_cast<std::ptrdiff_t>(size));
+                    applyELFPointers(at, bytes);
+                    const Address start(ramSpace, static_cast<int64_t>(at));
+                    auto* block = mem->createInitializedBlock(
+                        "segment_" + std::to_string(i) + "." + std::to_string(++part), start,
+                        static_cast<long long>(size), false);
+                    block->putBytes(start, bytes.data(), static_cast<int>(size));
+                    block->setPermissions((p.flags & 4) != 0, (p.flags & 2) != 0, false);
+                }
+                at = stop;
+            }
+            if (p.vaddr < end) add(p.vaddr, end);
+        }
+    }
+
     // The undefined symbols as Ghidra has them: a function or a variable of an unknown library, with an
     // address in the artificial block EXTERNAL that the words of its relocations hold.
     void populateELFExternals(ProgramDB* program, DefaultMemory* mem, AddressSpace* ramSpace) {
