@@ -301,6 +301,8 @@ void applyClibPrototypes(Program* program, int pointerSize, TaskMonitor* monitor
                 types.push_back(type);
             }
             if (!resolved) continue;
+            DataType* returned = archive.dataType(dtm, prototype.returnType, pointerSize, false);
+            if (!returned) continue;
             while (!function->getParameters().empty())
                 function->removeVariable(function->getParameters().front());
             for (size_t i = 0; i < types.size(); ++i) {
@@ -308,6 +310,7 @@ void applyClibPrototypes(Program* program, int pointerSize, TaskMonitor* monitor
                 const std::string name = given.empty() ? "param_" + std::to_string(i + 1) : given;
                 function->addParameter(new ParameterImpl(name, types[i], program));
             }
+            function->setReturnType(returned);
             // The prototype replaces the table's known signatures, which run after the
             // byte analyzers: a signature object keeps them from replacing this one again.
             function->setSignature(new FunctionSignatureImpl(function->getName()));
