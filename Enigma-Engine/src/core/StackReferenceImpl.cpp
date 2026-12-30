@@ -4,15 +4,11 @@
 
 namespace ghidra {
 
-StackReferenceImpl::StackReferenceImpl(Address fromAddr, int stackOffset, const RefType* type,
+StackReferenceImpl::StackReferenceImpl(Address fromAddr, Address stackAddr, const RefType* type,
                                        SourceType source, int operandIndex, bool isPrimary, long id)
-    : fromAddr_(fromAddr), stackOffset_(stackOffset), type_(type),
+    : fromAddr_(fromAddr), stackAddr_(stackAddr), type_(type),
       operandIndex_(operandIndex), source_(source),
       isPrimary_(isPrimary), id_(id) {}
-
-Address StackReferenceImpl::getToAddress() const {
-    return Address(const_cast<AddressSpace*>(fromAddr_.getAddressSpace()), stackOffset_);
-}
 
 bool StackReferenceImpl::operator==(const Reference& other) const {
     if (id_ >= 0 && other.getID() >= 0)
@@ -29,7 +25,7 @@ bool StackReferenceImpl::operator!=(const Reference& other) const {
 std::string StackReferenceImpl::toString() const {
     std::ostringstream oss;
     oss << "StackRef[from=" << fromAddr_.toString()
-        << ", stackOffset=" << stackOffset_
+        << ", stackOffset=" << getStackOffset()
         << ", type=" << (type_ ? type_->getName() : "null")
         << "]";
     return oss.str();

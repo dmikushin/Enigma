@@ -38,7 +38,6 @@
 #include <ghidra/OperandReferenceAnalyzer.h>
 #include <ghidra/DataOperandReferenceAnalyzer.h>
 #include <ghidra/ConstantPropagationAnalyzer.h>
-#include <ghidra/StackReferenceAnalyzer.h>
 #include <ghidra/StackVariableAnalyzer.h>
 #include <ghidra/RelocationTable.h>
 #include <ghidra/ReferenceManager.h>
@@ -555,7 +554,6 @@ int main(int argc, char* argv[]) {
     registerAnalyzer("OperandReferenceAnalyzer", []() -> std::unique_ptr<Analyzer> { return std::make_unique<OperandReferenceAnalyzer>(); });
     registerAnalyzer("DataOperandReferenceAnalyzer", []() -> std::unique_ptr<Analyzer> { return std::make_unique<DataOperandReferenceAnalyzer>(); });
     registerAnalyzer("ConstantPropagationAnalyzer", []() -> std::unique_ptr<Analyzer> { return std::make_unique<ConstantPropagationAnalyzer>(); });
-    registerAnalyzer("StackReferenceAnalyzer", []() -> std::unique_ptr<Analyzer> { return std::make_unique<StackReferenceAnalyzer>(); });
     registerAnalyzer("StackVariableAnalyzer", []() -> std::unique_ptr<Analyzer> { return std::make_unique<StackVariableAnalyzer>(); });
     registerAnalyzer("FragmentMergeAnalyzer", []() -> std::unique_ptr<Analyzer> { return std::make_unique<FragmentMergeAnalyzer>(); });
     registerAnalyzer("ImportThunkAnalyzer", []() -> std::unique_ptr<Analyzer> { return std::make_unique<ImportThunkAnalyzer>(); });

@@ -50,6 +50,7 @@ PrototypeModel::PrototypeModel(const std::string& name, PrototypeModel* model)
         stackshift_ = model->stackshift_;
         inputListType_ = model->inputListType_;
         compatModel_ = model;
+        killedByCall_ = model->killedByCall_;
         hasThisParameter_ = model->hasThisParameter_ || name == "__thiscall";
         isConstructor_ = model->isConstructor_;
         hasUponEntry_ = model->hasUponEntry_;

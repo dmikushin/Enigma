@@ -15,6 +15,7 @@
 #include <ghidra/GenericCallingConvention.h>
 #include <ghidra/InputListType.h>
 #include <ghidra/ParamList.h>
+#include <ghidra/Varnode.h>
 #include <memory>
 #include <string>
 #include <vector>
@@ -104,6 +105,10 @@ public:
     void setInputParams(std::unique_ptr<ParamList> p) { inputParams_ = std::move(p); }
     void setOutputParams(std::unique_ptr<ParamList> p) { outputParams_ = std::move(p); }
 
+    /// What a call overwrites, as the compiler spec tells
+    const std::vector<Varnode>& getKilledByCallList() const { return killedByCall_; }
+    void setKilledByCallList(std::vector<Varnode> list) { killedByCall_ = std::move(list); }
+
     void buildParamList(const std::string& strategy);
 
     void assignParameterStorage(PrototypePieces& proto, DataTypeManager* dtManager,
@@ -145,6 +150,7 @@ private:
     std::unique_ptr<ParamList> inputParams_;
     std::unique_ptr<ParamList> outputParams_;
     PrototypeModel* compatModel_ = nullptr;
+    std::vector<Varnode> killedByCall_;
 };
 
 } // namespace ghidra

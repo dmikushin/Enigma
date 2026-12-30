@@ -11,27 +11,33 @@
 /// \brief Implementation of FunctionManager
 #include <ghidra/FunctionManager.h>
 #include <ghidra/AutoNaming.h>
+#include <ghidra/CompilerSpec.h>
+#include <ghidra/Program.h>
 #include <algorithm>
 
 namespace ghidra {
 
+// The conventions are those of the compiler spec, and those that somebody has added to the program.
+static const CompilerSpec* compilerSpecOf(const Program* program) { return program ? program->getCompilerSpec() : nullptr; }
+
 std::vector<std::string> FunctionManager::getCallingConventionNames() const {
-    std::vector<std::string> names;
-    for (const auto& pair : callingConventions_) {
-        names.push_back(pair.first);
-    }
+    const CompilerSpec* spec = compilerSpecOf(program_);
+    std::vector<std::string> names = spec ? spec->getCallingConventionNames() : std::vector<std::string>{};
+    for (const auto& pair : callingConventions_)
+        if (!spec || !spec->getCallingConvention(pair.first)) names.push_back(pair.first);
     return names;
 }
 
 PrototypeModel* FunctionManager::getDefaultCallingConvention() const {
-    if (defaultCallingConventionName_.empty()) return nullptr;
-    auto it = callingConventions_.find(defaultCallingConventionName_);
-    return (it != callingConventions_.end()) ? it->second.get() : nullptr;
+    const CompilerSpec* spec = compilerSpecOf(program_);
+    return spec ? spec->getDefaultCallingConvention() : nullptr;
 }
 
 PrototypeModel* FunctionManager::getCallingConvention(const std::string& name) const {
     auto it = callingConventions_.find(name);
-    return (it != callingConventions_.end()) ? it->second.get() : nullptr;
+    if (it != callingConventions_.end()) return it->second.get();
+    const CompilerSpec* spec = compilerSpecOf(program_);
+    return spec ? spec->getCallingConvention(name) : nullptr;
 }
 
 Function* FunctionManager::createFunction(const std::string& name, Address entryPoint,

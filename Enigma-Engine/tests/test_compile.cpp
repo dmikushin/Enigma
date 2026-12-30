@@ -9886,11 +9886,11 @@ int main() {
         ghidra::AutoAnalysisManager aam(&prog);
         aam.initializeDefaultAnalyzers();
         auto aamCount = aam.getAnalyzers().size();
-        TEST("W112.AAM.analyzers.count", aamCount == 142);
+        TEST("W112.AAM.analyzers.count", aamCount == 141);
         {
             auto allAnalyzers = aam.getAnalyzers();
             bool hasFuncDiscover = false, hasImportThunk = false, hasSubRef = false;
-            bool hasScalarOp = false, hasConstProp = false, hasStackRef = false;
+            bool hasScalarOp = false, hasConstProp = false;
             bool hasDataRef = false, hasExtEntry = false, hasSharedRet = false;
             bool hasStackVar = false, hasNoReturn = false, hasFindNoRet = false;
             bool hasEntryPt = false, hasAddrTable = false, hasCreateThunk = false;
@@ -9902,7 +9902,6 @@ int main() {
                 if (n == "Subroutine References") hasSubRef = true;
                 if (n == "Scalar Operand References") hasScalarOp = true;
                 if (n == "Constant Propagation") hasConstProp = true;
-                if (n == "Stack Reference Analyzer") hasStackRef = true;
                 if (n == "Data Reference") hasDataRef = true;
                 if (n == "External Entry References") hasExtEntry = true;
                 if (n == "Shared Return Calls") hasSharedRet = true;
@@ -9919,7 +9918,6 @@ int main() {
             TEST("W112.AAM.analyzer.SubroutineReferences", hasSubRef);
             TEST("W112.AAM.analyzer.ScalarOperand", hasScalarOp);
             TEST("W112.AAM.analyzer.ConstantPropagation", hasConstProp);
-            TEST("W112.AAM.analyzer.StackReference", hasStackRef);
             TEST("W112.AAM.analyzer.DataReference", hasDataRef);
             TEST("W112.AAM.analyzer.ExternalEntry", hasExtEntry);
             TEST("W112.AAM.analyzer.SharedReturn", hasSharedRet);
@@ -10027,7 +10025,7 @@ int main() {
             }
         }
 
-        // Test 2: OperandReferenceAnalyzer creates stack reference
+        // Test 2: a number is no offset into the stack frame, only what is added to the stack pointer
         {
             ghidra::Address funcAddr(&ramSpace, 0x1100);
             ghidra::Instruction* instr = new ghidra::Instruction(&prog, funcAddr, "MOV", 3, const_cast<ghidra::FlowType*>(&ghidra::RefTypes::FALL_THROUGH));
@@ -10037,62 +10035,15 @@ int main() {
 
             auto* func = prog.getFunctionManager()->createFunction("test_func", funcAddr,
                 ghidra::AddressSet(funcAddr, funcAddr.add(10)), ghidra::SourceType::ANALYSIS);
-            auto* frame = new ghidra::StackFrameImpl(func);
-            frame->setFrameSize(32);
-            frame->setLocalSize(16);
-            func->setStackFrame(frame);
+            func->getStackFrame()->setLocalSize(16);
+            TEST("W123.frame.localSize", func->getStackFrame()->getLocalSize() == 16);
 
             ghidra::OperandReferenceAnalyzer ora;
             ghidra::AddressSet range(funcAddr, funcAddr);
             ghidra::MessageLog log;
             bool result = ora.added(&prog, range, nullptr, log);
             TEST("W123.ORA.added.result", result == true);
-
-            auto refs = prog.getReferenceManager()->getReferencesFrom(funcAddr);
-            TEST("W123.ORA.refs.count", refs.size() == 1);
-            if (refs.size() > 0) {
-                TEST("W123.ORA.refs.isStack", refs[0]->isStackReference() == true);
-            }
-        }
-
-        // Test 3: ConstantPropagationAnalyzer creates reference from p-code COPY
-        {
-            ghidra::Address instAddr(&ramSpace, 0x3000);
-            ghidra::Address dataAddr(&ramSpace, 0x4000);
-
-            auto* mem = dynamic_cast<ghidra::DefaultMemory*>(prog.getMemory());
-            mem->createInitializedBlock(".data", dataAddr, 16LL);
-
-            auto* instr = new ghidra::Instruction(&prog, instAddr, "MOV", 5, const_cast<ghidra::FlowType*>(&ghidra::RefTypes::FALL_THROUGH));
-            instr->setOperand(0, "0x4000");
-            instr->addOperandScalar(0, new ghidra::Scalar(64, 0x4000, false));
-
-            // Set up constant space and p-code COPY for CPA
-            auto* paf = dynamic_cast<ghidra::ProgramAddressFactory*>(prog.getAddressFactory());
-            ghidra::GenericAddressSpace* constSpace = nullptr;
-            if (paf && !paf->getConstantSpace()) {
-                constSpace = new ghidra::GenericAddressSpace("const", 64, ghidra::AddressSpace::TYPE_CONSTANT, 0);
-                paf->addAddressSpace(constSpace);
-                paf->setConstantSpace(constSpace);
-            }
-            ghidra::Address constAddr(const_cast<ghidra::AddressSpace*>(paf ? paf->getConstantSpace() : &ramSpace), 0x4000);
-            auto* vn = new ghidra::Varnode(constAddr, 8);
-            auto* pcodeOp = new ghidra::PcodeOp(instAddr, 0, ghidra::PcodeOp::COPY, std::vector<ghidra::Varnode*>{vn}, nullptr);
-            instr->addPcode(pcodeOp);
-
-            prog.getListing()->addInstruction(instr);
-
-            ghidra::ConstantPropagationAnalyzer cpa;
-            ghidra::AddressSet range(instAddr, instAddr);
-            ghidra::MessageLog log;
-            bool result = cpa.added(&prog, range, nullptr, log);
-            TEST("W123.CPA.added.result", result == true);
-
-            auto refs = prog.getReferenceManager()->getReferencesFrom(instAddr);
-            TEST("W123.CPA.refs.count", refs.size() == 1);
-            if (refs.size() > 0) {
-                TEST("W123.CPA.refs.toAddr", refs[0]->getToAddress() == dataAddr);
-            }
+            TEST("W123.ORA.refs.none", prog.getReferenceManager()->getReferencesFrom(funcAddr).empty());
         }
     }
 

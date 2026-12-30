@@ -222,7 +222,7 @@ bool ScalarOperandAnalyzer::addReference(Program* program, Instruction* instr,
     }
 
     MemoryBlock* block = program->getMemory()->getBlock(addr);
-    if (block == nullptr || !block->isInitialized()) {
+    if (block == nullptr) { // .bss has no bytes but it has variables
         Symbol* sym = program->getSymbolTable()->getPrimarySymbol(addr);
         if (sym == nullptr || sym->getSource() == SourceType::DEFAULT) {
             return false;

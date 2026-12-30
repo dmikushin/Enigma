@@ -1,1834 +1,800 @@
 #include <ghidra/SymbolicPropogator.h>
-#include <ghidra/AddressSpace.h>
+
+#include <ghidra/AbstractIntegerDataType.h>
 #include <ghidra/AddressFactory.h>
 #include <ghidra/CompilerSpec.h>
+#include <ghidra/DefaultDataType.h>
+#include <ghidra/FlowOverride.h>
+#include <ghidra/Function.h>
 #include <ghidra/FunctionManager.h>
+#include <ghidra/FunctionSignature.h>
+#include <ghidra/Language.h>
 #include <ghidra/Listing.h>
 #include <ghidra/Memory.h>
 #include <ghidra/MemoryBlock.h>
+#include <ghidra/PcodeOp.h>
+#include <ghidra/Pointer.h>
 #include <ghidra/Reference.h>
 #include <ghidra/ReferenceManager.h>
-#include <ghidra/RefType.h>
-#include <ghidra/Register.h>
-#include <ghidra/RegisterValue.h>
-#include <ghidra/TaskMonitor.h>
-#include <ghidra/Varnode.h>
-#include <ghidra/VarnodeContext.h>
-#include <ghidra/PcodeOp.h>
-#include <ghidra/Language.h>
+#include <ghidra/SignatureSource.h>
 #include <ghidra/SymbolTable.h>
-#include <ghidra/FlowOverride.h>
+#include <ghidra/TaskMonitor.h>
+#include <ghidra/TypeDef.h>
+#include <ghidra/Undefined.h>
+#include <ghidra/VariableStorage.h>
 
-#include <stack>
-#include <unordered_set>
-#include <cstdlib>
-#include <cstring>
-#include <sstream>
-#include <iostream>
 #include <algorithm>
+#include <limits>
+#include <optional>
+#include <unordered_set>
 
 namespace ghidra {
 
-// mask for sub-piece extraction (matching Java)
-static int64_t maskSize[9] = {
-    0xffLL, 0xffLL, 0xffffLL, 0xffffffLL, 0xffffffffLL, 0xffffffffffLL,
-    0xffffffffffffLL, 0xffffffffffffffLL, static_cast<int64_t>(0xffffffffffffffffULL)
+namespace {
+
+constexpr int maxExtraInstructions = 16; // followed again after a flow joins one that was followed before
+constexpr int maxEqualInstructions = 102; // zeros and padding are no code
+
+using Constant = std::optional<int64_t>;
+
+int64_t maskOf(int size) { return size >= 8 ? -1 : (int64_t(1) << (8 * std::max(size, 1))) - 1; }
+
+// The operations on constants, as Ghidra's SymbolicPropogator computes them. Empty: no result.
+// Three of them are not what the p-code means. They are kept, because the references are to be
+// Ghidra's: INT_RIGHT extends the sign, INT_SRIGHT does not, and constants outside of -128..127
+// never compare as equal, which Ghidra does with Java's == on two Long objects.
+Constant evaluate(int opcode, int64_t a, int64_t b, int size) {
+    const auto ua = static_cast<uint64_t>(a), ub = static_cast<uint64_t>(b);
+    const int64_t mask = maskOf(size);
+    const bool divides = b != 0 && !(b == -1 && a == std::numeric_limits<int64_t>::min());
+    const bool equal = a == b && a >= -128 && a <= 127;
+    const auto signOf = [&](uint64_t v) { return (v >> (8 * std::min(size, 8) - 1) & 1) != 0; };
+    switch (opcode) {
+    case PcodeOp::INT_CARRY: return (ua & static_cast<uint64_t>(mask)) > ((ua + ub) & static_cast<uint64_t>(mask));
+    case PcodeOp::INT_SCARRY: return signOf(ua) == signOf(ub) && signOf(ua + ub) != signOf(ua);
+    case PcodeOp::INT_SBORROW: return signOf(ua) != signOf(ub) && signOf(ua - ub) != signOf(ua);
+    case PcodeOp::INT_2COMP: return static_cast<int64_t>((0 - ua) & static_cast<uint64_t>(mask));
+    case PcodeOp::INT_NEGATE: return ~a;
+    case PcodeOp::INT_XOR: case PcodeOp::BOOL_XOR: return a ^ b;
+    case PcodeOp::BOOL_AND: return a & b;
+    case PcodeOp::BOOL_OR: return a | b;
+    case PcodeOp::BOOL_NEGATE: return a == 0;
+    case PcodeOp::INT_RIGHT: return a >> (b & 63);
+    case PcodeOp::INT_SRIGHT: return static_cast<int64_t>(ua >> (b & 63));
+    case PcodeOp::INT_MULT: return static_cast<int64_t>(ua * ub);
+    case PcodeOp::INT_DIV: case PcodeOp::INT_SDIV: return divides ? Constant(a / b) : std::nullopt;
+    case PcodeOp::INT_REM: case PcodeOp::INT_SREM: return divides ? Constant(a % b) : std::nullopt;
+    case PcodeOp::INT_LESS: return ua < ub;
+    case PcodeOp::INT_LESSEQUAL: return ua <= ub;
+    case PcodeOp::INT_SLESS: return a < b;
+    case PcodeOp::INT_SLESSEQUAL: return a <= b;
+    case PcodeOp::INT_EQUAL: return equal;
+    case PcodeOp::INT_NOTEQUAL: return !equal;
+    default: return std::nullopt;
+    }
+}
+
+bool readsSigned(int opcode, int input) {
+    switch (opcode) {
+    case PcodeOp::INT_SRIGHT: return input == 0;
+    case PcodeOp::INT_MULT: case PcodeOp::INT_SDIV: case PcodeOp::INT_SREM: case PcodeOp::INT_SLESS: case PcodeOp::INT_SLESSEQUAL:
+        return true;
+    default: return false;
+    }
+}
+
+bool isPointer(DataType* type) {
+    if (auto* definition = dynamic_cast<TypeDef*>(type)) type = definition->getBaseDataType();
+    return dynamic_cast<Pointer*>(type) != nullptr;
+}
+
+Address addressIn(const AddressSpace* space, int64_t offset) { return Address(const_cast<AddressSpace*>(space), offset); }
+
+} // namespace
+
+// What remains to be followed. The state of the context belongs to it: both are taken back in reverse order.
+struct SymbolicPropogator::SavedFlow {
+    const FlowType* type;
+    Address source, destination;
+    int pcodeIndex;
+    int continueAfterHittingFlow;
 };
 
-// ============================================================================
-// Constructor / Destructor
-// ============================================================================
+SymbolicPropogator::SymbolicPropogator(Program* p, bool record)
+    : program(p), context(std::make_unique<VarnodeContext>(p, record)), recordStartEndState(record),
+      pointerMask(maskOf(p->getDefaultPointerSize())) {}
 
-SymbolicPropogator::SymbolicPropogator(Program* program_)
-    : SymbolicPropogator(program_, true) {
+SymbolicPropogator::~SymbolicPropogator() = default;
+
+bool SymbolicPropogator::isSupported(const Program* program) {
+    return program && program->getLanguage() && program->getLanguage()->supportsPcode() && program->getCompilerSpec();
 }
 
-SymbolicPropogator::SymbolicPropogator(Program* program_, bool recordStartEndState_)
-    : program(program_),
-      recordStartEndState(recordStartEndState_)
-{
-    Language* language = program->getLanguage();
-    if (language) {
-        const AddressFactory* af = language->getAddressFactory();
-        (void)af;
-    }
-    programContext = nullptr;
-    spaceContext = nullptr;
-    setPointerMask(program);
-    context = new VarnodeContext(program, programContext, spaceContext, recordStartEndState);
-    context->setDebug(debug);
-}
-
-SymbolicPropogator::~SymbolicPropogator() {
-    delete context;
-    // programContext and spaceContext are not owned (or they're null)
-}
-
-void SymbolicPropogator::setDebug(bool debug_) {
-    debug = debug_;
-    if (context) context->setDebug(debug_);
-}
-
-void SymbolicPropogator::setPointerMask(Program* program_) {
-    int ptrSize = program_->getDefaultPointerSize();
-    if (ptrSize > 8) ptrSize = 8;
-    pointerSize = ptrSize;
-    pointerMask = maskSize[ptrSize];
-    pointerSizedDT = nullptr;
-}
-
-// ============================================================================
-// initValidAddressSpaces
-// ============================================================================
-
-void SymbolicPropogator::initValidAddressSpaces() {
-    Language* language = program->getLanguage();
-    if (!language) return;
-
-    AddressSpace* defaultDataSpace = language->getDefaultDataSpace();
-    AddressSpace* defaultspace = language->getDefaultSpace();
-    defaultSpacesAreTheSame = (defaultspace->getSpaceID() == defaultDataSpace->getSpaceID());
-
-    const AddressFactory* af = program->getAddressFactory();
-    AddressSpace* defaultAddrSpace = const_cast<AddressSpace*>(af->getDefaultAddressSpace());
-
-    memorySpaces.clear();
-    auto spaces = af->getAddressSpaces();
-    for (const AddressSpace* entry : spaces) {
-        AddressSpace* space = const_cast<AddressSpace*>(entry);
-        if (!space->isLoadedMemorySpace()) continue;
-
-        if (space->isOverlaySpace()) {
-            AddressSpace* baseSpace = space->getPhysicalSpace();
-            if (baseSpace->getSpaceID() != defaultDataSpace->getSpaceID() &&
-                baseSpace->getSpaceID() != defaultspace->getSpaceID()) {
-                continue;
-            }
-        } else if (space->getSpaceID() != defaultDataSpace->getSpaceID() &&
-                   space->getSpaceID() != defaultspace->getSpaceID()) {
-            continue;
-        }
-
-        if (space->getSpaceID() == defaultAddrSpace->getSpaceID()) {
-            memorySpaces.insert(memorySpaces.begin(), space);
-        } else {
-            memorySpaces.push_back(space);
-        }
-    }
-}
-
-// ============================================================================
-// saveOffCurrentContext
-// ============================================================================
-
-VarnodeContext* SymbolicPropogator::saveOffCurrentContext(const Address& startAddr) {
-    (void)startAddr;
-    VarnodeContext* newContext = new VarnodeContext(program, nullptr, nullptr, recordStartEndState);
-    newContext->setDebug(debug);
-    return newContext;
-}
-
-// ============================================================================
-// flowConstants - public entry point
-// ============================================================================
-
-AddressSet SymbolicPropogator::flowConstants(const Address& startAddr,
-                                              const AddressSetView* restrictSet,
-                                              ContextEvaluator* eval,
-                                              bool saveContext,
-                                              TaskMonitor* monitor)
-{
-    this->evaluator = eval;
-    initValidAddressSpaces();
-
-    savedProgramContext = programContext;
-    savedSpaceContext = spaceContext;
-
-    if (!saveContext) {
-        context = saveOffCurrentContext(startAddr);
-    }
-
+AddressSet SymbolicPropogator::flowConstants(const Address& startAddr, const AddressSetView* restrictSet, ContextEvaluator* eval,
+                                             bool saveContext, TaskMonitor* monitor) {
+    evaluator = eval;
+    if (!saveContext) context = std::make_unique<VarnodeContext>(program, recordStartEndState);
     context->flowToAddress(Address::NO_ADDRESS, startAddr);
-
+    for (const auto& [reg, value] : program->getLanguage()->getTrackedRegisters(startAddr))
+        context->putValue(context->getRegisterVarnode(reg), context->createConstantVarnode(static_cast<int64_t>(value), reg->getMinimumByteSize()), false);
     context->propogateResults(false);
-
-    AddressSet bodyDone;
-    try {
-        bodyDone = flowConstants(startAddr, restrictSet, eval, context, monitor);
-    } catch (...) {
-        programContext = savedProgramContext;
-        spaceContext = savedSpaceContext;
-        throw;
-    }
-
-    programContext = savedProgramContext;
-    spaceContext = savedSpaceContext;
+    AddressSet body = flowConstants(Address::NO_ADDRESS, startAddr, restrictSet, monitor);
     readExecutableAddress = context->readExecutableCode();
-
-    return bodyDone;
+    return body;
 }
 
-// ============================================================================
-// flowConstants - internal with VarnodeContext
-// ============================================================================
-
-AddressSet SymbolicPropogator::flowConstants(const Address& startAddr,
-                                              const AddressSetView* restrictSet,
-                                              ContextEvaluator* eval,
-                                              VarnodeContext* vContext,
-                                              TaskMonitor* monitor)
-{
-    return flowConstants(Address::NO_ADDRESS, startAddr, restrictSet, eval, vContext, monitor);
+void SymbolicPropogator::save(std::vector<SavedFlow>& flows, const FlowType* type, const Address& from, const Address& to,
+                              int pcodeIndex, int continueAfterHittingFlow) {
+    flows.push_back({type, from, to, pcodeIndex, continueAfterHittingFlow});
+    context->pushMemState(pcodeIndex != 0);
 }
 
-AddressSet SymbolicPropogator::flowConstants(const Address& fromAddr,
-                                              const Address& startAddr,
-                                              const AddressSetView* restrictSet,
-                                              ContextEvaluator* eval,
-                                              VarnodeContext* vContext,
-                                              TaskMonitor* monitor)
-{
+AddressSet SymbolicPropogator::flowConstants(const Address& fromAddr, const Address& startAddr, const AddressSetView* restrictSet,
+                                             TaskMonitor* monitor) {
     visitedBody = AddressSet();
-    std::unordered_set<Address> doNotFlowTo;
-
-    std::stack<SavedFlowState> contextStack;
-    contextStack.push(SavedFlowState(vContext, nullptr, fromAddr, startAddr,
-                                     SavedFlowState::NOT_CONTINUING_CURRRENTLY));
     canceled = false;
+    std::vector<SavedFlow> flows;
+    save(flows, nullptr, fromAddr, startAddr, 0, NOT_CONTINUING);
+    std::unordered_map<Address, std::unordered_set<Address>> visited; // target -> sources
 
-    bool callCouldCauseBadStackDepth = false;
-    if (program->getCompilerSpec() && program->getCompilerSpec()->getDefaultCallingConvention()) {
-        callCouldCauseBadStackDepth =
-            program->getCompilerSpec()->getDefaultCallingConvention()->getExtraPop() ==
-            PrototypeModel::UNKNOWN_EXTRAPOP;
-    }
-    (void)callCouldCauseBadStackDepth;
+    while (!flows.empty()) {
+        if (canceled || (monitor && monitor->isCancelled())) break;
+        const SavedFlow flow = flows.back();
+        flows.pop_back();
+        context->popMemState();
+        Address nextAddr = flow.destination;
+        int pcodeStartIndex = flow.pcodeIndex;
+        int continueAfterHittingFlow = flow.continueAfterHittingFlow;
 
-    std::map<Address, std::unordered_set<Address>> visitedMap;
-
-    while (!contextStack.empty()) {
-        if (monitor && monitor->isCancelled()) return visitedBody;
-        if (canceled) return visitedBody;
-
-        SavedFlowState nextFlow = contextStack.top();
-        contextStack.pop();
-
-        bool justPopped = true;
-        Address nextAddr = nextFlow.destination;
-        Address flowFromAddr = nextFlow.source;
-        const FlowType* flowType = nextFlow.flowType;
-        int pcodeStartIndex = nextFlow.pcodeIndex;
-        int continueAfterHittingFlow = nextFlow.continueAfterHittingFlow;
-        nextFlow.restoreState();
-
-        if (flowType != nullptr) {
-            if (flowType->isCall()) {
-                AddressSet savedBody = visitedBody;
-                Function* func = getFunctionAt(nextAddr);
-                if (func && flowCallDepth < MAX_FLOW_CALL_DEPTH) {
-                    flowCallDepth++;
-                    try {
-                        flowConstants(nextFlow.source, nextAddr, &func->getBody(), eval, vContext, monitor);
-                    } catch (...) {
-                        // best-effort: a failed sub-flow must not abort the whole pass
-                    }
-                    flowCallDepth--;
-                }
-                visitedBody = savedBody;
-                continue;
+        if (flow.type && flow.type->isCall()) { // of an inline function
+            Function* func = getFunctionAt(nextAddr);
+            if (func && flowCallDepth < MAX_FLOW_CALL_DEPTH) {
+                AddressSet body = std::move(visitedBody);
+                ++flowCallDepth;
+                flowConstants(flow.source, nextAddr, &func->getBody(), monitor);
+                --flowCallDepth;
+                visitedBody = std::move(body);
             }
-
-            if (flowType->isJump() && !flowType->isConditional()) {
-                Function* func = getFunctionAt(nextAddr);
-                if (func != nullptr && !func->getBody().contains(startAddr)) {
-                    vContext->flowStart(nextAddr);
-                    handleFunctionSideEffects(getInstructionAt(flowFromAddr), nextAddr, monitor);
-                    continue;
-                }
-            }
-        }
-
-        if (doNotFlowTo.find(nextAddr) != doNotFlowTo.end()) {
             continue;
         }
-
-        auto visitIt = visitedMap.find(nextAddr);
-        if (visitIt != visitedMap.end()) {
-            if (visitIt->second.find(flowFromAddr) != visitIt->second.end()) {
+        if (flow.type && flow.type->isJump() && !flow.type->isConditional()) {
+            Function* func = getFunctionAt(nextAddr);
+            Instruction* jump = getInstructionAt(flow.source);
+            if (func && jump && !func->getBody().contains(startAddr)) { // a tail call
+                context->flowStart(nextAddr);
+                handleFunctionSideEffects(jump, nextAddr, monitor);
                 continue;
             }
-            if (continueAfterHittingFlow == SavedFlowState::NOT_CONTINUING_CURRRENTLY) {
-                continueAfterHittingFlow = 0;
-            }
-        } else {
-            visitedMap[nextAddr] = std::unordered_set<Address>();
-            if (continueAfterHittingFlow == SavedFlowState::NOT_CONTINUING_CURRRENTLY &&
-                visitedBody.contains(nextAddr)) {
-                continueAfterHittingFlow = 0;
-            }
         }
-        visitedMap[nextAddr].insert(flowFromAddr);
 
-        vContext->flowToAddress(flowFromAddr, nextAddr);
+        const auto [sources, isNew] = visited.try_emplace(nextAddr);
+        if (!isNew && sources->second.count(flow.source)) continue;
+        if (continueAfterHittingFlow == NOT_CONTINUING && (!isNew || visitedBody.contains(nextAddr))) continueAfterHittingFlow = 0;
+        sources->second.insert(flow.source);
 
-        lastFullHashCode = 0;
-        lastInstrCode = -1;
-        sameInstrCount = 0;
-        Address maxAddr;
+        context->flowToAddress(fromAddr, nextAddr);
+        lastBytes.clear();
+        sameInstructions = 0;
+        bool justPopped = true;
         while (nextAddr.isValid()) {
             if (monitor && monitor->isCancelled()) return visitedBody;
-
-            vContext->flowStart(nextAddr);
-
-            if (!visitedBody.contains(nextAddr)) {
-                continueAfterHittingFlow = SavedFlowState::NOT_CONTINUING_CURRRENTLY;
-            }
-
-            if (restrictSet != nullptr && !restrictSet->contains(nextAddr)) {
-                break;
-            }
-
+            context->flowStart(nextAddr);
+            const bool seen = visitedBody.contains(nextAddr);
+            if (!seen) continueAfterHittingFlow = NOT_CONTINUING;
+            // The body of a function may not be known yet; then it ends where another one begins.
+            if (restrictSet ? !restrictSet->contains(nextAddr) : nextAddr != startAddr && getFunctionAt(nextAddr)) break;
             Instruction* instr = getInstructionAt(nextAddr);
-            if (instr == nullptr) break;
+            if (!instr || checkSameInstructionRun(instr)) break;
 
-            const FlowType* originalFlowType = instr->getFlowType();
-
-            if (checkSameInstructionRun(instr)) {
-                break;
-            }
-
-            Address minInstrAddress = instr->getMinAddress();
-            maxAddr = instr->getMaxAddress();
-
-            // Check for delay slots (simplified: just use length)
-            int fallOff = instr->getDefaultFallThroughOffset();
-            maxAddr = minInstrAddress.add(fallOff - 1);
-
-            vContext->setCurrentInstruction(instr);
-
-            if (evaluator != nullptr) {
-                if (evaluator->evaluateContextBefore(vContext, instr)) {
-                    return visitedBody;
-                }
-            }
-
-            bool continueCurrentTrace = applyPcode(contextStack, vContext, instr,
-                                                     pcodeStartIndex, continueAfterHittingFlow, monitor);
+            context->setCurrentInstruction(instr);
+            if (evaluator && evaluator->evaluateContextBefore(context.get(), instr)) return visitedBody;
+            const bool continues = applyPcode(flows, instr, pcodeStartIndex, continueAfterHittingFlow, monitor);
             pcodeStartIndex = 0;
+            if (evaluator && evaluator->evaluateContext(context.get(), instr)) return visitedBody;
 
-            if (evaluator != nullptr) {
-                if (evaluator->evaluateContext(vContext, instr)) {
-                    return visitedBody;
-                }
+            const FlowType* flowType = instr->getFlowType();
+            if (seen && !justPopped) {
+                ++continueAfterHittingFlow; // from NOT_CONTINUING to 0
+                if (continueAfterHittingFlow >= maxExtraInstructions || (flowType && flowType->isCall())) break;
             }
-
-            const FlowType* instrFlow = instr->getFlowType();
-            if (originalFlowType != nullptr && instrFlow != nullptr &&
-                *originalFlowType != *instrFlow && instrFlow->isCall()) {
-                std::vector<Address> targets = getInstructionFlowsAsPcode(instr);
-                for (const Address& target : targets) {
-                    handleFunctionSideEffects(instr, target, monitor);
-                    doNotFlowTo.insert(target);
-                }
-            }
-
-            if (visitedBody.contains(minInstrAddress) && !justPopped) {
-                if (continueAfterHittingFlow > SavedFlowState::NOT_CONTINUING_CURRRENTLY) {
-                    continueAfterHittingFlow++;
-                } else {
-                    continueAfterHittingFlow = 0;
-                }
-                if (continueAfterHittingFlow >= MAX_EXTRA_INSTRUCTION_FLOW ||
-                    (instrFlow && instrFlow->isCall())) {
-                    break;
-                }
-            }
-
-            visitedBody.addRange(minInstrAddress, maxAddr);
+            visitedBody.addRange(nextAddr, nextAddr.add(instr->getLength() - 1));
             justPopped = false;
-            vContext->flowEnd(minInstrAddress);
-
-            bool simpleFlow = isSimpleFallThrough(instrFlow);
-            hitCodeFlow |= !simpleFlow;
-
-            Address fallThru = instr->getFallThrough();
-            nextAddr = Address();
-            if (continueCurrentTrace && fallThru.isValid()) {
-                nextAddr = fallThru;
-            }
+            context->flowEnd(nextAddr);
+            hitCodeFlow |= flowType && (flowType->isCall() || flowType->isJump() || flowType->isTerminal() || !flowType->hasFallthrough());
+            nextAddr = continues ? fallThrough(instr) : Address();
         }
     }
-
     return visitedBody;
 }
 
-// ============================================================================
-// isSimpleFallThrough
-// ============================================================================
-
-bool SymbolicPropogator::isSimpleFallThrough(const FlowType* instrFlow) const {
-    if (instrFlow == nullptr) return true;
-    return !instrFlow->isCall() && !instrFlow->isJump() && !instrFlow->isTerminal() &&
-           instrFlow->hasFallthrough();
+Address SymbolicPropogator::fallThrough(Instruction* instruction) {
+    const FlowType* flow = instruction->getFlowType();
+    if (flow && !flow->hasFallthrough()) return Address();
+    if (flow && flow->isCall()) // Ghidra marks a call that does not return in the flow type
+        for (const PcodeOp* op : getInstructionPcode(instruction))
+            if (op->getOpcode() == PcodeOp::CALL) {
+                const Function* callee = getFunctionAt(op->getInput(0)->getAddress());
+                if (callee && callee->hasNoReturn()) return Address();
+            }
+    return instruction->getFallThrough();
 }
 
-// ============================================================================
-// checkSameInstructionRun
-// ============================================================================
-
-bool SymbolicPropogator::checkSameInstructionRun(Instruction* instr) {
-    // Simplified: just compare instruction address and length
-    static Address lastAddr;
-    static int lastLen = -1;
-    static int count = 0;
-
-    Address addr = instr->getAddress();
-    int len = instr->getLength();
-
-    if (addr.getOffset() == lastAddr.getOffset() && lastAddr.isValid() && len == lastLen) {
-        count++;
-        if (count > MAX_EXACT_INSTRUCTIONS) {
-            count = 0;
-            return true;
-        }
-    } else {
-        count = 0;
-        lastAddr = addr;
-        lastLen = len;
-    }
-    return false;
+bool SymbolicPropogator::checkSameInstructionRun(Instruction* instruction) {
+    std::vector<uint8_t> bytes(static_cast<size_t>(instruction->getLength()));
+    if (program->getMemory()->getBytes(instruction->getAddress(), bytes.data(), static_cast<int>(bytes.size())) <= 0) return false;
+    sameInstructions = bytes == lastBytes ? sameInstructions + 1 : 0;
+    lastBytes = std::move(bytes);
+    return sameInstructions >= maxEqualInstructions;
 }
 
-// ============================================================================
-// Cache Methods
-// ============================================================================
-
-std::vector<PcodeOp*> SymbolicPropogator::getInstructionPcode(Instruction* instruction) {
-    Address addr = instruction->getAddress();
-    auto it = pcodeCache.find(addr);
-    if (it != pcodeCache.end()) return it->second;
-
-    std::vector<PcodeOp*> ops = instruction->getPcode();
-    pcodeCache[addr] = ops;
-    return ops;
+const InstructionPcode& SymbolicPropogator::getInstructionPcode(Instruction* instruction) {
+    const auto [it, isNew] = pcodeCache.try_emplace(instruction->getAddress());
+    if (isNew) it->second = instruction->getPcode();
+    return it->second;
 }
 
 Instruction* SymbolicPropogator::getInstructionAt(const Address& addr) {
-    auto it = instructionAtCache.find(addr);
-    if (it != instructionAtCache.end() && it->second == nullptr) return nullptr;
-    if (it != instructionAtCache.end()) return it->second;
-
-    Listing* listing = program->getListing();
-    Instruction* instr = listing ? listing->getInstructionAt(addr) : nullptr;
-    cacheInstruction(addr, instr);
-    return instr;
+    const auto [it, isNew] = instructionAtCache.try_emplace(addr, nullptr);
+    if (isNew) it->second = program->getListing()->getInstructionAt(addr);
+    return it->second;
 }
 
 Instruction* SymbolicPropogator::getInstructionContaining(const Address& addr) {
-    auto it = instructionContainingCache.find(addr);
-    if (it != instructionContainingCache.end()) return it->second;
-
-    Instruction* instr = getInstructionAt(addr);
-    if (instr != nullptr) return instr;
-
-    Listing* listing = program->getListing();
-    instr = listing ? listing->getInstructionContaining(addr) : nullptr;
-    instructionContainingCache[addr] = instr;
-    return instr;
+    Instruction* instruction = getInstructionAt(addr);
+    return instruction ? instruction : program->getListing()->getInstructionContaining(addr);
 }
 
 Function* SymbolicPropogator::getFunctionAt(const Address& addr) {
-    auto it = functionAtCache.find(addr);
-    if (it != functionAtCache.end()) return it->second;
-
-    FunctionManager* fmgr = program->getFunctionManager();
-    Function* func = fmgr ? fmgr->getFunctionAt(addr) : nullptr;
-    functionAtCache[addr] = func;
-    return func;
+    const auto [it, isNew] = functionAtCache.try_emplace(addr, nullptr);
+    if (isNew && addr.isMemoryAddress()) it->second = program->getFunctionManager()->getFunctionAt(addr);
+    return it->second;
 }
 
-void SymbolicPropogator::cacheInstruction(const Address& addr, Instruction* instr) {
-    instructionAtCache[addr] = instr;
-    if (instr != nullptr) {
-        instructionContainingCache[instr->getMaxAddress()] = instr;
-        getInstructionPcode(instr);
-    }
-}
-
-std::vector<Address> SymbolicPropogator::getInstructionFlowsAsPcode(Instruction* instruction) {
-    Address addr = instruction->getAddress();
-    auto it = instructionFlowsCache.find(addr);
-    if (it != instructionFlowsCache.end()) return it->second;
-
-    std::vector<Address> flows;
-    for (Varnode* vn : instruction->getFlows()) {
-        flows.push_back(vn->getAddress());
-    }
-    instructionFlowsCache[addr] = flows;
-    return flows;
-}
-
-// ============================================================================
-// applyPcode - the big pcode evaluation switch
-// ============================================================================
-
-bool SymbolicPropogator::applyPcode(std::stack<SavedFlowState>& contextStack,
-                                     VarnodeContext* vContext,
-                                     Instruction* instruction,
-                                     int startIndex,
-                                     int continueAfterHittingFlow,
-                                     TaskMonitor* monitor)
-{
-    Address nextAddr;
-    if (instruction == nullptr) return false;
-
-    std::vector<PcodeOp*> ops = getInstructionPcode(instruction);
+// Returns whether the flow continues with the next instruction.
+bool SymbolicPropogator::applyPcode(std::vector<SavedFlow>& flows, Instruction* instruction, int startIndex,
+                                    int continueAfterHittingFlow, TaskMonitor* monitor) {
+    const InstructionPcode& ops = getInstructionPcode(instruction);
     if (ops.empty()) return true;
+    const int count = static_cast<int>(ops.size());
+    const Address at = instruction->getAddress();
+    AddressSpace* codeSpace = at.getAddressSpace();
+    VarnodeContext* values = context.get();
 
-    Address minInstrAddress = instruction->getAddress();
+    for (int index = startIndex; index < count; ++index) {
+        const PcodeOp* op = ops[static_cast<size_t>(index)];
+        const int opcode = op->getOpcode();
+        Varnode* out = op->getOutput();
+        const std::vector<Varnode*>& in = op->getInputs();
+        switch (opcode) {
+        case PcodeOp::COPY:
+            if (in[0]->isAddress())
+                makeReference(values, instruction, Reference::MNEMONIC, in[0], nullptr, &RefTypes::READ, opcode, true, monitor);
+            values->copy(out, in[0], false, evaluator);
+            break;
 
-    if (debug) {
-        std::cerr << minInstrAddress.toString() << "   "
-                  << instruction->toString() << "   "
-                  << startIndex << std::endl;
-    }
-
-    std::unordered_set<Address> previousInjectionTarget;
-    int mustClearAllUntil_PcodeIndex = -1;
-    bool mustClearAll = false;
-    bool injected = false;
-    int ptype = 0;
-
-    for (int pcodeIndex = startIndex; pcodeIndex < static_cast<int>(ops.size()); pcodeIndex++) {
-        mustClearAll = pcodeIndex < mustClearAllUntil_PcodeIndex;
-
-        PcodeOp* pcodeOp = ops[pcodeIndex];
-        ptype = pcodeOp->getOpcode();
-        Varnode* out = pcodeOp->getOutput();
-        const std::vector<Varnode*>& in = pcodeOp->getInputs();
-
-        Varnode* val1 = nullptr;
-        Varnode* val2 = nullptr;
-        Varnode* val3 = nullptr;
-        Varnode* result = nullptr;
-        int64_t* longVal1 = nullptr;
-        int64_t* longVal2 = nullptr;
-        int64_t lresult = 0;
-        bool suspectOffset = false;
-        Varnode* vt = nullptr;
-
-        if (debug) {
-            std::cerr << "   " << pcodeOp->toString() << std::endl;
+        case PcodeOp::LOAD: {
+            Varnode* offset = values->getValue(in[1], evaluator);
+            Varnode* location = offset ? values->getVarnode(in[0], offset, out->getSize(), evaluator) : nullptr;
+            Varnode* loaded = nullptr;
+            if (location) {
+                addLoadStoreReference(instruction, opcode, location, in[0], in[1], &RefTypes::READ,
+                                      !values->isSuspectConstant(offset), monitor);
+                loaded = values->getValue(location, evaluator);
+            }
+            values->putValue(out, loaded, false);
+            break;
         }
 
-        try {
-            switch (ptype) {
-                case PcodeOp::COPY:
-                    if (in.size() > 0) {
-                        if (in[0]->isAddress()) {
-                            AddressSpace* addressSpace = in[0]->getAddress().getAddressSpace();
-                            if (!addressSpace->hasMappedRegisters() ||
-                                program->getRegister(in[0]->getAddress()) == nullptr) {
-                                makeReference(vContext, instruction, Reference::MNEMONIC, in[0],
-                                              nullptr, &RefTypes::READ, ptype, true, monitor);
-                            }
-                        }
-                        vContext->copy(out, in[0], mustClearAll, evaluator);
-                    }
-                    break;
+        case PcodeOp::STORE: {
+            Varnode* offset = values->getValue(in[1], true, evaluator);
+            Varnode* location = offset ? values->getVarnode(in[0], offset, in[2]->getSize(), evaluator) : nullptr;
+            addLoadStoreReference(instruction, opcode, location, in[0], in[1], &RefTypes::WRITE,
+                                  !values->isSuspectConstant(offset), monitor);
+            Varnode* stored = values->getValue(in[2], nullptr);
+            if (checkForStoredRefs && values->isConstant(stored) && !(location && location->isRegister()))
+                makeReference(values, instruction, -1, -1, stored->getOffset(), 0, nullptr, &RefTypes::DATA, opcode, false, false, monitor);
+            values->putValue(location, stored, false);
+            break;
+        }
 
-                case PcodeOp::SEGMENTOP:
-                    if (in.size() >= 3) {
-                        Varnode* vval = context->getValue(in[2], evaluator);
-                        if (vval && context->isSymbolicSpace(vval->getSpace())) {
-                            vval = vContext->createVarnode(vval->getOffset(), vval->getSpace(), out->getSize());
-                        }
-                        vContext->putValue(out, vval, mustClearAll);
-                    }
-                    break;
+        case PcodeOp::BRANCHIND: {
+            Varnode* target = values->getValue(in[0], evaluator);
+            const bool suspect = values->isSuspectConstant(target);
+            if (target && !VarnodeContext::isExternalSpace(target->getSpace())) {
+                const Constant offset = values->getConstant(target, evaluator);
+                target = offset ? values->getVarnode(codeSpace->getSpaceID(), *offset, 0) : nullptr;
+            }
+            if (target) makeReference(values, instruction, -1, target, nullptr, &RefTypes::COMPUTED_JUMP, opcode, !suspect, monitor);
+            values->propogateResults(true);
+            for (const Reference* reference : program->getReferenceManager()->getReferencesFrom(at)) {
+                const RefType* type = reference->getReferenceType();
+                if (type->isComputed() && type->isJump())
+                    save(flows, &RefTypes::UNCONDITIONAL_JUMP, at, reference->getToAddress(), 0, continueAfterHittingFlow);
+            }
+            if (evaluator && evaluator->evaluateDestination(values, instruction)) {
+                canceled = true;
+                return false;
+            }
+            break;
+        }
 
-                case PcodeOp::LOAD:
-                    if (in.size() >= 2) {
-                        Varnode* memVal = nullptr;
-                        val1 = vContext->getValue(in[0], evaluator);
-                        val2 = vContext->getValue(in[1], evaluator);
-                        if (val1 && val2) {
-                            suspectOffset = vContext->isSuspectConstant(val2);
-                            vt = vContext->getVarnode(in[0], val2, out->getSize(), evaluator);
-                            if (vt) {
-                                addLoadStoreReference(vContext, instruction, ptype, vt, in[0], in[1],
-                                                      &RefTypes::READ, !suspectOffset, monitor);
-                                memVal = vContext->getValue(vt, evaluator);
-                            }
-                        }
-                        vContext->putValue(out, memVal, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::STORE:
-                    if (in.size() >= 3) {
-                        Varnode* offs = vContext->getValue(in[1], true, evaluator);
-                        Varnode* stLoc = nullptr;
-                        if (offs) {
-                            suspectOffset = vContext->isSuspectConstant(offs);
-                            stLoc = getStoredLocation(vContext, in[0], offs, in[2]);
-                        }
-                        addLoadStoreReference(vContext, instruction, ptype, stLoc, in[0], in[1],
-                                              &RefTypes::WRITE, !suspectOffset, monitor);
-                        val3 = vContext->getValue(in[2], nullptr);
-                        if (val3 && !injected) {
-                            addStoredReferences(vContext, instruction, stLoc, val3, monitor);
-                        }
-                        vContext->putValue(stLoc, val3, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::BRANCHIND:
-                    if (in.size() >= 1) {
-                        val1 = vContext->getValue(in[0], evaluator);
-                        if (val1) {
-                            suspectOffset = vContext->isSuspectConstant(val1);
-                            vt = getConstantOrExternal(vContext, minInstrAddress, val1);
-                            if (vt) {
-                                makeReference(vContext, instruction, -1, vt, nullptr,
-                                              instruction->getFlowType(), ptype, !suspectOffset, monitor);
-                            }
-                        }
-                        vContext->propogateResults(true);
-                        if (evaluator && evaluator->evaluateDestination(vContext, instruction)) {
-                            canceled = true;
-                            return false;
-                        }
-                    }
-                    break;
-
-                case PcodeOp::CALLIND:
-                case PcodeOp::CALL: {
-                    Address target;
-                    Function* func = nullptr;
-                    val1 = (in.size() > 0) ? in[0] : nullptr;
-
-                    if (ptype == PcodeOp::CALLIND) {
-                        if (val1) {
-                            val1 = vContext->getValue(val1, evaluator);
-                            if (val1) {
-                                if (vContext->isConstant(val1)) {
-                                    suspectOffset = vContext->isSuspectConstant(val1);
-                                    AddressSpace* addrSpace = instruction->getAddress().getAddressSpace();
-                                    target = Address(const_cast<AddressSpace*>(addrSpace),
-                                                     addrSpace->truncateOffset(val1->getOffset()));
-                                } else if (val1->isAddress()) {
-                                    target = resolveFunctionReference(val1->getAddress());
-                                } else if (vContext->isExternalSpace(val1->getSpace())) {
-                                    target = val1->getAddress();
-                                }
-                            }
-                        }
-                    } else {
-                        if (val1) target = val1->getAddress();
-                    }
-
-                    if (target.isValid()) {
-                        if (target.isMemoryAddress()) {
-                            vContext->propogateResults(false);
-                        }
+        case PcodeOp::CALLIND:
+        case PcodeOp::CALL: {
+            Address target;
+            if (opcode == PcodeOp::CALL) {
+                target = in[0]->getAddress();
+            } else if (Varnode* value = values->getValue(in[0], evaluator)) {
+                if (values->isConstant(value)) target = addressIn(codeSpace, codeSpace->truncateOffset(value->getOffset()));
+                else if (value->isAddress()) target = resolveFunctionReference(value->getAddress());
+                else if (VarnodeContext::isExternalSpace(value->getSpace())) target = value->getAddress();
+                const auto known = target.isValid() ? program->getReferenceManager()->getReferencesFrom(at) : std::vector<Reference*>{};
+                if (target.isValid() && (known.empty() || known[0]->getToAddress() != target)) {
+                    const Address made = makeReference(values, instruction, Reference::MNEMONIC, target.getAddressSpace()->getSpaceID(),
+                                                       target.getAddressableWordOffset(), value->getSize(), nullptr,
+                                                       &RefTypes::COMPUTED_CALL, opcode, !values->isSuspectConstant(value), false, monitor);
+                    if (made.isValid()) target = made;
+                }
+            }
+            Function* func = nullptr;
+            if (target.isValid()) {
+                if (target.isMemoryAddress()) values->propogateResults(false);
+                func = getFunctionAt(target);
+                if (!func && opcode == PcodeOp::CALLIND) { // through a pointer that somebody has resolved
+                    const auto references = program->getReferenceManager()->getReferencesFrom(at);
+                    if (!references.empty() && !references[0]->isStackReference() &&
+                        (references[0]->getReferenceType()->isData() || references[0]->getReferenceType()->isIndirect())) {
+                        target = references[0]->getToAddress();
                         func = getFunctionAt(target);
                     }
-
-                    if (func && func->isInline()) {
-                        contextStack.push(SavedFlowState(vContext, &RefTypes::FALL_THROUGH,
-                                                          minInstrAddress, func->getEntryPoint(),
-                                                          pcodeIndex + 1, continueAfterHittingFlow));
-                        contextStack.push(SavedFlowState(vContext, &RefTypes::UNCONDITIONAL_CALL,
-                                                          minInstrAddress, func->getEntryPoint(),
-                                                          continueAfterHittingFlow));
-                        return false;
-                    }
-
-                    handleFunctionSideEffects(instruction, target, monitor);
-                    break;
                 }
+            }
+            if (func && func->isInline()) {
+                save(flows, &RefTypes::FALL_THROUGH, at, func->getEntryPoint(), index + 1, continueAfterHittingFlow);
+                save(flows, &RefTypes::UNCONDITIONAL_CALL, at, func->getEntryPoint(), 0, continueAfterHittingFlow);
+                return false;
+            }
+            handleFunctionSideEffects(instruction, target, monitor);
+            break;
+        }
 
-                case PcodeOp::CALLOTHER: {
-                    std::vector<PcodeOp*> callOtherPcode = doCallOtherPcodeInjection(instruction, in, out);
-                    if (!callOtherPcode.empty()) {
-                        ops = injectPcode(ops, pcodeIndex, callOtherPcode);
-                        pcodeIndex = -1;
-                        injected = true;
-                    } else if (out) {
-                        vContext->putValue(out, vContext->getBadVarnode(), mustClearAll);
-                    }
-                    break;
+        case PcodeOp::CALLOTHER:
+            if (out) values->putValue(out, values->createBadVarnode(), false);
+            break;
+
+        case PcodeOp::BRANCH:
+            if (in[0]->isConstant()) { // to an operation of this instruction
+                const int distance = static_cast<int>(in[0]->getOffset());
+                index = distance < 0 ? count : index + distance - 1;
+                break;
+            }
+            values->propogateResults(true);
+            save(flows, &RefTypes::UNCONDITIONAL_JUMP, at, addressIn(codeSpace, in[0]->getOffset()), 0, continueAfterHittingFlow);
+            return false;
+
+        case PcodeOp::CBRANCH: {
+            const bool internal = in[0]->isConstant();
+            const int distance = internal ? static_cast<int>(in[0]->getOffset()) : 0;
+            if (internal ? index + distance >= count : in[0]->isAddress()) values->propogateResults(false);
+            const Constant condition = values->getConstant(values->getValue(in[1], nullptr), nullptr);
+            const bool met = condition && *condition != 0;
+            const bool both = !evaluator || evaluator->followFalseConditionalBranches();
+            if (internal) {
+                if (distance > 0) {
+                    if (both) save(flows, &RefTypes::FALL_THROUGH, at, at, met ? index + 1 : index + distance, continueAfterHittingFlow);
+                    if (met) index += distance - 1;
+                } else if (!both) {
+                    index = count;
                 }
-
-                case PcodeOp::BRANCH:
-                    if (in.size() >= 1) {
-                        if (in[0]->isConstant()) {
-                            int sequenceOffset = static_cast<int>(in[0]->getOffset());
-                            if (sequenceOffset < 0) {
-                                pcodeIndex = static_cast<int>(ops.size());
-                                break;
-                            }
-                            pcodeIndex += sequenceOffset - 1;
-                            ptype = PcodeOp::UNIMPLEMENTED;
-                            break;
-                        }
-                        if (!in[0]->isAddress()) break;
-                        vContext->propogateResults(true);
-                        AddressSpace* branchSpace = minInstrAddress.getAddressSpace();
-                        Address targetAddr = Address(const_cast<AddressSpace*>(branchSpace), in[0]->getAddress().getOffset());
-                        contextStack.push(SavedFlowState(vContext, &RefTypes::UNCONDITIONAL_JUMP,
-                                                          minInstrAddress, targetAddr,
-                                                          continueAfterHittingFlow));
-                        return false;
-                    }
-                    break;
-
-                case PcodeOp::CBRANCH:
-                    if (in.size() >= 2) {
-                        vt = nullptr;
-                        bool internalBranch = in[0]->isConstant();
-                        if (internalBranch) {
-                            int sequenceOffset = static_cast<int>(in[0]->getOffset());
-                            if ((pcodeIndex + sequenceOffset) >= static_cast<int>(ops.size())) {
-                                vContext->propogateResults(false);
-                            }
-                        } else if (in[0]->isAddress()) {
-                            vt = in[0];
-                            vContext->propogateResults(false);
-                        }
-
-                        Varnode* condition = vContext->getValue(in[1], nullptr);
-                        int64_t* condVal = nullptr;
-                        if (condition) {
-                            condVal = vContext->getConstant(condition, nullptr);
-                        }
-
-                        bool followFalse = evaluator ? evaluator->followFalseConditionalBranches() : false;
-                        bool conditionMet = condVal && *condVal != 0;
-
-                        if (conditionMet) {
-                            if (internalBranch) {
-                                int sequenceOffset = static_cast<int>(in[0]->getOffset());
-                                if (sequenceOffset > 0) {
-                                    if (followFalse) {
-                                        contextStack.push(SavedFlowState(vContext, &RefTypes::FALL_THROUGH,
-                                                                          minInstrAddress, minInstrAddress,
-                                                                          pcodeIndex + 1, continueAfterHittingFlow));
-                                    }
-                                    pcodeIndex += sequenceOffset - 1;
-                                } else if (!followFalse) {
-                                    pcodeIndex = static_cast<int>(ops.size());
-                                    break;
-                                }
-                            } else {
-                                if (followFalse) {
-                                    contextStack.push(SavedFlowState(vContext, &RefTypes::FALL_THROUGH,
-                                                                      minInstrAddress, minInstrAddress,
-                                                                      pcodeIndex + 1, continueAfterHittingFlow));
-                                }
-                                AddressSpace* condSpace = const_cast<AddressSpace*>(minInstrAddress.getAddressSpace());
-                                nextAddr = Address(condSpace, in[0]->getAddress().getOffset());
-                                contextStack.push(SavedFlowState(vContext, &RefTypes::CONDITIONAL_JUMP,
-                                                                   minInstrAddress, nextAddr,
-                                                                   continueAfterHittingFlow));
-                                pcodeIndex = static_cast<int>(ops.size());
-                                return false;
-                            }
-                        } else {
-                            if (internalBranch) {
-                                int sequenceOffset = static_cast<int>(in[0]->getOffset());
-                                if (sequenceOffset > 0) {
-                                    int internalIndex = pcodeIndex + sequenceOffset;
-                                    if (followFalse) {
-                                        contextStack.push(SavedFlowState(vContext, &RefTypes::FALL_THROUGH,
-                                                                          minInstrAddress, minInstrAddress,
-                                                                          internalIndex, continueAfterHittingFlow));
-                                    }
-                                } else if (!followFalse) {
-                                    pcodeIndex = static_cast<int>(ops.size());
-                                    break;
-                                }
-                            } else {
-                                if (followFalse) {
-                                    AddressSpace* condSpace2 = const_cast<AddressSpace*>(minInstrAddress.getAddressSpace());
-                                    nextAddr = Address(condSpace2, in[0]->getAddress().getOffset());
-                                    contextStack.push(SavedFlowState(vContext, &RefTypes::CONDITIONAL_JUMP,
-                                                                       minInstrAddress, nextAddr,
-                                                                       continueAfterHittingFlow));
-                                }
-                            }
-                        }
-                        if (condVal) delete condVal;
-                    }
-                    break;
-
-                case PcodeOp::RETURN:
-                    if (in.size() >= 1) {
-                        val1 = vContext->getValue(in[0], evaluator);
-                        if (val1 && evaluator &&
-                            evaluator->evaluateReturn(val1, vContext, instruction)) {
-                            canceled = true;
-                            return false;
-                        }
-                        addReturnReferences(instruction, vContext, monitor);
-                    }
-                    break;
-
-                case PcodeOp::INT_ZEXT:
-                    if (in.size() >= 1) {
-                        if (in[0]->isAddress()) {
-                            makeReference(vContext, instruction, Reference::MNEMONIC, in[0],
-                                          nullptr, &RefTypes::READ, ptype, true, monitor);
-                        }
-                        val1 = vContext->extendValue(out, in, false, evaluator);
-                        vContext->putValue(out, val1, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_SEXT:
-                    if (in.size() >= 1) {
-                        if (in[0]->isAddress()) {
-                            makeReference(vContext, instruction, Reference::MNEMONIC, in[0],
-                                          nullptr, &RefTypes::READ, ptype, true, monitor);
-                        }
-                        val1 = vContext->extendValue(out, in, true, evaluator);
-                        vContext->putValue(out, val1, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_ADD:
-                    if (in.size() >= 2) {
-                        val1 = vContext->getValue(in[0], false, evaluator);
-                        if (val1 == nullptr) val1 = vContext->getBadVarnode();
-                        val2 = vContext->getValue(in[1], false, evaluator);
-                        if (val2 == nullptr) val2 = vContext->getBadVarnode();
-                        result = vContext->add(val1, val2, evaluator);
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_SUB:
-                    if (in.size() >= 2) {
-                        val1 = vContext->getValue(in[0], false, evaluator);
-                        val2 = vContext->getValue(in[1], false, evaluator);
-                        result = vContext->subtract(val1, val2, evaluator);
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_CARRY:
-                case PcodeOp::INT_SCARRY:
-                case PcodeOp::INT_SBORROW:
-                    if (in.size() >= 2) {
-                        val1 = vContext->getValue(in[0], false, evaluator);
-                        val2 = vContext->getValue(in[1], false, evaluator);
-                        longVal1 = vContext->getConstant(val1, evaluator);
-                        longVal2 = vContext->getConstant(val2, evaluator);
-                        if (longVal1 && longVal2) {
-                            if (ptype == PcodeOp::INT_CARRY) {
-                                uint64_t a = static_cast<uint64_t>(*longVal1);
-                                uint64_t b = static_cast<uint64_t>(*longVal2);
-                                lresult = (a + b < a) ? 1 : 0;
-                            } else if (ptype == PcodeOp::INT_SCARRY) {
-                                int64_t a = *longVal1;
-                                int64_t b = *longVal2;
-                                int64_t sum = a + b;
-                                lresult = ((a >= 0 && b >= 0 && sum < 0) ||
-                                           (a < 0 && b < 0 && sum >= 0)) ? 1 : 0;
-                            } else {
-                                uint64_t a = static_cast<uint64_t>(*longVal1);
-                                uint64_t b = static_cast<uint64_t>(*longVal2);
-                                lresult = (a < b) ? 1 : 0;
-                            }
-                            result = vContext->createConstantVarnode(lresult, in[0]->getSize());
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_2COMP:
-                    if (in.size() >= 1) {
-                        val1 = vContext->getValue(in[0], false, evaluator);
-                        longVal1 = vContext->getConstant(val1, evaluator);
-                        if (longVal1) {
-                            lresult = -(*longVal1);
-                            int shift = (8 - in[0]->getSize()) * 8;
-                            if (shift > 0) lresult = lresult & (0xffffffffffffffffLL >> shift);
-                            result = vContext->createConstantVarnode(lresult, in[0]->getSize());
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_NEGATE:
-                    if (in.size() >= 1) {
-                        val1 = vContext->getValue(in[0], false, evaluator);
-                        longVal1 = vContext->getConstant(val1, evaluator);
-                        if (longVal1) {
-                            result = vContext->createConstantVarnode(~(*longVal1), in[0]->getSize());
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_XOR:
-                    if (in.size() >= 2) {
-                        if (in[0]->isRegister() && *in[0] == *in[1]) {
-                            result = vContext->createConstantVarnode(0, out->getSize());
-                        } else {
-                            val1 = vContext->getValue(in[0], false, evaluator);
-                            val2 = vContext->getValue(in[1], false, evaluator);
-                            longVal1 = vContext->getConstant(val1, evaluator);
-                            longVal2 = vContext->getConstant(val2, evaluator);
-                            if (longVal1 && longVal2) {
-                                lresult = *longVal1 ^ *longVal2;
-                                result = vContext->createConstantVarnode(lresult, in[0]->getSize());
-                            }
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_AND:
-                    if (in.size() >= 2) {
-                        val1 = vContext->getValue(in[0], false, evaluator);
-                        val2 = vContext->getValue(in[1], false, evaluator);
-                        result = vContext->and_(val1, val2, evaluator);
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_OR:
-                    if (in.size() >= 2) {
-                        val1 = vContext->getValue(in[0], false, evaluator);
-                        val2 = vContext->getValue(in[1], false, evaluator);
-                        result = vContext->or_(val1, val2, evaluator);
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_LEFT:
-                    if (in.size() >= 2) {
-                        val1 = vContext->getValue(in[0], false, evaluator);
-                        val2 = vContext->getValue(in[1], false, evaluator);
-                        result = vContext->left(val1, val2, evaluator);
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_RIGHT:
-                    if (in.size() >= 2) {
-                        val1 = vContext->getValue(in[0], false, evaluator);
-                        val2 = vContext->getValue(in[1], false, evaluator);
-                        longVal1 = vContext->getConstant(val1, evaluator);
-                        longVal2 = vContext->getConstant(val2, evaluator);
-                        if (longVal1 && longVal2) {
-                            lresult = static_cast<int64_t>(
-                                static_cast<uint64_t>(*longVal1) >> (*longVal2 & 0x3f));
-                            result = vContext->createConstantVarnode(lresult, in[0]->getSize());
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_SRIGHT:
-                    if (in.size() >= 2) {
-                        val1 = vContext->getValue(in[0], true, evaluator);
-                        val2 = vContext->getValue(in[1], false, evaluator);
-                        longVal1 = vContext->getConstant(val1, evaluator);
-                        longVal2 = vContext->getConstant(val2, evaluator);
-                        if (longVal1 && longVal2) {
-                            lresult = *longVal1 >> (*longVal2 & 0x3f);
-                            result = vContext->createConstantVarnode(lresult, in[0]->getSize());
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_MULT:
-                    if (in.size() >= 2) {
-                        val1 = vContext->getValue(in[0], true, evaluator);
-                        val2 = vContext->getValue(in[1], true, evaluator);
-                        longVal1 = vContext->getConstant(val1, evaluator);
-                        longVal2 = vContext->getConstant(val2, evaluator);
-                        if (longVal1 && longVal2) {
-                            lresult = *longVal1 * *longVal2;
-                            result = vContext->createConstantVarnode(lresult, in[0]->getSize());
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_DIV:
-                case PcodeOp::INT_SDIV:
-                    if (in.size() >= 2) {
-                        bool isSigned = (ptype == PcodeOp::INT_SDIV);
-                        val1 = vContext->getValue(in[0], isSigned, evaluator);
-                        val2 = vContext->getValue(in[1], isSigned, evaluator);
-                        longVal1 = vContext->getConstant(val1, evaluator);
-                        longVal2 = vContext->getConstant(val2, evaluator);
-                        if (longVal1 && longVal2 && *longVal2 != 0) {
-                            if (isSigned) {
-                                lresult = *longVal1 / *longVal2;
-                            } else {
-                                lresult = static_cast<int64_t>(
-                                    static_cast<uint64_t>(*longVal1) / static_cast<uint64_t>(*longVal2));
-                            }
-                            result = vContext->createConstantVarnode(lresult, in[0]->getSize());
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_REM:
-                case PcodeOp::INT_SREM:
-                    if (in.size() >= 2) {
-                        bool isSigned = (ptype == PcodeOp::INT_SREM);
-                        val1 = vContext->getValue(in[0], isSigned, evaluator);
-                        val2 = vContext->getValue(in[1], isSigned, evaluator);
-                        longVal1 = vContext->getConstant(val1, evaluator);
-                        longVal2 = vContext->getConstant(val2, evaluator);
-                        if (longVal1 && longVal2 && *longVal2 != 0) {
-                            if (isSigned) {
-                                lresult = *longVal1 % *longVal2;
-                            } else {
-                                lresult = static_cast<int64_t>(
-                                    static_cast<uint64_t>(*longVal1) % static_cast<uint64_t>(*longVal2));
-                            }
-                            result = vContext->createConstantVarnode(lresult, in[0]->getSize());
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::SUBPIECE:
-                    if (in.size() >= 2) {
-                        val1 = vContext->getValue(in[0], true, evaluator);
-                        val2 = vContext->getValue(in[1], true, evaluator);
-                        longVal2 = vContext->getConstant(val2, evaluator);
-                        if (val1 && longVal2) {
-                            int64_t subbyte = 8 * (*longVal2);
-                            if (vContext->isSymbol(val1) && subbyte == 0 &&
-                                out->getSize() == instruction->getAddress().getPointerSize()) {
-                                result = val1;
-                            } else if (out->getSize() <= 8) {
-                                longVal1 = vContext->getConstant(val1, evaluator);
-                                if (longVal1) {
-                                    lresult = (*longVal1 >> subbyte) & maskSize[out->getSize()];
-                                    result = vContext->createConstantVarnode(lresult, out->getSize());
-                                }
-                            }
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::INT_LESS:
-                case PcodeOp::INT_LESSEQUAL:
-                case PcodeOp::INT_SLESS:
-                case PcodeOp::INT_SLESSEQUAL:
-                case PcodeOp::INT_EQUAL:
-                case PcodeOp::INT_NOTEQUAL:
-                    if (in.size() >= 2) {
-                        bool isSigned = (ptype == PcodeOp::INT_SLESS || ptype == PcodeOp::INT_SLESSEQUAL);
-                        val1 = vContext->getValue(in[0], isSigned, evaluator);
-                        val2 = vContext->getValue(in[1], isSigned, evaluator);
-                        longVal1 = vContext->getConstant(val1, evaluator);
-                        longVal2 = vContext->getConstant(val2, evaluator);
-                        if (longVal1 && longVal2) {
-                            switch (ptype) {
-                                case PcodeOp::INT_LESS:
-                                    lresult = (static_cast<uint64_t>(*longVal1) < static_cast<uint64_t>(*longVal2)) ? 1 : 0;
-                                    break;
-                                case PcodeOp::INT_LESSEQUAL:
-                                    lresult = (static_cast<uint64_t>(*longVal1) <= static_cast<uint64_t>(*longVal2)) ? 1 : 0;
-                                    break;
-                                case PcodeOp::INT_SLESS:
-                                    lresult = (*longVal1 < *longVal2) ? 1 : 0;
-                                    break;
-                                case PcodeOp::INT_SLESSEQUAL:
-                                    lresult = (*longVal1 <= *longVal2) ? 1 : 0;
-                                    break;
-                                case PcodeOp::INT_EQUAL:
-                                    lresult = (*longVal1 == *longVal2) ? 1 : 0;
-                                    break;
-                                case PcodeOp::INT_NOTEQUAL:
-                                    lresult = (*longVal1 != *longVal2) ? 1 : 0;
-                                    break;
-                            }
-                            result = vContext->createConstantVarnode(lresult, in[0]->getSize());
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::BOOL_NEGATE:
-                    if (in.size() >= 1) {
-                        val1 = vContext->getValue(in[0], false, evaluator);
-                        longVal1 = vContext->getConstant(val1, evaluator);
-                        if (longVal1) {
-                            lresult = (*longVal1 == 0) ? 1 : 0;
-                            result = vContext->createConstantVarnode(lresult, in[0]->getSize());
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::BOOL_XOR:
-                case PcodeOp::BOOL_AND:
-                case PcodeOp::BOOL_OR:
-                    if (in.size() >= 2) {
-                        val1 = vContext->getValue(in[0], false, evaluator);
-                        val2 = vContext->getValue(in[1], false, evaluator);
-                        longVal1 = vContext->getConstant(val1, evaluator);
-                        longVal2 = vContext->getConstant(val2, evaluator);
-                        if (longVal1 && longVal2) {
-                            switch (ptype) {
-                                case PcodeOp::BOOL_XOR: lresult = *longVal1 ^ *longVal2; break;
-                                case PcodeOp::BOOL_AND: lresult = *longVal1 & *longVal2; break;
-                                case PcodeOp::BOOL_OR:  lresult = *longVal1 | *longVal2; break;
-                            }
-                            result = vContext->createConstantVarnode(lresult, in[0]->getSize());
-                        }
-                        vContext->putValue(out, result, mustClearAll);
-                    }
-                    break;
-
-                case PcodeOp::FLOAT_ADD:
-                case PcodeOp::FLOAT_SUB:
-                case PcodeOp::FLOAT_MULT:
-                case PcodeOp::FLOAT_DIV:
-                case PcodeOp::FLOAT_NEG:
-                case PcodeOp::FLOAT_ABS:
-                case PcodeOp::FLOAT_SQRT:
-                case PcodeOp::FLOAT_INT2FLOAT:
-                case PcodeOp::FLOAT_FLOAT2FLOAT:
-                case PcodeOp::FLOAT_TRUNC:
-                case PcodeOp::FLOAT_CEIL:
-                case PcodeOp::FLOAT_FLOOR:
-                case PcodeOp::FLOAT_ROUND:
-                case PcodeOp::FLOAT_EQUAL:
-                case PcodeOp::FLOAT_NOTEQUAL:
-                case PcodeOp::FLOAT_LESS:
-                case PcodeOp::FLOAT_LESSEQUAL:
-                case PcodeOp::FLOAT_NAN:
-                case PcodeOp::MULTIEQUAL:
-                case PcodeOp::INDIRECT:
-                case PcodeOp::PIECE:
-                case PcodeOp::CAST:
-                case PcodeOp::PTRADD:
-                case PcodeOp::PTRSUB:
-                case PcodeOp::CPOOLREF:
-                case PcodeOp::NEW:
-                case PcodeOp::INSERT:
-                case PcodeOp::ZPULL:
-                case PcodeOp::POPCOUNT:
-                case PcodeOp::LZCOUNT:
-                case PcodeOp::SPULL:
-                default:
-                    if (out) {
-                        vContext->putValue(out, nullptr, false);
-                    }
-                    break;
+                break;
             }
-        } catch (...) {
-            if (out) {
-                vContext->putValue(out, nullptr, false);
+            const Address target = addressIn(codeSpace, in[0]->getOffset());
+            if (met && both) save(flows, &RefTypes::FALL_THROUGH, at, at, index + 1, continueAfterHittingFlow);
+            if (met || both) save(flows, &RefTypes::CONDITIONAL_JUMP, at, target, 0, continueAfterHittingFlow);
+            if (met) return false;
+            break;
+        }
+
+        case PcodeOp::RETURN: {
+            const Varnode* target = in.empty() ? nullptr : values->getValue(in[0], evaluator);
+            if (target && evaluator && evaluator->evaluateReturn(target, values, instruction)) {
+                canceled = true;
+                return false;
             }
+            addReturnReferences(instruction, monitor);
+            break;
+        }
+
+        case PcodeOp::INT_ZEXT:
+        case PcodeOp::INT_SEXT:
+            if (in[0]->isAddress())
+                makeReference(values, instruction, Reference::MNEMONIC, in[0], nullptr, &RefTypes::READ, opcode, true, monitor);
+            values->putValue(out, values->extendValue(out, in, opcode == PcodeOp::INT_SEXT, evaluator), false);
+            break;
+
+        case PcodeOp::INT_ADD: {
+            Varnode* first = values->getValue(in[0], evaluator);
+            Varnode* second = values->getValue(in[1], evaluator);
+            if (!first) first = values->createBadVarnode();
+            if (!second) second = values->createBadVarnode();
+            if (*first == *second)
+                if (const Constant both = values->getConstant(first, evaluator))
+                    first = second = values->createConstantVarnode(*both, first->getSize());
+            values->putValue(out, values->add(first, second, evaluator), false);
+            break;
+        }
+        case PcodeOp::INT_SUB:
+            values->putValue(out, values->subtract(values->getValue(in[0], evaluator), values->getValue(in[1], evaluator), evaluator), false);
+            break;
+        case PcodeOp::INT_AND:
+            values->putValue(out, values->and_(values->getValue(in[0], evaluator), values->getValue(in[1], evaluator), evaluator), false);
+            break;
+        case PcodeOp::INT_OR:
+            values->putValue(out, values->or_(values->getValue(in[0], evaluator), values->getValue(in[1], evaluator), evaluator), false);
+            break;
+        case PcodeOp::INT_LEFT:
+            values->putValue(out, values->left(values->getValue(in[0], evaluator), values->getValue(in[1], evaluator), evaluator), false);
+            break;
+
+        case PcodeOp::SUBPIECE: {
+            Varnode* whole = values->getValue(in[0], true, evaluator);
+            const Constant skipped = values->getConstant(values->getValue(in[1], true, evaluator), evaluator);
+            Varnode* piece = nullptr;
+            if (whole && skipped) {
+                if (*skipped == 0 && values->isSymbol(whole) && out->getSize() == at.getPointerSize()) piece = whole;
+                else if (out->getSize() <= 8)
+                    if (const Constant constant = values->getConstant(whole, evaluator))
+                        piece = values->createConstantVarnode((*constant >> ((8 * *skipped) & 63)) & maskOf(out->getSize()), out->getSize());
+            }
+            values->putValue(out, piece, false);
+            break;
+        }
+
+        default: {
+            if (!out) break;
+            Varnode* result = nullptr;
+            if (opcode == PcodeOp::INT_XOR && in[0]->isRegister() && *in[0] == *in[1]) {
+                result = values->createConstantVarnode(0, out->getSize());
+            } else if (!in.empty() && evaluate(opcode, 1, 1, 8)) { // an operation this file computes
+                Varnode* first = values->getValue(in[0], readsSigned(opcode, 0), evaluator);
+                const Constant a = values->getConstant(first, evaluator);
+                const Constant b = in.size() < 2 ? Constant(0)
+                    : values->getConstant(values->getValue(in[1], readsSigned(opcode, 1), evaluator), evaluator);
+                const Constant value = a && b ? evaluate(opcode, *a, *b, in[0]->getSize()) : std::nullopt;
+                if (value) result = values->createConstantVarnode(*value, first->getSize());
+            }
+            values->putValue(out, result, false);
+            break;
+        }
         }
     }
-
-    vContext->propogateResults(true);
+    values->propogateResults(true);
     return true;
 }
 
-// ============================================================================
-// getConstantOrExternal
-// ============================================================================
-
-Varnode* SymbolicPropogator::getConstantOrExternal(VarnodeContext* vContext,
-                                                     const Address& minInstrAddress,
-                                                     Varnode* val1)
-{
-    if (!context->isExternalSpace(val1->getSpace())) {
-        int64_t* lval = vContext->getConstant(val1, evaluator);
-        if (lval == nullptr) return nullptr;
-        int64_t val = *lval;
-        delete lval;
-        return vContext->getVarnode(minInstrAddress.getAddressSpace()->getSpaceID(), val, 0);
-    }
-    return val1;
-}
-
-// ============================================================================
-// getStoredLocation
-// ============================================================================
-
-Varnode* SymbolicPropogator::getStoredLocation(VarnodeContext* vContext,
-                                                 Varnode* space,
-                                                 Varnode* offset,
-                                                 Varnode* size)
-{
-    if (offset == nullptr || size == nullptr) return nullptr;
-    return vContext->getVarnode(space, offset, size->getSize(), evaluator);
-}
-
-// ============================================================================
-// handleFunctionSideEffects
-// ============================================================================
-
-void SymbolicPropogator::handleFunctionSideEffects(Instruction* instruction,
-                                                     const Address& target,
-                                                     TaskMonitor* monitor)
-{
-    Function* targetFunc = nullptr;
-    if (target.isValid()) {
-        targetFunc = getFunctionAt(target);
-    }
-    Address fallThruAddr = instruction->getFallThrough();
-
-    if (!fallThruAddr.isValid() || !target.isValid() ||
-        target.getOffset() != fallThruAddr.getOffset()) {
-
+void SymbolicPropogator::handleFunctionSideEffects(Instruction* instruction, const Address& target, TaskMonitor* monitor) {
+    VarnodeContext* values = context.get();
+    Function* func = target.isValid() ? getFunctionAt(target) : nullptr;
+    const Address next = fallThrough(instruction);
+    if (!next.isValid() || !target.isValid() || target.getOffset() != next.getOffset()) { // no CALL to get the own address
         if (checkForParamRefs && evaluator &&
-            evaluator->evaluateReference(context, instruction, PcodeOp::UNIMPLEMENTED,
-                                          target.isValid() ? target : Address::NO_ADDRESS, 0,
-                                          nullptr, &RefTypes::UNCONDITIONAL_CALL)) {
-            addParamReferences(targetFunc, target, instruction, context, monitor);
-        }
-
-        Varnode** returnVarnodes = context->getReturnVarnode(targetFunc);
-        if (returnVarnodes) {
-            for (int i = 0; returnVarnodes[i] != nullptr; i++) {
-                context->putValue(returnVarnodes[i], context->getBadVarnode(), false);
-            }
-        }
-
-        Varnode** killedVarnodes = context->getKilledVarnodes(targetFunc);
-        if (killedVarnodes) {
-            for (int i = 0; killedVarnodes[i] != nullptr; i++) {
-                context->putValue(killedVarnodes[i], context->getBadVarnode(), false);
-            }
-        }
+            evaluator->evaluateReference(values, instruction, PcodeOp::UNIMPLEMENTED, target.isValid() ? target : Address::NO_ADDRESS, 0,
+                                         nullptr, &RefTypes::UNCONDITIONAL_CALL))
+            addParamReferences(func, target, instruction, monitor);
+        for (Varnode* returned : values->getReturnVarnode(func)) values->putValue(returned, values->createBadVarnode(), false);
+        for (Varnode* killed : values->getKilledVarnodes(func)) values->putValue(killed, values->createBadVarnode(), false);
     }
+    if (func && func->isInline()) return;
+    if (func && func->hasNoReturn()) values->propogateResults(false);
 
-    if (targetFunc && targetFunc->isInline()) return;
-
-    if (targetFunc && targetFunc->hasNoReturn()) {
-        context->propogateResults(false);
-    }
-
-    Varnode* outStack = context->getStackVarnode();
-    if (outStack && (targetFunc == nullptr || !targetFunc->isInline())) {
-        int purge = getFunctionPurge(program, targetFunc);
-        purge = addStackOverride(program, instruction->getAddress(), purge);
-
-        // simplified: just clear stack if unknown purge
-        if (purge == -1 || purge == -2) {
-            Varnode* curVal = nullptr;
-            if (fallThruAddr.isValid()) {
-                std::vector<Address> knownFlows = context->getKnownFlowToAddresses(fallThruAddr);
-                for (const Address& flowAddr : knownFlows) {
-                    curVal = context->getRegisterVarnodeValue(context->getStackRegister(),
-                                                               flowAddr, fallThruAddr, false);
-                    if (curVal) break;
-                }
-            }
-            if (curVal) {
-                context->putValue(outStack, curVal, false);
-            } else if (instruction->getLength() != 1) {
-                context->putValue(outStack, nullptr, false);
-            }
-        } else if (purge != 0) {
-            Varnode* purgeVar = context->createConstantVarnode(purge, outStack->getSize());
-            Varnode* stackVal = context->getValue(outStack, true, evaluator);
-            Varnode* newVal = nullptr;
-            if (stackVal) {
-                newVal = context->add(stackVal, purgeVar, evaluator);
-            }
-            context->putValue(outStack, newVal, false);
-        }
+    Varnode* stack = values->getStackVarnode();
+    if (!stack) return;
+    const int purge = getFunctionPurge(func);
+    if (purge == PrototypeModel::UNKNOWN_EXTRAPOP) {
+        Varnode* before = nullptr;
+        if (next.isValid())
+            for (const Address& source : values->getKnownFlowToAddresses(next))
+                if ((before = values->getRegisterVarnodeValue(values->getStackRegister(), source, next, false))) break;
+        if (before) values->putValue(stack, before, false);
+        else if (instruction->getLength() != 1) values->putValue(stack, nullptr, false);
+    } else if (purge != 0) {
+        Varnode* before = values->getValue(stack, true, evaluator);
+        values->putValue(stack, before ? values->add(before, values->createConstantVarnode(purge, stack->getSize()), evaluator) : nullptr, false);
     }
 }
 
-// ============================================================================
-// getFunctionPurge
-// ============================================================================
-
-int SymbolicPropogator::getFunctionPurge(Program* prog, Function* function) {
-    if (function == nullptr) return -1; // UNKNOWN_STACK_DEPTH_CHANGE
-    // Simplified: just return default
-    return getDefaultStackDepthChange(prog, nullptr, -1);
+// What a call changes the stack pointer by, after its own p-code has pushed the return address
+int SymbolicPropogator::getFunctionPurge(Function* function) {
+    const PrototypeModel* convention = function ? function->getCallingConvention() : nullptr;
+    if (!convention) convention = program->getCompilerSpec()->getDefaultCallingConvention();
+    return !convention || convention->getExtraPop() == PrototypeModel::UNKNOWN_EXTRAPOP ? PrototypeModel::UNKNOWN_EXTRAPOP
+                                                                                       : convention->getStackshift();
 }
-
-int SymbolicPropogator::getDefaultStackDepthChange(Program* prog, void* model_, int depth) {
-    (void)prog; (void)depth;
-    PrototypeModel* model = static_cast<PrototypeModel*>(model_);
-    if (model == nullptr) {
-        if (program->getCompilerSpec() == nullptr) return -1;
-        model = program->getCompilerSpec()->getDefaultCallingConvention();
-    }
-    if (model == nullptr) return -1;
-
-    int callStackMod = model->getExtraPop();
-    int callStackShift = model->getStackshift();
-    if (callStackMod != PrototypeModel::UNKNOWN_EXTRAPOP) {
-        return callStackShift;
-    }
-    return -1;
-}
-
-int SymbolicPropogator::addStackOverride(Program* prog, const Address& addr, int purge) {
-    (void)prog; (void)addr;
-    return purge;
-}
-
-// ============================================================================
-// resolveFunctionReference
-// ============================================================================
 
 Address SymbolicPropogator::resolveFunctionReference(const Address& addr) {
-    Address extAddr;
-    ReferenceManager* rmgr = program->getReferenceManager();
-    if (rmgr) {
-        std::vector<Reference*> refs = rmgr->getReferencesFrom(addr);
-        for (Reference* ref : refs) {
-            if (ref->isExternalReference()) {
-                extAddr = ref->getToAddress();
-            } else if (ref->isMemoryReference()) {
-                if (ref->getReferenceType()->isCall()) {
-                    return ref->getToAddress();
-                }
-            }
-        }
+    Address external;
+    for (const Reference* reference : program->getReferenceManager()->getReferencesFrom(addr)) {
+        if (reference->isExternalReference()) external = reference->getToAddress();
+        else if (reference->isMemoryReference() && reference->getReferenceType()->isCall()) return reference->getToAddress();
     }
-    return extAddr;
+    return external;
 }
 
-// ============================================================================
-// Reference methods
-// ============================================================================
-
-Address SymbolicPropogator::makeReference(VarnodeContext* varnodeContext,
-                                           Instruction* instruction,
-                                           int opIndex,
-                                           Varnode* vt,
-                                           DataType* dataType,
-                                           const RefType* refType,
-                                           int pcodeop,
-                                           bool knownReference,
-                                           TaskMonitor* monitor)
-{
-    if (!vt->isAddress() && !varnodeContext->isExternalSpace(vt->getSpace())) {
-        if (evaluator) {
-            evaluator->evaluateSymbolicReference(varnodeContext, instruction, vt->getAddress());
+void SymbolicPropogator::addParamReferences(Function* func, const Address& callTarget, Instruction* instruction, TaskMonitor* monitor) {
+    PrototypeModel* convention = program->getCompilerSpec()->getDefaultCallingConvention();
+    if (func && func->getCallingConvention()) convention = func->getCallingConvention();
+    if (!convention || (!func && checkForParamPointerRefs)) return;
+    const int64_t callOffset = callTarget.isValid() ? callTarget.getOffset() : -1;
+    // What a mangled name or a table of library functions says is not a declaration: `this` may be
+    // missing, and then every register would be taken for the one before. Ghidra has not read
+    // the names yet when it propagates constants.
+    const bool declared = func && isDeclaredSignature(func->getSignatureSource());
+    const bool variadic = func && func->getSignature() && func->getSignature()->hasVarArgs();
+    DataType* word = Undefined::getUndefinedDataType(program->getDefaultPointerSize());
+    std::vector<DataType*> types{word}; // the returned value first
+    if (declared && !variadic)
+        for (const Variable* parameter : func->getParameters()) types.push_back(parameter->getDataType());
+    else if (!checkForParamPointerRefs)
+        types.resize(9, word);
+    const std::vector<VariableStorage> storage = convention->getStorageLocations(program, types, false);
+    for (size_t i = 1; i < storage.size() && i < types.size(); ++i) {
+        if (!declared || variadic) {
+            if (!storage[i].isStackStorage()) createVariableStorageReference(instruction, storage[i], nullptr, callOffset, monitor);
+            continue;
         }
-        return Address();
+        if (!isPointer(types[i])) {
+            if (checkForParamPointerRefs) continue;
+            DataType* type = types[i];
+            if (auto* definition = dynamic_cast<TypeDef*>(type)) type = definition->getBaseDataType();
+            if (type && !Undefined::isUndefined(type) && !dynamic_cast<AbstractIntegerDataType*>(type)) continue;
+        }
+        createVariableStorageReference(instruction, storage[i], types[i], callOffset, monitor);
     }
-
-    return makeReference(varnodeContext, instruction, opIndex,
-                          vt->getSpace(), vt->getWordOffset(),
-                          vt->getSize(), dataType, refType,
-                          pcodeop, knownReference, false, monitor);
 }
 
-Address SymbolicPropogator::makeReference(VarnodeContext* vContext,
-                                           Instruction* instruction,
-                                           int opIndex,
-                                           int64_t knownSpaceID,
-                                           int64_t wordOffset,
-                                           int size,
-                                           DataType* dataType,
-                                           const RefType* refType,
-                                           int pcodeop,
-                                           bool knownReference,
-                                           bool preExisting,
-                                           TaskMonitor* monitor)
-{
-    (void)opIndex;
-    int64_t spaceID = knownSpaceID;
-    if (spaceID == -1) {
-        spaceID = getReferenceSpaceID(instruction, wordOffset);
-        if (spaceID == -1) return Address();
-    }
-
-    Address instructionAddress = instruction->getAddress();
-    Address target;
-    try {
-        const AddressSpace* space = program->getAddressFactory()->getAddressSpace(static_cast<int>(spaceID));
-        if (space == nullptr) return Address();
-
-        if (space->isExternalSpace()) {
-            target = Address(const_cast<AddressSpace*>(space), wordOffset);
-        } else {
-            if (!space->isLoadedMemorySpace()) return Address();
-            if (wordOffset == 0) return Address();
-
-            if (wordOffset < 0) {
-                target = Address(const_cast<AddressSpace*>(space), space->truncateOffset(wordOffset));
-            } else {
-                target = Address(const_cast<AddressSpace*>(space), wordOffset);
-            }
-
-            wordOffset = target.getAddressableWordOffset();
-
-            if (space->hasMappedRegisters() && program->getRegister(target) != nullptr) {
-                return Address();
-            }
-
-            AddressSpace* instrSpace = const_cast<AddressSpace*>(instructionAddress.getAddressSpace());
-            target = Address(instrSpace, target.getOffset());
-
-            if (!knownReference && program->getMemory() &&
-                program->getMemory()->getBlock(target) == nullptr) {
-                if (!refType->isFlow() && program->getReferenceManager() &&
-                    !program->getReferenceManager()->hasReferencesTo(target)) {
-                    return Address();
-                }
-            }
-        }
-
-        if (refType->isCall() && !refType->isComputed()) {
-            return Address();
-        }
-
-        target = evaluateReference(vContext, instruction, knownSpaceID, wordOffset,
-                                    size, dataType, refType, pcodeop,
-                                    knownReference, target);
-        if (!target.isValid() || preExisting) return Address();
-
-        if (refType->isData() &&
-            !evaluatePureDataRef(instruction, wordOffset, refType, target)) {
-            return Address();
-        }
-    } catch (...) {
-        return Address();
-    }
-
-    // Simplified: just add operand reference
-    instruction->addOperandReference(0, target, refType, SourceType::ANALYSIS);
-    return target;
+void SymbolicPropogator::addReturnReferences(Instruction* instruction, TaskMonitor* monitor) {
+    if (!checkForReturnRefs) return;
+    const int pointerSize = program->getDefaultPointerSize();
+    Function* func = program->getFunctionManager()->getFunctionContaining(instruction->getAddress());
+    PrototypeModel* convention = func ? func->getCallingConvention() : nullptr;
+    if (DataType* returned = func ? func->getReturnType() : nullptr)
+        if (!dynamic_cast<DefaultDataType*>(returned) && returned->getLength() < pointerSize) return;
+    if (!convention) convention = program->getCompilerSpec()->getDefaultCallingConvention();
+    if (!convention) return;
+    const VariableStorage storage = convention->getReturnLocation(Undefined::getUndefinedDataType(pointerSize), program);
+    if (!storage.isStackStorage()) createVariableStorageReference(instruction, storage, nullptr, 0, monitor);
 }
 
-// ============================================================================
-// addLoadStoreReference
-// ============================================================================
-
-void SymbolicPropogator::addLoadStoreReference(VarnodeContext* vContext,
-                                                Instruction* instruction,
-                                                int pcodeType,
-                                                Varnode* refLocation,
-                                                Varnode* targetSpaceID,
-                                                Varnode* assigningVarnode,
-                                                const RefType* reftype,
-                                                bool knownReference,
-                                                TaskMonitor* monitor)
-{
-    if (refLocation == nullptr) return;
-    int opIndex = findOperandWithVarnodeAssignment(instruction, assigningVarnode);
-    if (instruction->getFlowType()->isCall()) {
-        makeReference(vContext, instruction, opIndex, refLocation, nullptr, reftype,
-                      pcodeType, knownReference, monitor);
+// A reference where the constant was put into the storage. callOffset 0: it is the returned value.
+void SymbolicPropogator::createVariableStorageReference(Instruction* instruction, const VariableStorage& storage, DataType* dataType,
+                                                        int64_t callOffset, TaskMonitor* monitor) {
+    if (!storage.isValid() || storage.isVoidStorage()) return;
+    VarnodeContext* values = context.get();
+    Constant value;
+    Address lastSet;
+    if (storage.isStackStorage()) {
+        const Varnode slot = storage.getFirstVarnode();
+        const Varnode* pointer = values->getValue(values->getStackVarnode(), nullptr);
+        if (!pointer) return;
+        Varnode* location = values->createVarnode(pointer->getOffset() + slot.getOffset(), pointer->getSpace(),
+                                                  slot.getAddress().getPointerSize());
+        Varnode* stored = values->getValue(location, evaluator);
+        if (!values->isConstant(stored)) return;
+        value = stored->getOffset();
+        lastSet = values->getLastSetLocation(location);
+    } else if (storage.isRegisterStorage()) {
+        Register* reg = storage.getRegister();
+        value = values->getConstant(reg, false);
+        if (!value) return;
+        lastSet = values->getLastSetLocation(reg, value);
     } else {
-        int spaceID = refLocation->getSpace();
-        if (vContext->isSymbolicSpace(spaceID)) {
-            if (!vContext->isStackSymbolicSpace(refLocation) && evaluator) {
-                int64_t offset = refLocation->getOffset();
-                Address constant = program->getAddressFactory()->getConstantAddress(offset);
-                Address newTarget = evaluator->evaluateConstant(vContext, instruction,
-                                                                 pcodeType, constant, 0,
-                                                                 nullptr, reftype);
-                if (newTarget.isValid()) {
-                    makeReference(vContext, instruction, Reference::MNEMONIC,
-                                  newTarget.getAddressSpace()->getSpaceID(),
-                                  newTarget.getOffset(), 0, nullptr, &RefTypes::DATA,
-                                  pcodeType, false, false, monitor);
-                    return;
-                }
-            }
-        }
-        makeReference(vContext, instruction, opIndex, refLocation, nullptr, reftype,
-                      pcodeType, knownReference, monitor);
+        return;
     }
+    if (*value == callOffset) return;
+    int64_t space = -1;
+    bool known = false;
+    if (dynamic_cast<TypeDef*>(dataType) && isPointer(dataType)) { // the address of the pointer
+        space = program->getLanguage()->getDefaultDataSpace()->getSpaceID();
+        known = true;
+    }
+    Instruction* setter = lastSet.isValid() ? getInstructionContaining(lastSet) : instruction;
+    if (!setter) return;
+    bool found = false;
+    ReferenceManager* references = program->getReferenceManager();
+    for (Reference* reference : references->getReferencesFrom(setter->getAddress())) {
+        if (reference->getReferenceType() == &RefTypes::PARAM && !visitedBody.contains(reference->getFromAddress()))
+            references->deleteReference(reference); // from an earlier analysis
+        else if (reference->getToAddress().getOffset() == *value)
+            found = true;
+    }
+    makeReference(values, setter, Reference::MNEMONIC, space, *value, 0, dataType, callOffset == 0 ? &RefTypes::DATA : &RefTypes::PARAM,
+                  PcodeOp::UNIMPLEMENTED, known, found, monitor);
 }
 
-// ============================================================================
-// addStoredReferences
-// ============================================================================
-
-void SymbolicPropogator::addStoredReferences(VarnodeContext* vContext,
-                                              Instruction* instruction,
-                                              Varnode* storageLocation,
-                                              Varnode* valueToStore,
-                                              TaskMonitor* monitor)
-{
-    if (!checkForStoredRefs) return;
-    if (storageLocation && storageLocation->isRegister()) return;
-    if (!vContext->isConstant(valueToStore)) return;
-
-    int64_t valueOffset = valueToStore->getOffset();
-    makeReference(vContext, instruction, -1, -1, valueOffset, 0, nullptr, &RefTypes::DATA,
-                  PcodeOp::STORE, false, false, monitor);
-}
-
-// ============================================================================
-// findOperandWithVarnodeAssignment
-// ============================================================================
-
-int SymbolicPropogator::findOperandWithVarnodeAssignment(Instruction* instruction,
-                                                          Varnode* assigningVarnode)
-{
-    if (!assigningVarnode->isUnique()) return -1;
-    std::vector<PcodeOp*> pcode = instruction->getPcode();
-    for (int j = static_cast<int>(pcode.size()) - 1; j >= 0; j--) {
-        Varnode* pcodeOut = pcode[j]->getOutput();
-        if (pcodeOut && *assigningVarnode == *pcodeOut) {
-            return 0;  // Simplified: return first operand
+void SymbolicPropogator::addLoadStoreReference(Instruction* instruction, int pcodeType, Varnode* location, Varnode* space,
+                                               Varnode* assigning, const RefType* refType, bool knownReference, TaskMonitor* monitor) {
+    if (!location) return;
+    VarnodeContext* values = context.get();
+    const FlowType* flow = instruction->getFlowType();
+    if (!(flow && flow->isCall()) && values->isSymbol(location) && !values->isStackSymbolicSpace(location) && evaluator) {
+        // An offset from an unknown value may be an address itself: MOV EAX,[EBX*4 + table]
+        const Address constant = program->getAddressFactory()->getAddress(static_cast<int>(space->getOffset()),
+                                                                          static_cast<uint64_t>(location->getOffset()));
+        const Address target = evaluator->evaluateConstant(values, instruction, pcodeType, constant, 0, nullptr, refType);
+        if (target.isValid()) {
+            makeReference(values, instruction, Reference::MNEMONIC, target.getAddressSpace()->getSpaceID(), target.getOffset(), 0, nullptr,
+                          &RefTypes::DATA, pcodeType, false, false, monitor);
+            return;
         }
     }
+    makeReference(values, instruction, findOperandWithVarnodeAssignment(instruction, assigning), location, nullptr, refType, pcodeType,
+                  knownReference, monitor);
+}
+
+// The operand whose address the varnode holds. The translator does not tell the p-code of single
+// operands; what computes an address in a temporary is the memory operand.
+int SymbolicPropogator::findOperandWithVarnodeAssignment(Instruction* instruction, const Varnode* assigning) {
+    if (!assigning->isUnique()) return -1;
+    for (int i = 0; i < instruction->getNumOperands(); ++i)
+        if (instruction->isMemoryOperand(i)) return i;
     return -1;
 }
 
-// ============================================================================
-// getReferenceSpaceID
-// ============================================================================
-
-int SymbolicPropogator::getReferenceSpaceID(Instruction* instruction, int64_t offset) {
+int SymbolicPropogator::getReferenceSpaceID(Instruction*, int64_t offset) {
     if (offset <= 4 && offset >= -1) return -1;
-
-    AddressSpace* defaultDataSpace = program->getLanguage()->getDefaultDataSpace();
-    if (memorySpaces.size() == 1) {
-        return defaultDataSpace->getSpaceID();
-    }
-
-    int realMemSpaceCnt = 0;
-    int containingMemSpaceCnt = 0;
-    Address containingAddr;
-    int symbolTargetCnt = 0;
-    Address symbolTarget;
-
-    AddressSpace* instrSpace = instruction->getAddress().getAddressSpace();
-    AddressSpace* defaultspace = program->getLanguage()->getDefaultSpace();
-
-    if (instrSpace->isOverlaySpace() &&
-        instrSpace->getPhysicalSpace()->getSpaceID() == defaultspace->getSpaceID()) {
-        defaultspace = instrSpace;
-    }
-
-    for (AddressSpace* space : memorySpaces) {
-        if (space->isOverlaySpace()) {
-            if (space != instrSpace) continue;
-        } else {
-            ++realMemSpaceCnt;
-        }
-
-        Address addr(const_cast<AddressSpace*>(space), space->truncateOffset(offset));
-        if (space->isOverlaySpace() && addr.getAddressSpace() != space) continue;
-
-        if (space->hasMappedRegisters() && program->getRegister(addr) != nullptr) {
-            if (!space->isOverlaySpace()) --realMemSpaceCnt;
-            continue;
-        }
-
-        if (program->getMemory() && program->getMemory()->getBlock(addr) != nullptr) {
-            containingMemSpaceCnt++;
-            containingAddr = addr;
-        }
-        if (program->getReferenceManager()) {
-            bool hasRefs = program->getReferenceManager()->hasReferencesTo(addr);
-            bool hasSymbol = program->getSymbolTable() &&
-                             program->getSymbolTable()->getPrimarySymbol(addr) != nullptr;
-            if (hasRefs || hasSymbol) {
-                symbolTargetCnt++;
-                symbolTarget = addr;
-            }
-        }
-    }
-
-    if (containingMemSpaceCnt == 1 && containingAddr.isValid()) {
-        return containingAddr.getAddressSpace()->getSpaceID();
-    }
-    if (symbolTargetCnt == 1 && symbolTarget.isValid()) {
-        return symbolTarget.getAddressSpace()->getSpaceID();
-    }
-    if (realMemSpaceCnt != 1 && !defaultSpacesAreTheSame) return -1;
-    return defaultDataSpace->getSpaceID();
+    // With several memory spaces an offset alone names no address.
+    const AddressSpace* code = program->getLanguage()->getDefaultSpace();
+    const AddressSpace* data = program->getLanguage()->getDefaultDataSpace();
+    return code->getSpaceID() == data->getSpaceID() ? data->getSpaceID() : -1;
 }
 
-// ============================================================================
-// evaluateReference
-// ============================================================================
-
-Address SymbolicPropogator::evaluateReference(VarnodeContext* vContext,
-                                               Instruction* instruction,
-                                               int64_t knownSpaceID,
-                                               int64_t wordOffset,
-                                               int size,
-                                               DataType* dataType,
-                                               const RefType* refType,
-                                               int pcodeop,
-                                               bool knownReference,
-                                               const Address& target)
-{
-    if (evaluator == nullptr) return target;
-
-    if (knownSpaceID == -1 || !knownReference) {
-        Address constant = program->getAddressFactory()->getConstantAddress(wordOffset);
-        Address newTarget = evaluator->evaluateConstant(vContext, instruction, pcodeop,
-                                                         constant, size, dataType, refType);
-        if (!newTarget.isValid()) return Address();
-        if (newTarget.getOffset() != constant.getOffset()) {
-            return newTarget;
-        }
-    }
-
-    if (!evaluator->evaluateReference(vContext, instruction, pcodeop,
-                                       target, size, dataType, refType)) {
+Address SymbolicPropogator::makeReference(VarnodeContext* values, Instruction* instruction, int opIndex, Varnode* target,
+                                          DataType* dataType, const RefType* refType, int pcodeop, bool knownReference,
+                                          TaskMonitor* monitor) {
+    if (!target->isAddress() && !VarnodeContext::isExternalSpace(target->getSpace())) {
+        if (evaluator) evaluator->evaluateSymbolicReference(values, instruction, target->getAddress());
         return Address();
     }
+    return makeReference(values, instruction, opIndex, target->getSpace(), target->getWordOffset(), target->getSize(), dataType, refType,
+                         pcodeop, knownReference, false, monitor);
+}
+
+Address SymbolicPropogator::makeReference(VarnodeContext*, Instruction* instruction, int opIndex, int64_t knownSpaceID, int64_t wordOffset,
+                                          int size, DataType* dataType, const RefType* refType, int pcodeop, bool knownReference,
+                                          bool preExisting, TaskMonitor*) {
+    const int64_t spaceID = knownSpaceID == -1 ? getReferenceSpaceID(instruction, wordOffset) : knownSpaceID;
+    const AddressSpace* space = spaceID == -1 ? nullptr : program->getAddressFactory()->getAddressSpace(static_cast<int>(spaceID));
+    if (!space || (refType->isCall() && !refType->isComputed())) return Address();
+    ReferenceManager* references = program->getReferenceManager();
+    Address target = addressIn(space, space->truncateOffset(wordOffset));
+    if (!space->isExternalSpace()) {
+        if (!space->isLoadedMemorySpace() || wordOffset == 0) return Address();
+        wordOffset = target.getAddressableWordOffset();
+        if (!knownReference && !refType->isFlow() && !program->getMemory()->getBlock(target) && !references->hasReferencesTo(target))
+            return Address();
+    }
+    target = evaluateReference(instruction, knownSpaceID, wordOffset, size, dataType, refType, pcodeop, knownReference, target);
+    if (!target.isValid() || preExisting) return Address();
+    if (refType->isData() && !evaluatePureDataRef(instruction, wordOffset, refType, target)) return Address();
+    if (refType->isJump() && refType->isComputed()) { // a switch has its targets already
+        const auto known = references->getFlowReferencesFrom(instruction->getAddress());
+        if (known.size() > 1 || (known.size() == 1 && known[0]->getToAddress() == target)) return target;
+    }
+
+    opIndex = findOpIndexForRef(instruction, opIndex, wordOffset, refType);
+    if (opIndex == -1 && (!refType->isFlow() || target.isExternalAddress()) &&
+        !(target.isExternalAddress() && references->hasReferencesFrom(instruction->getAddress())))
+        opIndex = instruction->getNumOperands() - 1;
+    references->addMemoryReference(instruction->getAddress(), target, refType, SourceType::ANALYSIS, opIndex);
     return target;
 }
 
-// ============================================================================
-// evaluatePureDataRef
-// ============================================================================
+Address SymbolicPropogator::evaluateReference(Instruction* instruction, int64_t knownSpaceID, int64_t wordOffset, int size,
+                                              DataType* dataType, const RefType* refType, int pcodeop, bool knownReference,
+                                              const Address& target) {
+    if (!evaluator) return target;
+    Address chosen = target;
+    if (knownSpaceID == -1 || !knownReference) {
+        const Address constant = program->getAddressFactory()->getConstantAddress(static_cast<uint64_t>(wordOffset));
+        const Address changed = evaluator->evaluateConstant(context.get(), instruction, pcodeop, constant, size, dataType, refType);
+        if (!changed.isValid()) return Address();
+        if (changed != constant) chosen = changed;
+    }
+    return evaluator->evaluateReference(context.get(), instruction, pcodeop, chosen, size, dataType, refType) ? chosen : Address();
+}
 
-bool SymbolicPropogator::evaluatePureDataRef(Instruction* instruction,
-                                              int64_t wordOffset,
-                                              const RefType* refType,
-                                              const Address& target)
-{
+// A constant that is only passed on may be anything. It is no address if it points into an
+// instruction, into the middle of a function, or behind this instruction.
+bool SymbolicPropogator::evaluatePureDataRef(Instruction* instruction, int64_t wordOffset, const RefType* refType, const Address& target) {
     if (refType->isRead() || refType->isWrite()) return true;
+    const FlowType* flow = instruction->getFlowType();
+    if ((!flow || flow->hasFallthrough() || instruction->getFlowOverride() != FlowOverride::NONE) &&
+        instruction->getAddress().getOffset() + instruction->getDefaultFallThroughOffset() == wordOffset)
+        return false;
+    if (!program->getMemory()->getBlock(target)) return true;
+    const Instruction* there = getInstructionContaining(target);
+    if (!there) return true;
+    if (there->getAddress() != target) return false;
+    const Function* func = program->getFunctionManager()->getFunctionContaining(target);
+    return !func || func->getEntryPoint() == target;
+}
 
-    if (instruction->getFallThrough().isValid() || instruction->getFlowOverride() != FlowOverride::NONE) {
-        int64_t fallAddrOffset = instruction->getAddress().getOffset() + instruction->getDefaultFallThroughOffset();
-        if (fallAddrOffset == wordOffset) return false;
-    }
-
-    if (program->getMemory() && program->getMemory()->getBlock(target) != nullptr) {
-        Instruction* targetInstr = getInstructionContaining(target);
-        if (targetInstr) {
-            Address disassemblyAddress = targetInstr->getAddress();
-            if (targetInstr->getAddress() != disassemblyAddress) return false;
-            Function* func = program->getFunctionManager()->getFunctionContaining(target);
-            if (func && func->getEntryPoint() != disassemblyAddress) return false;
+int SymbolicPropogator::findOpIndexForRef(Instruction* instruction, int opIndex, int64_t wordOffset, const RefType* refType) {
+    const int count = instruction->getNumOperands();
+    for (int i = 0; i < count; ++i) {
+        const std::vector<Instruction::OperandObject> objects = instruction->getOperandObjects(i);
+        const bool memory = instruction->isMemoryOperand(i);
+        if (objects.size() == 1 && !objects[0].reg &&
+            (objects[0].value == wordOffset || (!memory && objects[0].value == (wordOffset >> 1)))) return i;
+        if (opIndex != Reference::MNEMONIC) continue;
+        if (!memory) {
+            if (objects.size() != 1 || !objects[0].reg) continue;
+            Register* reg = objects[0].reg;
+            if (refType->isFlow() && reg->isProgramCounter()) return i;
+            if (holdsAddress(reg, wordOffset) || holdsAddress(reg->getParentRegister(), wordOffset)) {
+                opIndex = i;
+                if (refType->isFlow()) return i;
+            }
+            continue;
         }
+        int64_t base = 0, plus = wordOffset, minus = wordOffset;
+        for (const auto& object : objects) {
+            if (object.reg) {
+                const Constant value = context->getConstant(object.reg, false);
+                if (!value) continue;
+                base = *value;
+                if ((base & pointerMask) == wordOffset) opIndex = i;
+                minus -= base;
+                plus -= base;
+            } else {
+                if (object.value == wordOffset || object.value == (wordOffset >> 1) || object.value + base == wordOffset) {
+                    opIndex = i;
+                    break;
+                }
+                minus -= object.value;
+                plus += object.value;
+            }
+        }
+        if (minus == 0 || plus == 0) return i;
+        if (opIndex == Reference::MNEMONIC && i == count - 1) opIndex = i;
     }
-    return true;
+    return opIndex;
 }
 
-// ============================================================================
-// addParamReferences (stub)
-// ============================================================================
-
-void SymbolicPropogator::addParamReferences(Function* func, const Address& callTarget,
-                                             Instruction* instruction,
-                                             VarnodeContext* varnodeContext,
-                                             TaskMonitor* monitor)
-{
-    (void)func; (void)callTarget; (void)instruction;
-    (void)varnodeContext; (void)monitor;
+bool SymbolicPropogator::holdsAddress(Register* reg, int64_t wordOffset) {
+    const Constant value = context->getConstant(reg, false);
+    return value && ((*value & pointerMask) == wordOffset || ((*value & pointerMask) ^ wordOffset) == 1);
 }
 
-void SymbolicPropogator::addReturnReferences(Instruction* instruction,
-                                              VarnodeContext* varnodeContext,
-                                              TaskMonitor* monitor)
-{
-    if (!checkForReturnRefs) return;
-    Function* func = program->getFunctionManager()->getFunctionContaining(instruction->getAddress());
-    void* returnLoc = getReturnLocationStorage(func);
-    if (returnLoc == nullptr) return;
-    createVariableStorageReference(instruction, varnodeContext, monitor, nullptr,
-                                    returnLoc, nullptr, 0);
+static Value valueOf(VarnodeContext& context, Program& program, const Varnode* varnode) {
+    if (!varnode) return Value(0);
+    if (context.isConstant(varnode)) return Value(varnode->getOffset());
+    const AddressSpace* space = varnode->getAddress().getAddressSpace();
+    Register* relative = space ? program.getRegister(space->getName()) : nullptr;
+    return relative ? Value(relative, varnode->getOffset()) : Value(0);
 }
-
-void SymbolicPropogator::createVariableStorageReference(Instruction* instruction,
-                                                         VarnodeContext* varnodeContext,
-                                                         TaskMonitor* monitor,
-                                                         void* conv,
-                                                         void* storage,
-                                                         DataType* dataType,
-                                                         int64_t callOffset)
-{
-    (void)instruction; (void)varnodeContext; (void)monitor;
-    (void)conv; (void)storage; (void)dataType; (void)callOffset;
-}
-
-void SymbolicPropogator::makeVariableStorageReference(void* storage,
-                                                       Instruction* instruction,
-                                                       VarnodeContext* varnodeContext,
-                                                       TaskMonitor* monitor,
-                                                       int64_t callOffset,
-                                                       DataType* dataType,
-                                                       const Address& lastSetAddr,
-                                                       void* bval)
-{
-    (void)storage; (void)instruction; (void)varnodeContext; (void)monitor;
-    (void)callOffset; (void)dataType; (void)lastSetAddr; (void)bval;
-}
-
-void* SymbolicPropogator::getPointerDataTypeValue(DataType* dataType,
-                                                   const Address& lastSetAddr,
-                                                   void* bval)
-{
-    (void)dataType; (void)lastSetAddr; (void)bval;
-    return nullptr;
-}
-
-void* SymbolicPropogator::getReturnLocationStorage(Function* func) {
-    (void)func;
-    return nullptr;
-}
-
-// ============================================================================
-// Call fixup injection (stubs)
-// ============================================================================
-
-std::vector<PcodeOp*> SymbolicPropogator::checkForCallFixup(Program* prog,
-                                                             Function* func,
-                                                             Instruction* instr)
-{
-    (void)prog; (void)func; (void)instr;
-    return {};
-}
-
-std::vector<PcodeOp*> SymbolicPropogator::checkForUponReturnCallMechanismInjection(
-    Program* prog, Function* func, const Address& target, Instruction* instr)
-{
-    (void)prog; (void)func; (void)target; (void)instr;
-    return {};
-}
-
-std::vector<PcodeOp*> SymbolicPropogator::injectPcode(
-    const std::vector<PcodeOp*>& currentPcode, int pcodeIndex,
-    const std::vector<PcodeOp*>& replacePcode)
-{
-    (void)pcodeIndex;
-    return replacePcode;
-}
-
-std::vector<PcodeOp*> SymbolicPropogator::doCallOtherPcodeInjection(
-    Instruction* instr, const std::vector<Varnode*>& ins, Varnode* out)
-{
-    (void)instr; (void)ins; (void)out;
-    return {};
-}
-
-std::vector<PcodeOp*> SymbolicPropogator::checkSegmentCallOther(
-    void* payload, Instruction* instr, const std::vector<Varnode*>& ins, Varnode* out)
-{
-    (void)payload; (void)instr; (void)ins; (void)out;
-    return {};
-}
-
-void* SymbolicPropogator::findPcodeInjection(Program* prog, void* snippetLibrary,
-                                              int64_t callOtherIndex)
-{
-    (void)prog; (void)snippetLibrary; (void)callOtherIndex;
-    return nullptr;
-}
-
-// ============================================================================
-// Value query methods
-// ============================================================================
 
 Value SymbolicPropogator::getRegisterValue(const Address& toAddr, Register* reg) {
-    Varnode* val = context->getRegisterVarnodeValue(reg, Address::NO_ADDRESS, toAddr, true);
-    if (val == nullptr) return Value(0);
-    if (context->isConstant(val)) {
-        return Value(val->getOffset());
-    }
-    AddressSpace* space = val->getAddress().getAddressSpace();
-    if (space && space->getName().find("track_") == 0) {
-        return Value(val->getOffset());
-    }
-    Register* relativeReg = program->getRegister(space ? space->getName() : "");
-    if (relativeReg) {
-        return Value(relativeReg, val->getOffset());
-    }
-    return Value(0);
+    return valueOf(*context, *program, context->getRegisterVarnodeValue(reg, Address::NO_ADDRESS, toAddr, true));
 }
 
 Value SymbolicPropogator::getEndRegisterValue(const Address& toAddr, Register* reg) {
-    Varnode* val = context->getEndRegisterVarnodeValue(reg, Address::NO_ADDRESS, toAddr, true);
-    if (val == nullptr) return Value(0);
-    if (context->isConstant(val)) {
-        return Value(val->getOffset());
-    }
-    AddressSpace* space = val->getAddress().getAddressSpace();
-    if (space && space->getName().find("track_") == 0) {
-        return Value(val->getOffset());
-    }
-    Register* relativeReg = program->getRegister(space ? space->getName() : "");
-    if (relativeReg) {
-        return Value(relativeReg, val->getOffset());
-    }
-    return Value(0);
+    return valueOf(*context, *program, context->getEndRegisterVarnodeValue(reg, Address::NO_ADDRESS, toAddr, true));
 }
 
-std::string SymbolicPropogator::getRegisterValueRepresentation(const Address& addr,
-                                                                Register* reg) {
-    Varnode* val = context->getRegisterVarnodeValue(reg, Address::NO_ADDRESS, addr, true);
-    if (val == nullptr) return "-";
-    if (val->isConstant()) {
-        return std::to_string(val->getOffset());
-    }
-    AddressSpace* space = val->getAddress().getAddressSpace();
-    if (space && space->getName().find("track_") == 0) {
-        return reg->getName() + "+0x" + std::to_string(val->getOffset());
-    }
-    if (context->isSymbol(val)) {
-        return space->getName() + " + " + std::to_string(val->getOffset());
-    }
+std::string SymbolicPropogator::getRegisterValueRepresentation(const Address& addr, Register* reg) {
+    const Varnode* value = context->getRegisterVarnodeValue(reg, Address::NO_ADDRESS, addr, true);
+    if (!value) return "-";
+    if (value->isConstant()) return std::to_string(value->getOffset());
+    if (context->isSymbol(value)) return value->getAddress().getAddressSpace()->getName() + " + " + std::to_string(value->getOffset());
     return "-";
 }
 
-void SymbolicPropogator::setRegister(const Address& addr, Register* stackReg) {
+void SymbolicPropogator::setRegister(const Address& addr, Register* reg) {
     context->flowToAddress(Address::NO_ADDRESS, addr);
-    int spaceID = context->getAddressSpace(stackReg->getName(), stackReg->getBitLength());
-    Varnode* vnode = context->createVarnode(0, spaceID, stackReg->getBitLength() / 8);
-    context->putValue(context->getRegisterVarnode(stackReg), vnode, false);
+    const int space = context->getAddressSpace(reg->getName(), reg->getBitLength());
+    context->putValue(context->getRegisterVarnode(reg), context->createVarnode(0, space, reg->getBitLength() / 8), false);
     context->propogateResults(false);
     context->flowEnd(addr);
-}
-
-// ============================================================================
-// findOpIndexForRef / checkOffByOne (simplified stubs)
-// ============================================================================
-
-int SymbolicPropogator::findOpIndexForRef(VarnodeContext* vcontext,
-                                           Instruction* instruction,
-                                           int opIndex,
-                                           int64_t wordOffset,
-                                           const RefType* refType)
-{
-    (void)vcontext; (void)refType; (void)wordOffset;
-    return opIndex; // simplified
-}
-
-bool SymbolicPropogator::checkOffByOne(Register* reg, int64_t wordOffset) {
-    if (reg == nullptr) return false;
-    int64_t val = context->getValue(reg, false);
-    if (val == 0 && !context->hasValue(reg)) return false;
-    int64_t lval = val & pointerMask;
-    return (lval == wordOffset || (lval ^ wordOffset) == 1);
-}
-
-bool SymbolicPropogator::checkPossibleOffsetAddr(int64_t offset) {
-    int64_t maxAddrOffset = pointerMask;
-    if ((offset >= 0 && offset < POINTER_MIN_BOUNDS) ||
-        (llabs(maxAddrOffset - offset) < POINTER_MIN_BOUNDS)) {
-        return false;
-    }
-    return true;
-}
-
-bool SymbolicPropogator::isBranch(PcodeOp* pcodeOp) {
-    if (pcodeOp->isAssignment()) return false;
-    int opcode = pcodeOp->getOpcode();
-    if (opcode == PcodeOp::STORE || opcode == PcodeOp::LOAD) return false;
-    return true;
 }
 
 } // namespace ghidra

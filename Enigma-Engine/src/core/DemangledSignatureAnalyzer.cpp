@@ -266,8 +266,14 @@ bool DemangledSignatureAnalyzer::added(Program* program, const AddressSetView& s
     if (!funcMgr) return false;
     int applied = 0;
     FunctionIterator it = funcMgr->getFunctions(set, true);
-    while (it.hasNext() && !(monitor && monitor->isCancelled()))
-        if (apply(program, it.next(), false)) ++applied;
+    PrototypeModel* member = funcMgr->getCallingConvention("__thiscall");
+    while (it.hasNext() && !(monitor && monitor->isCancelled())) {
+        Function* function = it.next();
+        if (!apply(program, function, false)) continue;
+        ++applied;
+        if (!function->getParameters().empty() && function->getParameters()[0]->getName() == "this")
+            function->setCallingConvention(member);
+    }
     Msg::info(getName(), "applied " + std::to_string(applied) + " signatures");
     return true;
 }

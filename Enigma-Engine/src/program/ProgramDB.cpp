@@ -12,6 +12,7 @@
 /// Translated from: ghidra.program.database.ProgramDB
 
 #include <ghidra/ProgramDB.h>
+#include <ghidra/ProgramSpecification.h>
 #include <ghidra/VariableUtilities.h>
 #include <ghidra/DataTypeManagerImpl.h>
 #include <ghidra/ReferenceManagerImpl.h>
@@ -102,6 +103,29 @@ void ProgramDB::updateTarget() {
     pointerSize_ = target ? target->pointerSize : 4;
     const bool bigEndian = target ? target->bigEndian : language_ && language_->isBigEndian();
     if (auto* memory = dynamic_cast<DefaultMemory*>(memory_.get())) memory->setBigEndian(bigEndian);
+}
+
+const ProgramSpecification* ProgramDB::specification() const {
+    if (!addressFactory_ || !addressFactory_->getDefaultAddressSpace()) return nullptr; // the loader has not begun
+    const std::string id = getArchitectureId();
+    if (specificationId_ != id) {
+        specificationId_ = id;
+        specification_ = ProgramSpecification::open(*this);
+        if (specification_) specification_->addSpacesTo(*addressFactory_);
+    }
+    return specification_.get();
+}
+
+Language* ProgramDB::getLanguage() const {
+    if (language_) return language_;
+    const ProgramSpecification* loaded = specification();
+    return loaded ? loaded->language() : nullptr;
+}
+
+CompilerSpec* ProgramDB::getCompilerSpec() const {
+    if (language_ || compilerSpec_) return compilerSpec_;
+    const ProgramSpecification* loaded = specification();
+    return loaded ? loaded->compilerSpec() : nullptr;
 }
 
 int ProgramDB::getDefaultPointerSize() const {

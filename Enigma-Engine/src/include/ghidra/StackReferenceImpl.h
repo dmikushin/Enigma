@@ -12,14 +12,15 @@ class RefType;
 class StackReferenceImpl : public StackReference {
 public:
     StackReferenceImpl() = default;
-    StackReferenceImpl(Address fromAddr, int stackOffset, const RefType* type,
+    /// stackAddr: in the stack space of the program
+    StackReferenceImpl(Address fromAddr, Address stackAddr, const RefType* type,
                        SourceType source = SourceType::DEFAULT,
                        int operandIndex = NOOperandIndex,
                        bool isPrimary = true,
                        long id = -1);
 
     Address getFromAddress() const override { return fromAddr_; }
-    Address getToAddress() const override;
+    Address getToAddress() const override { return stackAddr_; }
     bool isPrimary() const override { return isPrimary_; }
     long getSymbolID() const override { return symbolID_; }
     const RefType* getReferenceType() const override { return type_; }
@@ -36,7 +37,7 @@ public:
     SourceType getSource() const override { return source_; }
     long getID() const override { return id_; }
 
-    int getStackOffset() const override { return stackOffset_; }
+    int getStackOffset() const override { return static_cast<int>(stackAddr_.getOffset()); }
 
     std::string toString() const override;
 
@@ -49,7 +50,7 @@ public:
 
 private:
     Address fromAddr_;
-    int stackOffset_ = 0;
+    Address stackAddr_;
     const RefType* type_ = nullptr;
     int operandIndex_ = NOOperandIndex;
     SourceType source_ = SourceType::DEFAULT;

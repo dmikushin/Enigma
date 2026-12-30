@@ -100,7 +100,7 @@ public:
 };
 
 DataType* registerOrDelete(DataType* dt, DataTypeManager* dtMgr) {
-    if (!dt) return nullptr;
+    if (!dt || dt == &DefaultDataType::dataType()) return dt; // that one is no program's
     if (auto* impl = dynamic_cast<DataTypeManagerImpl*>(dtMgr)) {
         DataType* registered = impl->addDataType(dt);
         if (registered != dt) {

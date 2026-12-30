@@ -2,6 +2,7 @@
 #include <ghidra/Program.h>
 #include <ghidra/Listing.h>
 #include <ghidra/Instruction.h>
+#include <ghidra/InstructionPcode.h>
 #include <ghidra/Language.h>
 #include <ghidra/PcodeOp.h>
 #include <ghidra/Varnode.h>

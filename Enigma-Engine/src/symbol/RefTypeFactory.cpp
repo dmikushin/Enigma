@@ -17,9 +17,11 @@
 #include <ghidra/Memory.h>
 #include <ghidra/MemoryBlock.h>
 #include <ghidra/ReferenceManager.h>
+#include <ghidra/InstructionPcode.h>
 #include <ghidra/PcodeOp.h>
 #include <ghidra/Varnode.h>
 #include <ghidra/Scalar.h>
+#include <algorithm>
 #include <stdexcept>
 
 namespace ghidra {
@@ -135,7 +137,47 @@ const RefType* RefTypeFactory::getDefaultRegisterRefType(CodeUnit* cu, Register*
 const RefType* RefTypeFactory::getDefaultStackRefType(CodeUnit* cu, int opIndex) {
     auto* instr = dynamic_cast<Instruction*>(cu);
     if (!instr) return &RefTypes::DATA;
-    return &RefTypes::DATA;
+    // Only an operand of one register, with or without an offset, is understood.
+    Register* reg = nullptr;
+    const int64_t* offset = nullptr;
+    const auto objects = instr->getOperandObjects(opIndex);
+    for (const auto& object : objects) {
+        if (object.reg ? reg != nullptr : offset != nullptr) return &RefTypes::DATA;
+        if (object.reg) reg = object.reg;
+        else offset = &object.value;
+    }
+    if (!reg) return &RefTypes::DATA;
+
+    const InstructionPcode pcode = instr->getPcode();
+    const std::vector<PcodeOp*> ops(pcode.begin(), pcode.end());
+    const RefType* refType = &RefTypes::DATA;
+    Address pointer;
+    if (!offset) {
+        pointer = reg->getAddress();
+    } else {
+        for (const PcodeOp* op : ops) { // the temporary that holds register + offset
+            if (op->getOpcode() != PcodeOp::INT_ADD && op->getOpcode() != PcodeOp::INT_SUB) continue;
+            const Varnode* in = op->getInput(0);
+            const Varnode* added = op->getInput(1);
+            if (op->getOpcode() == PcodeOp::INT_ADD && !in->isRegister()) std::swap(in, added);
+            if (!in->isRegister() || in->getAddress() != reg->getAddress() || !added->isConstant()) continue;
+            const int unused = 64 - 8 * std::min(added->getSize(), 8);
+            if ((static_cast<uint64_t>(added->getOffset()) << unused) != (static_cast<uint64_t>(*offset) << unused)) continue;
+            pointer = op->getOutput()->getAddress();
+            refType = getLoadStoreRefType(ops, 0, pointer, refType);
+            break;
+        }
+    }
+    if (!pointer.isValid()) return refType;
+    for (size_t i = 0; i < ops.size(); ++i) { // copies of the pointer
+        const int opcode = ops[i]->getOpcode();
+        if ((opcode != PcodeOp::COPY && opcode != PcodeOp::INT_ZEXT) || ops[i]->getInput(0)->getAddress() != pointer) continue;
+        const RefType* use = getLoadStoreRefType(ops, static_cast<int>(i) + 1, ops[i]->getOutput()->getAddress(), refType);
+        if (use != &RefTypes::READ && use != &RefTypes::WRITE) continue;
+        if (use != refType && (refType == &RefTypes::READ || refType == &RefTypes::WRITE)) return &RefTypes::READ_WRITE;
+        refType = use;
+    }
+    return refType;
 }
 
 const FlowType* RefTypeFactory::getDefaultFlowType(Instruction* instr, const Address& toAddr,

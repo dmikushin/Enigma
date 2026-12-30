@@ -4,27 +4,37 @@
 #include <ghidra/Program.h>
 #include <ghidra/Listing.h>
 #include <ghidra/Instruction.h>
-#include <ghidra/PcodeOp.h>
-#include <ghidra/Varnode.h>
+#include <ghidra/Language.h>
 #include <ghidra/AddressFactory.h>
 #include <ghidra/AddressSpace.h>
 #include <ghidra/Memory.h>
 #include <ghidra/MemoryBlock.h>
-#include <ghidra/SymbolTable.h>
 #include <ghidra/ReferenceManager.h>
-#include <ghidra/RefTypeFactory.h>
+#include <ghidra/Reference.h>
+#include <ghidra/RefType.h>
 #include <ghidra/TaskMonitor.h>
 #include <ghidra/MessageLog.h>
 #include <ghidra/FunctionManager.h>
 #include <ghidra/Function.h>
 
+
+#include <set>
+#include <string>
+#include <vector>
+
 namespace ghidra {
+
+// The processors that have an analyzer of their own
+static std::set<std::string>& claimedProcessors() {
+    static std::set<std::string> names;
+    return names;
+}
 
 ConstantPropagationAnalyzer::ConstantPropagationAnalyzer()
     : AbstractAnalyzer("Constant Propagation",
                        "Create references from propagated constant values in p-code.",
                        AnalyzerType::INSTRUCTION_ANALYZER) {
-    setPriority(AnalysisPriority::REFERENCE_ANALYSIS.before().before());
+    setPriority(AnalysisPriority::REFERENCE_ANALYSIS.before().before().before().before());
 }
 
 ConstantPropagationAnalyzer::ConstantPropagationAnalyzer(const std::string& processorName)
@@ -32,13 +42,14 @@ ConstantPropagationAnalyzer::ConstantPropagationAnalyzer(const std::string& proc
                        "Create references from propagated constant values in " + processorName + " p-code.",
                        AnalyzerType::INSTRUCTION_ANALYZER),
       processorName_(processorName) {
-    setPriority(AnalysisPriority::REFERENCE_ANALYSIS.before().before());
+    claimedProcessors().insert(processorName);
+    setPriority(AnalysisPriority::REFERENCE_ANALYSIS.before().before().before().before());
 }
 
 bool ConstantPropagationAnalyzer::canAnalyze(Program* program) const {
-    if (processorName_.empty()) return true;
-    if (!program || !program->getLanguage()) return false;
-    return program->getLanguage()->getProcessor().getName() == processorName_;
+    if (!SymbolicPropogator::isSupported(program)) return false;
+    const std::string processor = program->getLanguage()->getProcessor().getName();
+    return processorName_.empty() ? claimedProcessors().count(processor) == 0 : processor == processorName_;
 }
 
 bool ConstantPropagationAnalyzer::getDefaultEnablement(Program* program) const {
@@ -50,116 +61,76 @@ bool ConstantPropagationAnalyzer::getDefaultEnablement(Program* program) const {
     return program->getAddressFactory()->getDefaultAddressSpace()->getSize() >= 32;
 }
 
+// Ghidra derives these in canAnalyze().
+void ConstantPropagationAnalyzer::adaptTo(Program* program) {
+    Language* language = program->getLanguage();
+    const bool harvard = language->getDefaultSpace() != language->getDefaultDataSpace();
+    const int pointerSize = program->getDefaultPointerSize();
+    checkPointerParamRefsOption = pointerSize <= 2 || harvard;
+    checkStoredRefsOption = pointerSize > 2 && !harvard;
+    const int bits = program->getAddressFactory()->getDefaultAddressSpace()->getSize();
+    minSpeculativeRefAddress = bits * 16;
+    maxSpeculativeRefAddress = bits * 8;
+}
+
 bool ConstantPropagationAnalyzer::added(Program* program, const AddressSetView& set,
                                           TaskMonitor* monitor, MessageLog& log) {
-    int count = 0;
-    if (monitor) {
-        monitor->initialize(set.getNumAddresses());
-    }
-
+    if (!canAnalyze(program)) return false;
+    adaptTo(program);
     Listing* listing = program->getListing();
-    Memory* memory = program->getMemory();
+    ReferenceManager* references = program->getReferenceManager();
 
-    auto instructions = listing->getInstructions(set);
-    for (Instruction* instr : instructions) {
-        if (monitor && monitor->isCancelled()) break;
-        if (monitor) {
-            monitor->setProgress(++count);
-        }
-        checkInstruction(program, instr, memory);
+    // Each function as a whole, then the code outside of all functions: first from where it is called
+    std::set<Address> locations;
+    AddressSet outside(set), analyzed;
+    for (FunctionIterator it = program->getFunctionManager()->getFunctions(set, true); it.hasNext();) {
+        const Function* function = it.next();
+        locations.insert(function->getEntryPoint());
+        outside.remove(function->getBody());
     }
-
-    // Symbolic constant propagation through each function body.
-    // This is what creates references for LEA/mov-address patterns
-    // (e.g. x86 "lea reg, [rip+disp]" -> string/data address reference).
-    // NOTE: recursion inside SymbolicPropogator is depth-limited
-    // (MAX_FLOW_CALL_DEPTH) to prevent stack overflow on call cycles;
-    // C++ try/catch cannot catch the resulting AccessViolation.
-    SymbolicPropogator symEval(program);
-    auto funcIter = program->getFunctionManager()->getFunctions(set, true);
-    while (funcIter.hasNext()) {
-        if (monitor && monitor->isCancelled()) break;
-        Function* func = funcIter.next();
-        if (!func) continue;
+    std::vector<Instruction*> remaining = listing->getInstructions(outside);
+    for (const Instruction* instruction : remaining)
+        for (const Reference* reference : references->getReferencesTo(instruction->getAddress()))
+            if (reference->getReferenceType()->isCall()) {
+                locations.insert(instruction->getAddress());
+                break;
+            }
+    if (monitor) monitor->initialize(static_cast<int4>(locations.size()));
+    const auto analyze = [&](const Address& location, const AddressSetView* within) {
         try {
-            flowConstants(program, func->getEntryPoint(), &func->getBody(), &symEval, monitor);
-        } catch (const std::exception&) {
-            // Propagation is best-effort; a failure on one function must not
-            // abort the whole analysis pass.
-        } catch (...) {
+            analyzed.add(analyzeLocation(program, location, within, monitor));
+        } catch (const std::exception& e) {
+            log.append(getName() + ": no references from the code at " + location.toString() + ": " + e.what());
         }
+    };
+    int4 done = 0;
+    for (const Address& location : locations) {
+        if (monitor && monitor->isCancelled()) return true;
+        if (monitor) monitor->setProgress(++done);
+        analyze(location, nullptr);
+    }
+    outside.remove(analyzed);
+    for (const Instruction* instruction : remaining) {
+        if (monitor && monitor->isCancelled()) return true;
+        if (!analyzed.contains(instruction->getAddress())) analyze(instruction->getAddress(), &outside);
     }
     return true;
 }
 
-void ConstantPropagationAnalyzer::checkInstruction(Program* program, Instruction* instr,
-                                                     Memory* memory) {
-    const auto& pcode = instr->getPcode();
-    for (PcodeOp* op : pcode) {
-        int opcode = op->getOpcode();
-        if (opcode == PcodeOp::COPY) {
-            handleCopyConstant(program, instr, op);
-        } else if (opcode == PcodeOp::INT_ADD || opcode == PcodeOp::INT_SUB) {
-            handleAddConstant(program, instr, op);
-        }
+AddressSet ConstantPropagationAnalyzer::analyzeLocation(Program* program, const Address& start, const AddressSetView* set,
+                                                        TaskMonitor* monitor) {
+    if (!program->getListing()->getInstructionAt(start)) return {};
+    Address flowStart = start;
+    if (const Function* function = program->getFunctionManager()->getFunctionContaining(start)) {
+        if (function->getBody().getNumAddresses() > 1) set = &function->getBody();
+        flowStart = function->getEntryPoint();
     }
-}
-
-void ConstantPropagationAnalyzer::handleCopyConstant(Program* program, Instruction* instr,
-                                                       PcodeOp* op) {
-    if (op->getNumInputs() < 1) return;
-    Varnode* input = op->getInput(0);
-    if (!input || !input->isConstant()) return;
-
-    AddressSpace* space = const_cast<AddressSpace*>(instr->getAddress().getAddressSpace());
-    Address addr(space, input->getOffset());
-    if (!isValidAddress(program, program->getMemory(), addr)) return;
-
-    if (!instr->getOperandReferences(0).empty()) return;
-
-    const RefType* refType = RefTypeFactory::getDefaultMemoryRefType(instr, 0, addr, false);
-    instr->addOperandReference(0, addr, refType, SourceType::ANALYSIS);
-}
-
-void ConstantPropagationAnalyzer::handleAddConstant(Program* program, Instruction* instr,
-                                                      PcodeOp* op) {
-    if (op->getNumInputs() < 2) return;
-
-    Varnode* in0 = op->getInput(0);
-    Varnode* in1 = op->getInput(1);
-    if (!in0 || !in1) return;
-
-    // Need at least one constant input
-    Varnode* constVn = in0->isConstant() ? in0 : (in1->isConstant() ? in1 : nullptr);
-    if (!constVn) return;
-
-    // Get the constant value
-    uint64_t constVal = constVn->getOffset();
-
-    // If the constant alone is a valid address, use it
-    AddressSpace* space = const_cast<AddressSpace*>(instr->getAddress().getAddressSpace());
-    Address addr(space, static_cast<int64_t>(constVal));
-    if (!isValidAddress(program, program->getMemory(), addr)) return;
-
-    if (!instr->getOperandReferences(0).empty()) return;
-
-    const RefType* refType = RefTypeFactory::getDefaultMemoryRefType(instr, 0, addr, false);
-    instr->addOperandReference(0, addr, refType, SourceType::ANALYSIS);
-}
-
-bool ConstantPropagationAnalyzer::isValidAddress(Program* program, Memory* memory,
-                                                   const Address& addr) {
-    if (!addr.isValid()) return false;
-
-    // Check if it's in an initialized memory block
-    MemoryBlock* block = memory->getBlock(addr);
-    if (block != nullptr && block->isInitialized()) return true;
-
-    // Check if there's a symbol at that address
-    Symbol* sym = program->getSymbolTable()->getPrimarySymbol(addr);
-    if (sym != nullptr && sym->getSource() != SourceType::DEFAULT) return true;
-
-    return false;
+    SymbolicPropogator propagator(program, false);
+    propagator.setParamRefCheck(checkParamRefsOption);
+    propagator.setParamPointerRefCheck(checkPointerParamRefsOption);
+    propagator.setReturnRefCheck(checkParamRefsOption);
+    propagator.setStoredRefCheck(checkStoredRefsOption);
+    return flowConstants(program, flowStart, set, &propagator, monitor);
 }
 
 void ConstantPropagationAnalyzer::registerOptions(Options& options, Program* program) {

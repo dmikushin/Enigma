@@ -79,7 +79,8 @@ public:
     InstructionPrototype* parse(MemBuffer* buf, ProcessorContext* context, bool inDelaySlot) override;
     
     void reloadLanguage(TaskMonitor* monitor) override;
-    bool supportsPcode() override { return true; }
+    // This class only holds what a description file says; ProgramSpecification translates.
+    bool supportsPcode() override { return false; }
     
     void addUserOp(const UseropSymbol& sym) { userOps_.push_back(sym); }
     void clearUserOps() { userOps_.clear(); }

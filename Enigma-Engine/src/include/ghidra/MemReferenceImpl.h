@@ -56,6 +56,7 @@ public:
     bool operator!=(const Reference& other) const override;
 
     void setSource(SourceType source) { source_ = source; }
+    void setReferenceType(const RefType* type) { type_ = type; }
     void setPrimary(bool isPrimary) { isPrimary_ = isPrimary; }
     void setSymbolID(long symbolID) { symbolID_ = symbolID; }
     void setExternal(bool isExternal) { isExternal_ = isExternal; }

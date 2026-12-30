@@ -519,6 +519,8 @@ struct DecompInterface::Impl {
                 bridge.bridgeLabels();
             } catch (const std::exception& e) {
                 std::cerr << "DecompInterface: type bridge failed: " << e.what() << "\n";
+            } catch (const ghidra_decompiler::LowlevelError& e) { // not a std::exception
+                std::cerr << "DecompInterface: type bridge failed: " << e.explain << "\n";
             } catch (...) {
                 std::cerr << "DecompInterface: type bridge failed (unknown exception)\n";
             }

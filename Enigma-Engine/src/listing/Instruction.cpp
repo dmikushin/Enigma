@@ -10,6 +10,8 @@
 /// \file Instruction.cpp
 /// \brief Instruction representation in the program listing
 #include <ghidra/Instruction.h>
+#include <ghidra/InstructionPcode.h>
+#include <ghidra/Language.h>
 #include <ghidra/Listing.h>
 #include <ghidra/Program.h>
 #include <ghidra/Register.h>
@@ -18,6 +20,9 @@
 #include <ghidra/PcodeOp.h>
 #include <ghidra/RefType.h>
 #include <ghidra/ReferenceManager.h>
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <sstream>
 
 namespace ghidra {
@@ -43,7 +48,12 @@ void Instruction::setOperand(int index, const std::string& ref) {
     operands_[index] = ref;
 }
 
-bool Instruction::hasPcode() const { return !pcode_.empty(); }
+InstructionPcode Instruction::getPcode() const {
+    Language* language = program_ ? program_->getLanguage() : nullptr;
+    return language ? language->getPcode(address_) : InstructionPcode();
+}
+
+bool Instruction::hasPcode() const { return !getPcode().empty(); }
 
 std::string Instruction::toString() const {
     std::ostringstream ss;
@@ -126,9 +136,60 @@ void Instruction::addOperandScalar(int opIndex, std::unique_ptr<Scalar> s) {
 }
 
 std::vector<Register*> Instruction::getOperandRegisters(int opIndex) const {
-    if (opIndex < 0 || opIndex >= static_cast<int>(operandInfos_.size()))
-        return {};
-    return operandInfos_[opIndex].registers;
+    if (opIndex >= 0 && opIndex < static_cast<int>(operandInfos_.size()) && !operandInfos_[opIndex].registers.empty())
+        return operandInfos_[opIndex].registers;
+    std::vector<Register*> registers;
+    for (const OperandObject& object : getOperandObjects(opIndex))
+        if (object.reg) registers.push_back(object.reg);
+    return registers;
+}
+
+bool Instruction::isMemoryOperand(int opIndex) const {
+    return getOperandRefString(opIndex).find('[') != std::string::npos;
+}
+
+Register* Instruction::getRegister(int opIndex) const {
+    if (isMemoryOperand(opIndex)) return nullptr;
+    const std::vector<OperandObject> objects = getOperandObjects(opIndex);
+    return objects.size() == 1 ? objects[0].reg : nullptr;
+}
+
+std::vector<Instruction::OperandObject> Instruction::getOperandObjects(int opIndex) const {
+    std::vector<OperandObject> objects;
+    Language* language = program_ ? program_->getLanguage() : nullptr;
+    const std::string& text = getOperandRefString(opIndex);
+    if (!language || text.empty()) return objects;
+    const bool memory = isMemoryOperand(opIndex);
+    bool negative = false;
+    for (size_t i = 0; i < text.size();) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (std::isalnum(c) || c == '_' || c == '.') {
+            size_t end = i;
+            while (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '_' || text[end] == '.')) ++end;
+            const std::string word = text.substr(i, end - i);
+            if (std::isdigit(c)) {
+                const auto value = static_cast<int64_t>(std::strtoull(word.c_str(), nullptr, 0));
+                objects.push_back({nullptr, negative ? -value : value});
+            } else if (Register* reg = language->getRegister(word)) {
+                objects.push_back({reg, 0});
+                // Capstone leaves out the scale of an index if it is 1, Ghidra does not.
+                const bool index = memory && std::any_of(objects.begin(), objects.end() - 1, [](const OperandObject& o) { return o.reg; });
+                if (index && text.find_first_not_of(' ', end) != std::string::npos && text[text.find_first_not_of(' ', end)] != '*')
+                    objects.push_back({nullptr, 1});
+            }
+            negative = false;
+            i = end;
+        } else {
+            if (c == '-') negative = true;
+            else if (c == '+' || c == '*') negative = false;
+            ++i;
+        }
+    }
+    // RIP + 0x10 is written as the address that it is.
+    if (!objects.empty() && objects[0].reg && objects[0].reg->isProgramCounter() && memory)
+        for (const Scalar* scalar : getOperandScalars(opIndex))
+            return {{nullptr, static_cast<int64_t>(scalar->getUnsignedValue())}};
+    return objects;
 }
 
 void Instruction::addOperandRegister(int opIndex, Register* r) {

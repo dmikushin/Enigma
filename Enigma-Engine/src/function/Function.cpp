@@ -14,7 +14,7 @@
 #include <ghidra/PrototypeModel.h>
 #include <ghidra/DataType.h>
 #include <ghidra/Variable.h>
-#include <ghidra/StackFrame.h>
+#include <ghidra/StackFrameImpl.h>
 #include <ghidra/Program.h>
 #include <ghidra/FunctionTagManager.h>
 #include <ghidra/FunctionTag.h>
@@ -38,6 +38,11 @@ Function::~Function() {
         delete var;
     }
     delete signature_;
+}
+
+StackFrame* Function::getStackFrame() const {
+    if (!stackFrame_) stackFrame_ = new StackFrameImpl(const_cast<Function*>(this));
+    return stackFrame_;
 }
 
 std::vector<Variable*> Function::getAllVariables() const {

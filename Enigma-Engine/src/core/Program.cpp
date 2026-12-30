@@ -34,30 +34,34 @@ Program::Program(const std::string& name, Language* language, CompilerSpec* comp
 }
 
 int Program::getDefaultPointerSize() const {
-    if (compilerSpec_ && compilerSpec_->getDataOrganization()) {
-        return compilerSpec_->getDataOrganization()->getPointerSize();
+    if (getCompilerSpec() && getCompilerSpec()->getDataOrganization()) {
+        return getCompilerSpec()->getDataOrganization()->getPointerSize();
     }
     return 4;
 }
 
 Register* Program::getRegister(const std::string& name) const {
-    if (!language_) return nullptr;
-    return language_->getRegister(name);
+    Language* language = getLanguage();
+    if (!language) return nullptr;
+    return language->getRegister(name);
 }
 
 Register* Program::getRegister(Address addr) const {
-    if (!language_) return nullptr;
-    return language_->getRegister(addr.getAddressSpace(), static_cast<long>(addr.getOffset()), 4);
+    Language* language = getLanguage();
+    if (!language) return nullptr;
+    return language->getRegister(addr.getAddressSpace(), static_cast<long>(addr.getOffset()), 4);
 }
 
 Register* Program::getRegister(Address addr, int size) const {
-    if (!language_) return nullptr;
-    return language_->getRegister(addr, size);
+    Language* language = getLanguage();
+    if (!language) return nullptr;
+    return language->getRegister(addr, size);
 }
 
 std::vector<Register*> Program::getRegisters(Address addr) const {
-    if (!language_) return {};
-    return language_->getRegisters(addr);
+    Language* language = getLanguage();
+    if (!language) return {};
+    return language->getRegisters(addr);
 }
 
 std::string Program::toString() const {

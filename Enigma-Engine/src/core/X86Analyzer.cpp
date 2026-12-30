@@ -20,25 +20,12 @@ public:
         : ConstantPropagationContextEvaluator(monitor, trustWriteMem), program_(program) {}
 
     bool evaluateContext(VarnodeContext* context, Instruction* instr) override {
-        const std::string& mnemonic = instr->getMnemonicString();
-        if (mnemonic == "LEA") {
-            auto regs = instr->getOperandRegisters(0);
-            if (!regs.empty()) {
-                Register* reg = regs[0];
-                uint64_t val = context->getValue(reg, false);
-                if (val != 0 || context->getValue(reg, true) != 0) {
-                    int64_t lval = static_cast<int64_t>(val);
-                    AddressSpace* space = const_cast<AddressSpace*>(instr->getMinAddress().getAddressSpace());
-                    Address refAddr(space, lval);
-                    if ((lval > 4096 || lval < 0) && program_->getMemory()->getBlock(refAddr) != nullptr) {
-                        if (instr->getOperandReferences(1).empty()) {
-                            instr->addOperandReference(1, refAddr, &RefTypes::DATA,
-                                                        SourceType::ANALYSIS);
-                        }
-                    }
-                }
-            }
-        }
+        if (instr->getMnemonicString() != "lea") return false;
+        const auto value = context->getConstant(instr->getRegister(0), false);
+        if (!value || (*value >= 0 && *value <= 4096)) return false;
+        const Address target(instr->getAddress().getAddressSpace(), *value);
+        if (program_->getMemory()->getBlock(target) && instr->getOperandReferences(1).empty())
+            instr->addOperandReference(1, target, &RefTypes::DATA, SourceType::ANALYSIS);
         return false;
     }
 
@@ -62,11 +49,6 @@ private:
 
 X86Analyzer::X86Analyzer()
     : ConstantPropagationAnalyzer("x86") {
-}
-
-bool X86Analyzer::canAnalyze(Program* program) const {
-    if (!program || !program->getLanguage()) return false;
-    return program->getLanguage()->getProcessor().getName() == "x86";
 }
 
 AddressSet X86Analyzer::flowConstants(Program* program, const Address& flowStart,
