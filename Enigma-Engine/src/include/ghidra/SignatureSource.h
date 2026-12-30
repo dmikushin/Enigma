@@ -31,4 +31,9 @@ inline bool signatureSourceOutranks(SignatureSource candidate, SignatureSource e
     return static_cast<uint8_t>(candidate) > static_cast<uint8_t>(existing);
 }
 
+/// Somebody has declared it: debug information or the user. Names and tables of library functions only suggest one.
+inline bool isDeclaredSignature(SignatureSource source) {
+    return source == SignatureSource::DWARF || source == SignatureSource::PDB || source == SignatureSource::USER;
+}
+
 } // namespace ghidra

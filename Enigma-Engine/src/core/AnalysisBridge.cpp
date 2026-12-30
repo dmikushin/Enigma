@@ -39,6 +39,7 @@
 #include <sleigh_arch.hh>
 #include <type.hh>
 
+#include <mutex>
 #include <unordered_map>
 #include <sstream>
 #include <iomanip>
@@ -131,6 +132,46 @@ void AnalysisBridge::enrichSymbolNames() {
     }
 }
 
+constexpr uint64_t namespaceIds = uint64_t(1) << 63; // functions have the ids below
+
+static void collectNamespaces(const ghidra_decompiler::Scope* scope, const std::string& qualified,
+                              std::unordered_map<std::string, uint64_t>& ids) {
+    for (auto it = scope->childrenBegin(); it != scope->childrenEnd(); ++it) {
+        const ghidra_decompiler::Scope* child = it->second;
+        if (child->getId() <= namespaceIds) continue;
+        const std::string name = qualified + child->getName() + "::";
+        ids.emplace(name, child->getId());
+        collectNamespaces(child, name, ids);
+    }
+}
+
+// The scope of a namespace, given its name with all that enclose it.
+//
+// The decompiler numbers the symbols of a scope from the low 16 bits of the scope's id, and a
+// function's own scope has the id of its symbol. So these bits must differ, or the first
+// functions of two namespaces get one id and Database::attachScope() throws "Duplicate scope
+// id": with a hash as the id that happens from a few hundred namespaces on. Ghidra's client
+// sends the numbers of its database. Here the namespaces of a decompiler are counted.
+static ghidra_decompiler::Scope* namespaceScope(ghidra_decompiler::Architecture* arch, const std::string& qualified,
+                                                const std::string& name, ghidra_decompiler::Scope* parent) {
+    static std::mutex mutex;
+    static const ghidra_decompiler::Database* database = nullptr; // whose namespaces these are
+    static std::unordered_map<std::string, uint64_t> ids;
+    const std::lock_guard<std::mutex> lock(mutex);
+    // A new one may have the address of a deleted one; then it has no namespace yet.
+    if (database != arch->symboltab || !arch->symboltab->resolveScope(namespaceIds + 1)) {
+        database = arch->symboltab;
+        ids.clear();
+        collectNamespaces(arch->symboltab->getGlobalScope(), "", ids);
+    }
+    const auto known = ids.find(qualified);
+    if (known != ids.end()) return arch->symboltab->resolveScope(known->second);
+    if (ids.size() >= 0xffff) return arch->symboltab->getGlobalScope(); // no numbers left: without its namespace
+    const uint64_t id = namespaceIds + ids.size() + 1;
+    ids.emplace(qualified, id);
+    return arch->symboltab->findCreateScope(id, name, parent);
+}
+
 // The scope of a symbol with this mangled name, and what to call the symbol in it. The
 // address becomes the scope's: queries from anywhere find the symbol there.
 static ghidra_decompiler::Scope* scopeOf(ghidra_decompiler::Architecture* arch, const std::string& name,
@@ -142,9 +183,7 @@ static ghidra_decompiler::Scope* scopeOf(ghidra_decompiler::Architecture* arch, 
     std::string qualified;
     for (size_t i = 0; i + 1 < path.size(); ++i) {
         qualified += path[i] + "::";
-        // A scope is found by its id alone. The low half of the ids belongs to functions.
-        const uint64_t id = std::hash<std::string>()(qualified) | uint64_t(1) << 63;
-        scope = arch->symboltab->findCreateScope(id, path[i], scope);
+        scope = namespaceScope(arch, qualified, path[i], scope);
     }
     nameInScope = printableName(path.back());
     return scope;
@@ -557,8 +596,7 @@ void AnalysisBridge::bridgeLabels() {
                 const Namespace* space = sym->getParentNamespace();
                 if (space && space->getName().compare(0, 8, "switchD_") == 0) {
                     symName = space->getName() + "_" + symName;
-                    const uint64_t id = std::hash<std::string>()(space->getName() + "::") | uint64_t(1) << 63;
-                    ghidra_decompiler::Scope* scope = arch_->symboltab->findCreateScope(id, space->getName(), globalScope);
+                    ghidra_decompiler::Scope* scope = namespaceScope(arch_, space->getName() + "::", space->getName(), globalScope);
                     scope->addCodeLabel(decompAddr, symName);
                     giveToScope(arch_, scope, decompAddr);
                 } else {
@@ -767,11 +805,6 @@ ghidra_decompiler::Datatype* AnalysisBridge::toDecompilerDatatype(DataType* dt) 
     if (result) typeCache_[name] = result;
     else typeCache_.erase(name);
     return result;
-}
-
-// Debug information or the user states the signature; no archive or inference replaces it.
-static bool isDeclaredSignature(SignatureSource source) {
-    return source == SignatureSource::DWARF || source == SignatureSource::PDB || source == SignatureSource::USER;
 }
 
 bool AnalysisBridge::prototypeOf(Function* func, const std::set<uint64_t>& members,
