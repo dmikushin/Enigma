@@ -75,6 +75,7 @@ bool GnuDemanglerAnalyzer::added(Program* program, const AddressSetView& set, Ta
             if (mangled.size() < 3 || mangled[0] != '_' || mangled[1] != 'Z') continue;
             const std::vector<std::string> path = demangledPath(mangled);
             if (path.empty() || path.back().empty() || path.back() == mangled) continue;
+            func->setMangledName(mangled);
             func->setName(path.back());
             // The imported records keep the library namespace of their external location; a
             // defined function lives in the namespace chain that precedes its name (the global

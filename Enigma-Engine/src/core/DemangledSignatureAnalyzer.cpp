@@ -181,7 +181,7 @@ bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, boo
     auto* dtm = program ? dynamic_cast<DataTypeManagerImpl*>(program->getDataTypeManager()) : nullptr;
     if (!dtm || !function) return false;
     if (signatureSourceOutranks(function->getSignatureSource(), SignatureSource::IMPORT_HEURISTIC)) return false;
-    std::string mangled = function->getName();
+    std::string mangled = function->getMangledName().empty() ? function->getName() : function->getMangledName();
     if (mangled.compare(0, 2, "_Z") != 0) return false;
     mangled = mangled.substr(0, mangled.find('.'));  // .constprop.0, .part.0
 

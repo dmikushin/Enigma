@@ -1,4 +1,6 @@
 #include <ghidra/DemangledName.h>
+#include <ghidra/Function.h>
+#include <ghidra/Namespace.h>
 
 #include <cctype>
 #include <cstdlib>
@@ -179,6 +181,18 @@ std::vector<std::string> demangledPath(const std::string& mangled) {
     for (const std::string& part : path)
         if (part.empty()) return {};
     return path;
+}
+
+std::vector<std::string> functionPath(const Function& function) {
+    if (function.isExternal() || function.isThunk()) return {};
+    if (!function.getMangledName().empty()) return demangledPath(function.getMangledName());
+    const Namespace* parent = function.getParentNamespace();
+    if (!parent) return {};
+    std::vector<std::string> names;
+    for (const Namespace* space = parent; space && !space->isGlobal(); space = space->getParent())
+        names.insert(names.begin(), space->getName());
+    names.push_back(function.getName());
+    return names;
 }
 
 std::string printableName(const std::string& name) {

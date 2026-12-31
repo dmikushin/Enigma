@@ -172,21 +172,25 @@ static ghidra_decompiler::Scope* namespaceScope(ghidra_decompiler::Architecture*
     return arch->symboltab->findCreateScope(id, name, parent);
 }
 
-// The scope of a symbol with this mangled name, and what to call the symbol in it. The
+// The scope of a symbol with this demangled path, and what to call the symbol in it. The
 // address becomes the scope's: queries from anywhere find the symbol there.
-static ghidra_decompiler::Scope* scopeOf(ghidra_decompiler::Architecture* arch, const std::string& name,
+static ghidra_decompiler::Scope* scopeOf(ghidra_decompiler::Architecture* arch,
+                                         const std::vector<std::string>& path, const std::string& name,
                                          std::string& nameInScope) {
     ghidra_decompiler::Scope* scope = arch->symboltab->getGlobalScope();
-    nameInScope = printableName(name);
-    const std::vector<std::string> path = demangledPath(name);
-    if (path.empty()) return scope;
+    nameInScope = printableName(path.empty() ? name : path.back());
     std::string qualified;
     for (size_t i = 0; i + 1 < path.size(); ++i) {
         qualified += path[i] + "::";
         scope = namespaceScope(arch, qualified, path[i], scope);
     }
-    nameInScope = printableName(path.back());
     return scope;
+}
+
+// For a data symbol or label, whose mangled name is all there is.
+static ghidra_decompiler::Scope* scopeOf(ghidra_decompiler::Architecture* arch, const std::string& name,
+                                         std::string& nameInScope) {
+    return scopeOf(arch, demangledPath(name), name, nameInScope);
 }
 
 static void giveToScope(ghidra_decompiler::Architecture* arch, ghidra_decompiler::Scope* scope,
@@ -225,11 +229,11 @@ static ghidra_decompiler::Symbol* addLabelledSymbol(ghidra_decompiler::Architect
 }
 
 ghidra_decompiler::FunctionSymbol* AnalysisBridge::addFunctionSymbol(ghidra_decompiler::Architecture* arch,
-        const ghidra_decompiler::Address& address, const std::string& name) {
+        const ghidra_decompiler::Address& address, const std::string& name,
+        const std::vector<std::string>& path) {
     namespace dec = ghidra_decompiler;
     std::string label;
-    dec::Scope* scope = scopeOf(arch, name, label);
-    const std::vector<std::string> path = demangledPath(name);
+    dec::Scope* scope = scopeOf(arch, path, name, label);
     const std::string& given = path.empty() ? name : path.back();
     dec::FunctionSymbol* symbol = nullptr;
     if (given == label) {
@@ -285,7 +289,7 @@ void AnalysisBridge::bridgeFunctions() {
 
         try {
             ghidra_decompiler::FunctionSymbol* fsym =
-                addFunctionSymbol(arch_, decompAddr, funcName);
+                addFunctionSymbol(arch_, decompAddr, funcName, functionPath(*func));
             if (fsym) {
                 symbolNames_[mappedAddr] = funcName;
                 bridgedCount++;
@@ -860,12 +864,12 @@ bool AnalysisBridge::prototypeOf(Function* func, const std::set<uint64_t>& membe
         pieces.model = arch_->getModel("__thiscall"); // every Architecture has one
         // Ghidra makes a namespace a class when the demangler finds a function in it that must
         // take `this`, a constructor for example. Then this function's `this` points to it, too.
-        const std::vector<std::string> path = demangledPath(func->getName());
+        const std::vector<std::string> path = functionPath(*func);
         DataType* owner = nullptr;
         for (FunctionIterator it = program_->getFunctionManager()->getFunctions(true); path.size() > 1 && !owner && it.hasNext();) {
             const Function* other = it.next();
             if (!other || other->getParameters().empty() || other->getParameters()[0]->getName() != "this") continue;
-            const std::vector<std::string> theirs = demangledPath(other->getName());
+            const std::vector<std::string> theirs = functionPath(*other);
             if (theirs.size() == path.size() && std::equal(path.begin(), path.end() - 1, theirs.begin()))
                 if (const auto* pointer = dynamic_cast<const Pointer*>(other->getParameters()[0]->getDataType())) owner = pointer->getDataType();
         }
@@ -888,9 +892,8 @@ bool AnalysisBridge::prototypeOf(Function* func, const std::set<uint64_t>& membe
 // The convention is known if the function takes `this`, if it has a signature and lies in a
 // namespace, or if the type of a parameter is known; Ghidra's demangler and its Call
 // Convention ID analyzer leave all others "unknown", and the decompiler finds out.
-void AnalysisBridge::setConvention(ghidra_decompiler::Funcdata& fd, const std::string& name) {
+void AnalysisBridge::setConvention(ghidra_decompiler::Funcdata& fd, const std::vector<std::string>& path) {
     ghidra_decompiler::FuncProto& prototype = fd.getFuncProto();
-    const std::vector<std::string> path = demangledPath(name);
     // A mangled name states a signature even if a class passed by value keeps us from using it;
     // only "v" stands for no parameters.
     // Directly in std there are functions and no classes: Ghidra's demangler does not ask for `this`
@@ -955,7 +958,7 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
                 func->setSignatureSource(SignatureSource::UNKNOWN);
                 func->setReturnType(nullptr);
             }
-            setConvention(*fd, func->getName());
+            setConvention(*fd, functionPath(*func));
             continue;
         }
 
@@ -964,7 +967,7 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
         if (!prototypeOf(func, members, pieces, returnKnown)) continue;
         fd->getFuncProto().setPieces(pieces);
         if (!returnKnown) fd->getFuncProto().setOutputLock(false);
-        if (!isDeclaredSignature(source)) setConvention(*fd, func->getName());
+        if (!isDeclaredSignature(source)) setConvention(*fd, functionPath(*func));
         unlockDefaultNames(fd->getFuncProto());
     }
 }
@@ -1227,7 +1230,7 @@ bool AnalysisBridge::applyClibPrototype(ghidra_decompiler::Funcdata* fd, const s
         pieces.firstVarArgSlot = known->variadic ? static_cast<int>(pieces.intypes.size()) : -1;
         if (!pieces.outtype) return false;
         fd->getFuncProto().setPieces(pieces);
-        setConvention(*fd, name); // the archive does not state it
+        setConvention(*fd, demangledPath(name)); // the archive does not state it
     } catch (const ghidra_decompiler::LowlevelError& e) {
         std::cerr << "AnalysisBridge::applyClibPrototype: the decompiler refused the archive's prototype of "
                   << name << ": " << e.explain << "\n";
@@ -1334,8 +1337,9 @@ void AnalysisBridge::bridgeImportSignatures() {
             }
             if (pfunc && isDeclaredSignature(pfunc->getSignatureSource()))
                 continue;
-            // The decompiler knows send(void*, int, Kind) by the name of the C function send.
-            if (pfunc && pfunc->getName().compare(0, 2, "_Z") == 0)
+            // The decompiler knows send(void*, int, Kind) by the name of the C function send;
+            // a C++ function keeps its mangled name when it was demangled.
+            if (pfunc && (!pfunc->getMangledName().empty() || pfunc->getName().compare(0, 2, "_Z") == 0))
                 continue;
             if (pfunc && !pfunc->isExternal() && !pfunc->isThunk() &&
                 pfunc->getSource() != SourceType::IMPORTED)

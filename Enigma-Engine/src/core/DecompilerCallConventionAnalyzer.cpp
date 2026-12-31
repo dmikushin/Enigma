@@ -31,20 +31,6 @@ namespace ghidra {
 
 namespace {
 
-// The demangled path of a function: from its mangled name, or from the namespace chain the
-// GNU C++ Demangler gave it once it renamed the function to the simple name.
-std::vector<std::string> functionPath(const Function& function) {
-    std::vector<std::string> path = demangledPath(function.getName());
-    if (!path.empty()) return path;
-    const Namespace* parent = function.getParentNamespace();
-    if (!parent) return {};  // never demangled: a C name, or one the loader made
-    std::vector<std::string> names;
-    for (const Namespace* space = parent; space && !space->isGlobal(); space = space->getParent())
-        names.insert(names.begin(), space->getName());
-    names.push_back(function.getName());
-    return names;
-}
-
 // The `this` of a function in a class: a pointer to the structure named by its class, as
 // DemangledSignatureAnalyzer makes it.
 DataType* thisPointer(Program* program, const std::string& className) {

@@ -43,6 +43,9 @@ public:
     Program* getProgram() const { return program_; }
     void setProgram(Program* prog) { program_ = prog; }
 
+    const std::string& getMangledName() const { return mangledName_; }
+    void setMangledName(const std::string& name) { mangledName_ = name; }
+
     Address getEntryPoint() const { return entryPoint_; }
     void setEntryPoint(Address addr) { entryPoint_ = addr; }
 
@@ -157,6 +160,7 @@ public:
 
 private:
     Address entryPoint_;
+    std::string mangledName_;  // the Itanium name before the GNU C++ Demangler renamed it
     AddressSet body_;
     FunctionSignature* signature_ = nullptr;
     PrototypeModel* callingConvention_ = nullptr;

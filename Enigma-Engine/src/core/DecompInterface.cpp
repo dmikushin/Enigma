@@ -296,14 +296,15 @@ static bool declareLostArguments(ghidra_decompiler::Funcdata& fd, Program& progr
         const uint64_t entry = call->getEntryAddress().getOffset();
         Function* callee = functions->getFunctionAt(Address(ram, static_cast<int64_t>(entry)));
         if (!callee || callee->getSignatureSource() != SignatureSource::UNKNOWN) continue;
-        if (callee->getName().find('.') != std::string::npos) continue; // GCC's clones have parameters of their own
+        const std::string& calleeName = callee->getMangledName().empty() ? callee->getName() : callee->getMangledName();
+        if (calleeName.find('.') != std::string::npos) continue; // GCC's clones have parameters of their own
         if (!DemangledSignatureAnalyzer::apply(&program, callee, members.count(entry) != 0, DemangledSignatureAnalyzer::ByValue::Register)) continue;
         ghidra_decompiler::PrototypePieces pieces;
         bool returnKnown = false;
         const bool complete = bridge.prototypeOf(callee, members, pieces, returnKnown);
         // In A::f(E) the A may be a class, and `this` missing from the list: then the value in
         // the first register is no E. Only a name without a scope or with `this` is certain.
-        const bool certain = demangledPath(callee->getName()).size() == 1 ||
+        const bool certain = functionPath(*callee).size() == 1 ||
                              (!pieces.innames.empty() && pieces.innames[0] == "this");
         while (!callee->getParameters().empty()) callee->removeVariable(callee->getParameters().front());
         callee->setSignatureSource(SignatureSource::UNKNOWN);
@@ -470,7 +471,11 @@ struct DecompInterface::Impl {
                 if (pair.first == 0 || pair.second.empty()) continue;
                 ghidra_decompiler::Address sAddr(codeSpace,
                     static_cast<ghidra_decompiler::int8>(pair.first));
-                ghidra::AnalysisBridge::addFunctionSymbol(arch.get(), sAddr, pair.second);
+                std::vector<std::string> path;
+                Function* func = fm ? fm->getFunctionAt(ghidra::Address(gSpace,
+                    static_cast<int64_t>(pair.first))) : nullptr;
+                if (func) path = functionPath(*func);
+                ghidra::AnalysisBridge::addFunctionSymbol(arch.get(), sAddr, pair.second, path);
             }
         }
 
@@ -570,16 +575,18 @@ struct DecompInterface::Impl {
             if (!fd) {
                 std::string funcName = "entry";
                 FunctionManager* fm = program ? program->getFunctionManager() : nullptr;
+                Function* progFunc = nullptr;
                 if (fm) {
                     Address progAddr = entryPoint;
-                    Function* progFunc = fm->getFunctionAt(progAddr);
+                    progFunc = fm->getFunctionAt(progAddr);
                     if (progFunc) {
                         std::string n = progFunc->getName();
                         if (!n.empty()) funcName = n;
                     }
                 }
 
-                auto* fsym = ghidra::AnalysisBridge::addFunctionSymbol(arch.get(), decAddr, funcName);
+                auto* fsym = ghidra::AnalysisBridge::addFunctionSymbol(arch.get(), decAddr, funcName,
+                    progFunc ? functionPath(*progFunc) : std::vector<std::string>());
                 if (!fsym) {
                     results.decompiled = false;
                     return results;

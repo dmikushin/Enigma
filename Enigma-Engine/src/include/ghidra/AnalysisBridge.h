@@ -19,6 +19,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace ghidra_decompiler {
 class FunctionSymbol;
@@ -55,11 +56,12 @@ public:
     /// table's constant entries are folded. Needs only the loaded file, no analysis.
     void bridgeImports();
 
-    /// Add a function to the decompiler. A mangled C++ name goes into the namespaces it
-    /// states, so that the printer writes Class::method and leaves out what the calling
-    /// function shares, as it does for Ghidra.
+    /// Add a function to the decompiler. `path` is its demangled path (the namespaces that hold
+    /// it and its name last), so that the printer writes Class::method and leaves out what the
+    /// calling function shares, as it does for Ghidra.
     static ghidra_decompiler::FunctionSymbol* addFunctionSymbol(ghidra_decompiler::Architecture* arch,
-        const ghidra_decompiler::Address& address, const std::string& name);
+        const ghidra_decompiler::Address& address, const std::string& name,
+        const std::vector<std::string>& path);
 
     /// Lock the prototypes that debug information or the user declared. A function whose
     /// entry point is in `members` gets __thiscall and a leading `this`, unless its
@@ -112,8 +114,9 @@ private:
     ghidra_decompiler::Scope* getGlobalScope() const;
     ghidra_decompiler::Datatype* toDecompilerDatatype(DataType* dt);
     ghidra_decompiler::Datatype* resolveTypeName(const std::string& typeName);
-    /// Lock the calling convention of a function, or leave it to the decompiler if unknown
-    void setConvention(ghidra_decompiler::Funcdata& fd, const std::string& name);
+    /// Lock the calling convention of a function, given its demangled path; leave it to the
+    /// decompiler if unknown
+    void setConvention(ghidra_decompiler::Funcdata& fd, const std::vector<std::string>& path);
     // Prototypes and types of the C library archive, for programs of a 64-bit Unix
     bool applyClibPrototype(ghidra_decompiler::Funcdata* fd, const std::string& name);
     ghidra_decompiler::Datatype* clibType(const std::string& text);
