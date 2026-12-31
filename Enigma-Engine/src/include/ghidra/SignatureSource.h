@@ -29,19 +29,21 @@ inline const char* signatureSourceName(SignatureSource s) {
     }
 }
 
-/// Precedence of the sources; the archive of imported functions sits above the name and
-/// library tables and below the declared ones (Ghidra: IMPORTED above ANALYSIS, below
-/// USER_DEFINED). The enum values themselves are the persisted ones and stay unchanged.
+/// Precedence of the sources in Ghidra's SourceType order for the same kinds: the demangled
+/// signature's IMPORT_HEURISTIC and the general ANALYSIS sit below the library tables
+/// (KNOWN_LIBRARY and the archive's IMPORTED); the declared sources PDB, DWARF and USER sit
+/// above them (Ghidra: DEFAULT < ANALYSIS < IMPORTED < USER_DEFINED). The enum values
+/// themselves are the persisted ones and stay unchanged.
 inline int signatureSourceRank(SignatureSource s) {
     switch (s) {
         case SignatureSource::UNKNOWN:           return 0;
         case SignatureSource::IMPORT_HEURISTIC:  return 1;
-        case SignatureSource::KNOWN_LIBRARY:     return 2;
-        case SignatureSource::IMPORTED:          return 3;
-        case SignatureSource::PDB:               return 4;
-        case SignatureSource::DWARF:             return 5;
-        case SignatureSource::USER:              return 6;
-        case SignatureSource::ANALYSIS:          return 7;
+        case SignatureSource::ANALYSIS:          return 2;
+        case SignatureSource::KNOWN_LIBRARY:     return 3;
+        case SignatureSource::IMPORTED:          return 4;
+        case SignatureSource::PDB:               return 5;
+        case SignatureSource::DWARF:             return 6;
+        case SignatureSource::USER:              return 7;
     }
     return -1;
 }
