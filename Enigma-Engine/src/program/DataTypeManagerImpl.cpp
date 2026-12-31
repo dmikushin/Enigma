@@ -29,6 +29,7 @@
 #include <ghidra/LongDoubleDataType.h>
 #include <ghidra/PointerDataType.h>
 #include <ghidra/StringDataType.h>
+#include <ghidra/WideCharDataType.h>
 
 namespace ghidra {
 
@@ -459,6 +460,7 @@ void DataTypeManagerImpl::populateBuiltInTypes() {
     addBuiltIn(new DoubleDataType(this), 14);
     addBuiltIn(new LongDoubleDataType(this), 15);
     addBuiltIn(new StringDataType(this), 16);
+    addBuiltIn(new WideCharDataType(this), 17);
 }
 
 int64_t DataTypeManagerImpl::getDataTypeId(DataType* dt) const {

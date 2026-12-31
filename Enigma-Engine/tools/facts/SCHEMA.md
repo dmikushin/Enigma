@@ -5,6 +5,11 @@ Reader and exact comparison: scripts/compare.py. Addresses are lower-case hex wi
 address space (image base in `meta`), `stack:N` (decimal) for stack addresses, `space:hex` for others, `none` if unset.
 An external function has the key `external NAME`.
 
+Type sets (test_model_imports.py `type-set`): tools/facts/TypeDump.java (Ghidra postScript, arg OUT) and
+`enigma_model_dump --types OUT` write one JSON line `{"k":"typ","path":...,"name":...,"length":N}` per data type of
+the program, sorted by path and name. The comparison requires one type per name and Ghidra's length for every
+name both sides have (PointerDataType's ` *N` bit-size suffix in Enigma's name is not part of Ghidra's name).
+
 | k | fields |
 |---|---|
 | meta | side, program, base, language, instructions |

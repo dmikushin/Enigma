@@ -138,7 +138,8 @@ private:
             {"unsigned char", "uchar"}, {"short", "short"}, {"unsigned short", "ushort"},
             {"int", "int"}, {"unsigned int", "uint"}, {"long", "long"}, {"unsigned long", "ulong"},
             {"long long", "longlong"}, {"unsigned long long", "ulonglong"},
-            {"float", "float"}, {"double", "double"}, {"long double", "longdouble"}};
+            {"float", "float"}, {"double", "double"}, {"long double", "longdouble"},
+            {"wchar_t", "wchar_t"}};
         auto it = NAMES.find(name);
         if (it == NAMES.end()) return nullptr;
         if (DataType* type = dtm_->getDataType(CategoryPath::ROOT(), it->second)) return type;

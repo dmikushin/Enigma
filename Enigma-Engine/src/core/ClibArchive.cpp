@@ -6,6 +6,7 @@
 #include <ghidra/DataTypeManager.h>
 #include <ghidra/EnumDataType.h>
 #include <ghidra/FunctionDefinitionDataType.h>
+#include <ghidra/Pointer.h>
 #include <ghidra/PointerDataType.h>
 #include <ghidra/StructureDataType.h>
 #include <ghidra/TypeDef.h>
@@ -108,7 +109,14 @@ public:
         if (!to) return nullptr;
         // PointerDataType's name is its target's name, " *" and the bit size.
         const std::string name = to->getName() + " *" + std::to_string(8 * pointerSize_);
-        if (DataType* known = dtm_->getDataType(to->getCategoryPath(), name)) return known;
+        for (DataType* dt : dtm_->getDataTypes()) {
+            if (!dt || dt->getName() != name || dt->getLength() != pointerSize_) continue;
+            auto* p = dynamic_cast<Pointer*>(dt);
+            if (!p) continue;
+            DataType* target = p->getDataType();
+            if (target && target->getName() == to->getName() && target->getLength() == to->getLength())
+                return dt;
+        }
         return keep(new PointerDataType(to, pointerSize_, dtm_));
     }
 
@@ -118,6 +126,18 @@ private:
         DataType* held = dtm_->addDataType(dt, nullptr);
         if (held != dt) delete dt; // the manager already had that name
         return held;
+    }
+
+    /// An existing type of that name and size, preferably in the program's root category:
+    /// the archive resolves to the program's type rather than creating a second one.
+    DataType* existingByName(const std::string& name, int size) const {
+        DataType* first = nullptr;
+        for (DataType* dt : dtm_->getDataTypes()) {
+            if (!dt || dt->getName() != name || dt->getLength() != size) continue;
+            if (dt->getCategoryPath() == CategoryPath::ROOT()) return dt;
+            if (!first) first = dt;
+        }
+        return first;
     }
 
     DataType* primitive(const std::string& name, int size) const {
@@ -137,6 +157,9 @@ private:
         if (DataType* known = dtm_->getDataType(category_, name)) return known;
         if (t->kind == 'B') {
             if (DataType* known = primitive(name, t->size)) return known;
+        }
+        if (DataType* known = existingByName(name, t->size)) return known;
+        if (t->kind == 'B') {
             const std::string baseName =
                 name == "char" || name == "uchar" ? "byte" : name == "wchar_t" ? "uint" : "";
             DataType* base = baseName.empty() ? nullptr : dtm_->getDataType(CategoryPath::ROOT(), baseName);
@@ -192,8 +215,10 @@ private:
                     DataType* element = expression(s.substr(0, open - 1), depth + 1);
                     if (!element) return nullptr;
                     const std::string name = element->getName() + "[" + count + "]";
-                    if (DataType* known = dtm_->getDataType(element->getCategoryPath(), name)) return known;
-                    return keep(new ArrayDataType(element, std::atoi(count.c_str()), -1, dtm_));
+                    const int n = std::atoi(count.c_str());
+                    const int length = n > 0 ? element->getAlignedLength() * n : 1;
+                    if (DataType* known = existingByName(name, length)) return known;
+                    return keep(new ArrayDataType(element, n, -1, dtm_));
                 }
             }
         }

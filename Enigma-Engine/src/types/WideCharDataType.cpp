@@ -11,6 +11,7 @@
 #include "ghidra/WideCharDataType.h"
 #include "ghidra/AbstractStringDataType.h"
 #include "ghidra/CategoryPath.h"
+#include "ghidra/DataOrganization.h"
 #include "ghidra/DataTypeDisplayOptions.h"
 #include "ghidra/DataTypeManager.h"
 #include "ghidra/EndianSettingsDefinition.h"
@@ -46,6 +47,14 @@ DataType* WideCharDataType::clone(DataTypeManager* dtm) const {
 }
 
 int WideCharDataType::getLength() const {
+    // The class documents the size as coming from the data organization (4 bytes for
+    // x86-64 Linux, as Ghidra's /wchar_t:4); fall back to the default 2 without one.
+    if (DataTypeManager* dtm = getDataTypeManager()) {
+        if (DataOrganization* org = dtm->getDataOrganization()) {
+            const int size = org->getWideCharSize();
+            if (size > 0) return size;
+        }
+    }
     return getWideCharSizeDefault();
 }
 
