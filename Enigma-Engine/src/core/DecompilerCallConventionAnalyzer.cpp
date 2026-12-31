@@ -6,6 +6,7 @@
 #include <ghidra/DataTypeManagerImpl.h>
 #include <ghidra/DecompInterface.h>
 #include <ghidra/DemangledName.h>
+#include <ghidra/LanguageID.h>
 #include <ghidra/Enum.h>
 #include <ghidra/Function.h>
 #include <ghidra/FunctionIterator.h>
@@ -19,6 +20,7 @@
 #include <ghidra/PointerDataType.h>
 #include <ghidra/Program.h>
 #include <ghidra/SignatureSource.h>
+#include <ghidra/Structure.h>
 #include <ghidra/StructureDataType.h>
 #include <ghidra/SymbolTable.h>
 #include <ghidra/TypeDef.h>
@@ -36,23 +38,28 @@ namespace ghidra {
 namespace {
 
 // Ghidra's NamespaceUtils.convertNamespaceToClass plus maybeCreateClassStructure: the class
-// structure is named after the namespace and the `this` parameter is a pointer to it.
+// structure lives under the parent namespace's category path, is named after the class
+// namespace, and the `this` parameter is a pointer to it of the data organization's pointer size.
 DataType* thisPointer(Program* program, Namespace* scope) {
     auto* dtm = program ? dynamic_cast<DataTypeManagerImpl*>(program->getDataTypeManager()) : nullptr;
-    if (!dtm || !scope) return nullptr;
+    if (!dtm || !scope || !scope->isClass()) return nullptr;
     const std::string& className = scope->getName();
-    DataType* structure = dtm->getDataType(CategoryPath::ROOT(), className);
-    if (structure && !dynamic_cast<Composite*>(structure) && !dynamic_cast<Enum*>(structure) &&
-        !dynamic_cast<TypeDef*>(structure))
-        structure = nullptr;  // the class std::string is not the built-in type "string"
+    std::vector<std::string> parents;
+    for (const Namespace* p = scope->getParent(); p && !p->isGlobal(); p = p->getParent())
+        parents.insert(parents.begin(), p->getName());
+    CategoryPath path = parents.empty() ? CategoryPath::ROOT() : CategoryPath(CategoryPath::ROOT(), parents);
+    DataType* structure = dtm->getDataType(path, className);
+    if (structure && !dynamic_cast<Structure*>(structure)) return nullptr;  // Ghidra bookmarks and creates none
     if (!structure) {
-        DataType* fresh = new StructureDataType(CategoryPath::ROOT(), className, 0, dtm);
+        DataType* fresh = new StructureDataType(path, className, 0, dtm);
         DataType* kept = dtm->addDataType(fresh);
         if (kept != fresh) delete fresh;
         structure = kept;
     }
     if (!structure) return nullptr;
-    DataType* pointer = new PointerDataType(structure, 8, dtm);
+    DataOrganization* org = dtm->getDataOrganization();
+    const int pointerSize = org ? org->getPointerSize() : 8;
+    DataType* pointer = new PointerDataType(structure, pointerSize, dtm);
     DataType* keptPointer = dtm->addDataType(pointer);
     if (keptPointer != pointer) delete pointer;
     return keptPointer;
@@ -125,7 +132,7 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
         if (monitor && monitor->isCancelled()) break;
         Function* function = it.next();
         if (!function || function->getCallingConvention() || function->isThunk() || function->isExternal() ||
-            function->isInline() || !function->getCallFixup().empty())
+            function->isInline() || function->hasCustomVariableStorage() || !function->getCallFixup().empty())
             continue;
         const std::vector<std::string> path = functionPath(*function);
         if (isInStdNameSpace(*function, path)) continue;
@@ -220,6 +227,14 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
             if (inferred >= 0 && inNamespace && parentIsClassLike &&
                 inferred == static_cast<int>(function->getParameters().size()) + 1)
                 memberModel = functions->getCallingConvention("__thiscall");
+            if (!memberModel && convention && convention->getName() == "__stdcall" &&
+                function->getStackPurgeSize() == 0 && !function->getParameters().empty() &&
+                program->getLanguageID().getIdAsString().compare(0, 9, "x86:LE:32") == 0) {
+                // Ghidra's updateCallingConvention: a 32-bit x86 stdcall function with parameters
+                // and no purge cannot be stdcall; it becomes cdecl (or thiscall above).
+                if (PrototypeModel* cdeclModel = functions->getCallingConvention("__cdecl"))
+                    convention = cdeclModel;
+            }
             if (memberModel) {
                 if (parent && !parent->isGlobal()) {
                     if (symbols) symbols->convertNamespaceToClass(const_cast<Namespace*>(parent));
@@ -233,7 +248,7 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
                 for (SignatureSource v : {candidate.sources.signature, candidate.sources.returnType,
                                           candidate.sources.callingConvention, candidate.sources.parameter,
                                           candidate.sources.noReturn})
-                    if (static_cast<uint8_t>(v) > static_cast<uint8_t>(highest)) highest = v;
+                    if (signatureSourceRank(v) > signatureSourceRank(highest)) highest = v;
                 if (highest == SignatureSource::UNKNOWN)
                     candidate.sources = Function::SignatureSources{SignatureSource::ANALYSIS, SignatureSource::ANALYSIS,
                         SignatureSource::ANALYSIS, SignatureSource::ANALYSIS, SignatureSource::ANALYSIS};

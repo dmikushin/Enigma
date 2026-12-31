@@ -255,7 +255,7 @@ Namespace* SymbolTable::createNameSpace(Namespace* parent, const std::string& na
 }
 
 void SymbolTable::convertNamespaceToClass(Namespace* ns) {
-    if (!ns || ns->isGlobal()) return;
+    if (!ns || ns->isGlobal() || ns->isClass()) return;
     ns->setClass(true);
 }
 
