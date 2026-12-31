@@ -268,6 +268,13 @@ target_compile_definitions(enigma_test_ghidra_text PRIVATE ENIGMA_SOURCE_DIR="${
 enigma_apply_warning_policy(enigma_test_ghidra_text)
 add_test(NAME enigma_test_ghidra_text COMMAND enigma_test_ghidra_text)
 
+add_executable(enigma_test_worse_regressions tests/test_worse_regressions.cpp)
+target_link_libraries(enigma_test_worse_regressions PRIVATE enigma_engine)
+target_compile_definitions(enigma_test_worse_regressions PRIVATE
+    ENIGMA_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus" ENIGMA_SLEIGH_DIR="${ENIGMA_SLEIGH_DIR}")
+enigma_apply_warning_policy(enigma_test_worse_regressions)
+add_test(NAME enigma_test_worse_regressions COMMAND enigma_test_worse_regressions)
+
 add_executable(enigma_test_decompile_analysis tests/test_decompile_analysis.cpp)
 target_link_libraries(enigma_test_decompile_analysis PRIVATE enigma_engine)
 target_compile_definitions(enigma_test_decompile_analysis PRIVATE

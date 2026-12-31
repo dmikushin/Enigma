@@ -1245,7 +1245,26 @@ bool AnalysisBridge::applyClibPrototype(ghidra_decompiler::Funcdata* fd, const s
     try {
         pieces.outtype = clibType(known->returnType);
         for (const auto& parameter : known->parameters) {
-            pieces.intypes.push_back(clibType(parameter.first));
+            ghidra_decompiler::Datatype* type = clibType(parameter.first);
+            // As C passes it, and as Ghidra's ApplyFunctionSignatureCmd settles it
+            // (settleCDataType): an array parameter, also through a typedef, is a pointer to
+            // its element. The archive spells _setjmp's __env as __jmp_buf_tag [1]; kept as
+            // an array, a 200-byte parameter goes on the stack instead of RDI.
+            if (type) {
+                ghidra_decompiler::Datatype* base = type;
+                for (int i = 0; i < 32; ++i) {
+                    ghidra_decompiler::Datatype* next = base->getTypedef();
+                    if (!next || next == base) break;
+                    base = next;
+                }
+                if (base->getMetatype() == ghidra_decompiler::TYPE_ARRAY) {
+                    ghidra_decompiler::Datatype* element =
+                        static_cast<ghidra_decompiler::TypeArray*>(base)->getBase();
+                    if (element)
+                        type = arch_->types->getTypePointer(arch_->types->getSizeOfPointer(), element, 1);
+                }
+            }
+            pieces.intypes.push_back(type);
             pieces.innames.push_back(parameter.second);
             if (!pieces.intypes.back()) return false;
         }

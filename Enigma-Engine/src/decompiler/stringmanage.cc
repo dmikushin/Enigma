@@ -466,6 +466,30 @@ const vector<uint1> &StringManagerUnicode::getStringData(const Address &addr,Dat
     return stringData.byteData;			// Return the empty buffer
   }
 
+  // A read that starts in mapped memory is padded with zeros past the end of its block (the
+  // LoadImage contract), so a zero there is not necessarily in the image. Ghidra's client
+  // reports such an unterminated string as invalid; a string must have its terminator in the
+  // bytes the loader actually holds.
+  int4 termAt = -1;
+  for (int4 i = 0; i < curBufferSize; i += charsize) {
+    bool terminator = true;
+    for (int4 j = 0; j < charsize; ++j)
+      if (testBuffer[i+j] != 0) { terminator = false; break; }
+    if (terminator) { termAt = i; break; }
+  }
+  if (termAt < 0)
+    return stringData.byteData;
+  for (int4 j = 0; j < charsize; ++j) {
+    uint1 byte = 0;
+    try {
+      glb->loader->loadFill(&byte, 1, addr + termAt + j);
+    } catch (DataUnavailError &err) {
+      return stringData.byteData;		// the terminator was only padding
+    }
+    if (byte != 0)
+      return stringData.byteData;
+  }
+
   int4 numChars = checkCharacters(testBuffer, curBufferSize, charsize, addr.isBigEndian());
   if (numChars < 0)
     return stringData.byteData;		// Return the empty buffer (invalid encoding)
