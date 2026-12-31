@@ -953,11 +953,12 @@ void PrintC::opPtrsub(const PcodeOp *op)
 
   in0 = op->getIn(0);
   in1const = op->getIn(1)->getOffset();
-  ptype = (TypePointer *)in0->getHighTypeReadFacing(op);
-  if (ptype->getMetatype() != TYPE_PTR) {
+  ct = in0->getHighTypeReadFacing(op);
+  if (ct->getMetatype() != TYPE_PTR) {
     clear();
     throw LowlevelError("PTRSUB off of non-pointer type");
   }
+  ptype = (TypePointer *)ct;
   if (ptype->isFormalPointerRel() && ((TypePointerRel *)ptype)->evaluateThruParent(in1const)) {
     ptrel = (TypePointerRel *)ptype;
     ct = ptrel->getParent();

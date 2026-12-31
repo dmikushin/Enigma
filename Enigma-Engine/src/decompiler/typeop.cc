@@ -2351,8 +2351,9 @@ Datatype *TypeOpPtrsub::getInputCast(const PcodeOp *op,int4 slot,const CastStrat
 Datatype *TypeOpPtrsub::getOutputToken(const PcodeOp *op,CastStrategy *castStrategy) const
 
 {
-  TypePointer *ptype = (TypePointer *)op->getIn(0)->getHighTypeReadFacing(op);
-  if (ptype->getMetatype() == TYPE_PTR) {
+  Datatype *dt = op->getIn(0)->getHighTypeReadFacing(op);
+  if (dt->getMetatype() == TYPE_PTR) {
+    TypePointer *ptype = (TypePointer *)dt;
     int8 offset = AddrSpace::addressToByte((int8)op->getIn(1)->getOffset(),ptype->getWordSize());
     int8 unusedOffset;
     TypePointer *unusedParent;

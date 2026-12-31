@@ -1214,11 +1214,12 @@ Symbol *Funcdata::linkSymbolReference(Varnode *vn)
 {
   PcodeOp *op = vn->loneDescend();
   Varnode *in0 = op->getIn(0);
-  TypePointer *ptype = (TypePointer *)in0->getHigh()->getType();
-  if (ptype->getMetatype() != TYPE_PTR) return (Symbol *)0;
-  TypeSpacebase *sb = (TypeSpacebase *)ptype->getPtrTo();
-  if (sb->getMetatype() != TYPE_SPACEBASE)
+  Datatype *dt = in0->getHigh()->getType();
+  if (dt->getMetatype() != TYPE_PTR) return (Symbol *)0;
+  dt = ((TypePointer *)dt)->getPtrTo();
+  if (dt->getMetatype() != TYPE_SPACEBASE)
       return (Symbol *)0;
+  TypeSpacebase *sb = (TypeSpacebase *)dt;
   Scope *scope = sb->getMap();
   Address addr = sb->getAddress(vn->getOffset(),in0->getSize(),op->getAddr());
   if (addr.isInvalid())

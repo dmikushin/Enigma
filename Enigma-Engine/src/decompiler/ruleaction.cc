@@ -7383,8 +7383,9 @@ int4 RulePtrsubCharConstant::applyOp(PcodeOp *op,Funcdata &data)
   Varnode *vn1 = op->getIn(1);
   if (!vn1->isConstant()) return 0;
   Varnode *outvn = op->getOut();
-  TypePointer *outtype = (TypePointer *)outvn->getTypeDefFacing();
-  if (outtype->getMetatype() != TYPE_PTR) return 0;
+  Datatype *outdt = outvn->getTypeDefFacing();
+  if (outdt->getMetatype() != TYPE_PTR) return 0;
+  TypePointer *outtype = (TypePointer *)outdt;
   Datatype *basetype = outtype->getPtrTo();
   if (!basetype->isCharPrint()) return 0;
   Address symaddr = sbtype->getAddress(vn1->getOffset(),vn1->getSize(),op->getAddr());
