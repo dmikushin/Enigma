@@ -179,3 +179,13 @@ int fib(int param_1)
   return param_1 + iVar2;
 }
 
+
+void func_0x103a0(void)
+
+{
+                    /* WARNING: Could not recover jumptable at 0x000103ac. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*pcRam000304d4)();
+  return;
+}
+

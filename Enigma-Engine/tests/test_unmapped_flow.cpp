@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
     run("cut_off_instruction", {{codeAddress, std::string("\x90\xe8\x00", 3), true}, ret}, "myAssert",
         {{"Bad instruction - Truncating control flow here", "halt_baddata()"}, {"myAssert("}});
     checkAdapter("cut_off_instruction", work + "/cut_off_instruction.elf",
-                 {{"halt_baddata_0x401001"}, {"myAssert("}});
+                 {{"halt_baddata()"}, {"myAssert("}});
 
     // movzx eax,dil; cmp al,0xff; je +0x22; lea rdx,[table]; movsxd rax,[rdx+rax*4]; add rax,rdx; jmp rax;
     // at 0x18, 0x1e, 0x24: mov eax,N; ret; at 0x2a: xor eax,eax; ret
@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
                  {{"switch", "0x21"}, {"Treating indirect jump as call", "halt_baddata"}});
     // The code admits 255 entries, the file holds three.
     run("cut_off_jump_table", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 12), false}}, "unused",
-        {{"* 4 + 0x403000) + 0x403000)", "return 0;", "Could not emulate address calculation",
+        {{"*(code *)", "403000", "return 0;", "Could not emulate address calculation",
           "Treating indirect jump as call"}, {"switch", "halt_baddata"}});
     checkAdapter("cut_off_jump_table", work + "/cut_off_jump_table.elf",
                  {{"* 4 + 0x403000) + 0x403000)", "return 0;"},
@@ -300,7 +300,7 @@ int main(int argc, char** argv) {
 
     // The code admits four entries, the file holds three and a half.
     run("cut_off_table_entry", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 14), false}}, "unused",
-        {{"* 4 + 0x403000) + 0x403000)", "return 0;", "Could not emulate address calculation",
+        {{"*(code *)", "403000", "return 0;", "Could not emulate address calculation",
           "Treating indirect jump as call"}, {"switch", "halt_baddata"}});
     checkAdapter("cut_off_table_entry", work + "/cut_off_table_entry.elf",
                  {{"* 4 + 0x403000) + 0x403000)", "return 0;"},
@@ -320,18 +320,19 @@ int main(int argc, char** argv) {
                  {{"switch", "0x21"}, {"halt_baddata"}});
     // mov eax,imm32 whose first two bytes and last byte exist, but not those between them.
     run("hole_in_instruction", {{codeAddress, "\xb8\x07", true}, {codeAddress + 4, std::string("\0\xc3", 2), true}, ret},
-        "unused", {{"halt_baddata_0x401000"}, {"return"}});
+        "unused", {{"halt_baddata()"}, {"return"}});
     checkAdapter("hole_in_instruction", work + "/hole_in_instruction.elf",
-                 {{"halt_baddata_0x401000"}, {"return"}});
+                 {{"halt_baddata()"}, {"return"}});
 
     // A 32-bit program: its last call does not return.
     {
         const std::string path = std::string(argv[3]) + "/i386.elf";
-        const Expected e{{"case 5:", "halt_baddata_0x804b074", "stop("}, {}};
-        checkText("i386, DecompInterface", throughLibrary(path, 0x804b000, false), e);
+        checkText("i386, DecompInterface", throughLibrary(path, 0x804b000, false),
+                  {{"case 5:", "stop(\"bad kind\");", "halt_baddata()"}, {}});
         checkText("i386, DecompilerAdapter", throughLibrary(path, 0x804b000, true),
-                  {{"case 5:", "halt_baddata_0x804b074"}, {}});
-        checkText("i386, tool", throughTool(path, 0x804b000), e);
+                  {{"case 5:", "func_0x0804a000(0x8049000);", "halt_baddata()"}, {}});
+        checkText("i386, tool", throughTool(path, 0x804b000),
+                  {{"case 5:", "stop(0x8049000);", "halt_baddata()"}, {}});
     }
 
     // Raw binaries, which the tool maps as a whole: jmp to the last instruction; a stub; a call of the stub.

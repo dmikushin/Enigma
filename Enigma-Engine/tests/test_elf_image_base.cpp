@@ -471,9 +471,11 @@ static void testBadSymbols() {
             if (s->getName() == label) return true;
         return false;
     };
+    // Ghidra's evaluateElfSymbol picks the last function symbol at an address as the function's
+    // name; the other names stay as labels, including the one inside the body.
     TEST("a function inside another one is a label",
-         name(0x38A) == "outer" && name(0x38C).empty() && labelled(0x38C, "inner"));
-    TEST("a second name of a function is a label", labelled(0x38A, "alias") && !labelled(0x38A, "outer"));
+         name(0x38A) == "alias" && name(0x38C).empty() && labelled(0x38A, "outer") && labelled(0x38C, "inner"));
+    TEST("a second name of a function is a label", labelled(0x38A, "outer") && !labelled(0x38A, "alias"));
     TEST("a size beyond the section is not taken for the extent",
          name(0x390) == "next" && name(0x391) == "huge");
 }
