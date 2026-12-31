@@ -11,6 +11,9 @@
 #include <fstream>
 #include <algorithm>
 #include <cstdlib>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #include "ghidra/BinaryLoader.h"
 #include "ghidra/ProgramDB.h"
@@ -101,7 +104,23 @@ std::vector<ghidra::PcodeOutput> generateEntryIr(ghidra::BinaryLoader& loader) {
     return ir;
 }
 
+static const int SKIP_NO_PE_RC = 77;
+
 static std::string getTestBinaryPath(int argc, char** argv) {
+#ifndef _WIN32
+    (void)argc;
+    (void)argv;
+    const char* envPath = std::getenv("ENIGMA_TEST_BINARY");
+    struct stat st;
+    if (envPath && *envPath && stat(envPath, &st) == 0 && S_ISREG(st.st_mode)) {
+        return envPath;
+    }
+    std::cerr << "SKIP: no usable PE binary ("
+              << ((envPath && *envPath) ? "ENIGMA_TEST_BINARY is not a regular file"
+                                        : "ENIGMA_TEST_BINARY is not set")
+              << ")" << std::endl;
+    std::exit(SKIP_NO_PE_RC);
+#else
     const char* envPath = std::getenv("ENIGMA_TEST_BINARY");
     if (envPath && *envPath) {
         return envPath;
@@ -110,6 +129,7 @@ static std::string getTestBinaryPath(int argc, char** argv) {
         return argv[0];
     }
     return "enigma_test_headless_suite.exe";
+#endif
 }
 
 int main(int argc, char** argv) {

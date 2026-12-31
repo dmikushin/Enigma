@@ -874,6 +874,10 @@ enigma_apply_warning_policy(enigma_rebuild_fks_index)
 # PLT/GOT test expects section-header-stripped corpus copies under
 # test_binaries/. Both are produced by the Windows toolchain/corpus setup.
 set(ENIGMA_TEST_PE "" CACHE FILEPATH "PE binary used by self-loading tests on non-Windows hosts")
+set_tests_properties(
+    enigma_test_decompiler enigma_test_loader enigma_test_headless_suite
+    enigma_test_analyzer_integration enigma_test_decomp_interface
+    PROPERTIES SKIP_RETURN_CODE 77)
 set(_enigma_pe_reject FALSE)
 set(_enigma_pe_register_path "${ENIGMA_TEST_PE}")
 if(NOT WIN32)
