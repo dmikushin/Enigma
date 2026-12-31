@@ -44,6 +44,7 @@ public:
     int functionSize;
     int stackPurgeSize;
     int parameterCount;             ///< parameters of the prototype the decompiler produced
+    long firstParameterStorage = -1; ///< storage offset of the decompiler's first parameter
     std::string conventionName;
     std::string cCode;
     std::string markupXml;

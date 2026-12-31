@@ -318,10 +318,19 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
             // memory", e.g. 0812a060 -> 047d63c0 and 08149960 -> 041de830), and 081bf0f0,
             // 081fa4e0 and vcs1 0be9af50 use RDI as `this` in their machine code while Ghidra's
             // model lists the parameters unshifted.
+            // A hidden sret return is not `this` only when the decompiler counted the sret
+            // pointer (RDI) among its parameters; for a member returning a class by value the
+            // decompiler already puts the sret pointer in the return storage and the extra
+            // parameter is the real `this` (e.g. in RSI).
+            const bool sretParameter = returnsFirstArgument(program, *function) &&
+                [&]() {
+                    Register* rdi = program->getRegister("RDI");
+                    return rdi && results[i].firstParameterStorage == rdi->getAddress().getOffset();
+                }();
             PrototypeModel* memberModel = nullptr;
             if (inferred >= 0 && inNamespace && parentIsClassLike &&
                 inferred == static_cast<int>(function->getParameters().size()) + 1 &&
-                !returnsFirstArgument(program, *function))
+                !sretParameter)
                 memberModel = functions->getCallingConvention("__thiscall");
             if (!memberModel && convention && convention->getName() == "__stdcall" &&
                 function->getStackPurgeSize() == 0 && !function->getParameters().empty() &&
