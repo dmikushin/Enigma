@@ -873,6 +873,18 @@ enigma_apply_warning_policy(enigma_rebuild_fks_index)
 # Several self-loading tests expect their own executable to be a PE, and the
 # PLT/GOT test expects section-header-stripped corpus copies under
 # test_binaries/. Both are produced by the Windows toolchain/corpus setup.
+set(_enigma_pe_cli FALSE)
+set(_enigma_pe_had_cache FALSE)
+set(_enigma_pe_help "")
+if(DEFINED CACHE{ENIGMA_TEST_PE})
+    set(_enigma_pe_had_cache TRUE)
+    get_property(_enigma_pe_type CACHE ENIGMA_TEST_PE PROPERTY TYPE)
+    get_property(_enigma_pe_help CACHE ENIGMA_TEST_PE PROPERTY HELPSTRING)
+    if(_enigma_pe_type STREQUAL "UNINITIALIZED"
+       OR _enigma_pe_help STREQUAL "No help, variable specified on the command line.")
+        set(_enigma_pe_cli TRUE)
+    endif()
+endif()
 set(ENIGMA_TEST_PE "" CACHE FILEPATH "PE binary used by self-loading tests on non-Windows hosts")
 if(NOT WIN32)
     # Ghidra's samples come first: they are PE32 with resources and hundreds of
@@ -882,36 +894,47 @@ if(NOT WIN32)
         "/opt/ghidra/docs/GhidraClass/ExerciseFiles/WinhelloCPP/WinHelloCPP.exe"
         "/opt/ghidra/docs/GhidraClass/ExerciseFiles/VersionTracking/WallaceSrc.exe"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/pe_test.bin")
-    set(ENIGMA_TEST_PE_AUTO "")
+    set(_enigma_pe_auto "")
     foreach(candidate ${ENIGMA_TEST_PE_CANDIDATES})
         if(EXISTS "${candidate}")
-            set(ENIGMA_TEST_PE_AUTO "${candidate}")
+            set(_enigma_pe_auto "${candidate}")
             break()
         endif()
     endforeach()
-    # The search runs on every configure so that an existing build tree follows
-    # the current order, but a value the user passed with -DENIGMA_TEST_PE stays.
-    if(NOT DEFINED CACHE{ENIGMA_TEST_PE_AUTO})
-        # First configure with this bookkeeping. A tree configured with the old
-        # search stores its chosen candidate in the cache; a fresh configure
-        # has no cache file yet and any ENIGMA_TEST_PE there came from -D.
-        set(_enigma_pe_legacy_auto FALSE)
-        if(ENIGMA_TEST_PE AND EXISTS "${CMAKE_BINARY_DIR}/CMakeCache.txt")
-            foreach(candidate ${ENIGMA_TEST_PE_CANDIDATES})
-                if(ENIGMA_TEST_PE STREQUAL "${candidate}")
-                    set(_enigma_pe_legacy_auto TRUE)
-                endif()
-            endforeach()
+    # Remember whether ENIGMA_TEST_PE belongs to the user or to this search.
+    # The search runs on every configure so an automatic value follows the
+    # current candidate order, while an explicit -DENIGMA_TEST_PE is never
+    # replaced, even when the named file is missing.
+    if(NOT DEFINED CACHE{ENIGMA_TEST_PE_USER})
+        # First configure with this bookkeeping. The automatic search of older
+        # CMake files wrote the entry with the FORCE help string below; a value
+        # passed with -DENIGMA_TEST_PE kept the declaration's help string.
+        if(ENIGMA_TEST_PE STREQUAL "")
+            set(_enigma_pe_user FALSE)
+        elseif(_enigma_pe_cli)
+            set(_enigma_pe_user TRUE)
+        elseif(_enigma_pe_had_cache
+               AND NOT _enigma_pe_help STREQUAL "PE binary used by self-loading tests")
+            set(_enigma_pe_user TRUE)
+        else()
+            set(_enigma_pe_user FALSE)
         endif()
-        set(ENIGMA_TEST_PE_AUTO "${ENIGMA_TEST_PE_AUTO}" CACHE INTERNAL "PE binary selected by the candidate search")
-        if(NOT ENIGMA_TEST_PE OR _enigma_pe_legacy_auto OR NOT EXISTS "${ENIGMA_TEST_PE}")
-            set(ENIGMA_TEST_PE "${ENIGMA_TEST_PE_AUTO}" CACHE FILEPATH "PE binary used by self-loading tests" FORCE)
+        set(ENIGMA_TEST_PE_USER "${_enigma_pe_user}" CACHE INTERNAL "Whether ENIGMA_TEST_PE was supplied by the user" FORCE)
+    else()
+        set(_enigma_pe_user "${ENIGMA_TEST_PE_USER}")
+        if(_enigma_pe_cli AND NOT ENIGMA_TEST_PE STREQUAL "")
+            set(_enigma_pe_user TRUE)
+            set(ENIGMA_TEST_PE_USER TRUE CACHE INTERNAL "Whether ENIGMA_TEST_PE was supplied by the user" FORCE)
         endif()
-    elseif(NOT ENIGMA_TEST_PE OR ENIGMA_TEST_PE STREQUAL ENIGMA_TEST_PE_AUTO
-           OR NOT EXISTS "${ENIGMA_TEST_PE}")
-        set(ENIGMA_TEST_PE_AUTO "${ENIGMA_TEST_PE_AUTO}" CACHE INTERNAL "PE binary selected by the candidate search" FORCE)
-        set(ENIGMA_TEST_PE "${ENIGMA_TEST_PE_AUTO}" CACHE FILEPATH "PE binary used by self-loading tests" FORCE)
     endif()
+    if(_enigma_pe_user)
+        if(NOT EXISTS "${ENIGMA_TEST_PE}")
+            message(WARNING "ENIGMA_TEST_PE is set explicitly to '${ENIGMA_TEST_PE}', which does not exist; keeping it")
+        endif()
+    elseif(NOT "${ENIGMA_TEST_PE}" STREQUAL "${_enigma_pe_auto}")
+        set(ENIGMA_TEST_PE "${_enigma_pe_auto}" CACHE FILEPATH "PE binary used by self-loading tests" FORCE)
+    endif()
+    set(ENIGMA_TEST_PE_AUTO "${_enigma_pe_auto}" CACHE INTERNAL "PE binary selected by the candidate search" FORCE)
 endif()
 if(ENIGMA_TEST_PE)
     set_tests_properties(
