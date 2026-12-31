@@ -5,11 +5,16 @@ Reader and exact comparison: scripts/compare.py. Addresses are lower-case hex wi
 address space (image base in `meta`), `stack:N` (decimal) for stack addresses, `space:hex` for others, `none` if unset.
 An external function has the key `external NAME`.
 
+Type sets (test_model_imports.py `type-set`): tools/facts/TypeDump.java (Ghidra postScript, arg OUT) and
+`enigma_model_dump --types OUT` write one JSON line `{"k":"typ","path":...,"name":...,"length":N}` per data type of
+the program, sorted by path and name. The comparison requires one type per name and Ghidra's length for every
+name both sides have (PointerDataType's ` *N` bit-size suffix in Enigma's name is not part of Ghidra's name).
+
 | k | fields |
 |---|---|
 | meta | side, program, base, language, instructions |
 | blk | name, start, end, perm (rwx), init: memory blocks |
-| fn | entry; min, max, size (bytes), ranges: body; name, nparams, params[], ret, cc, varargs: signature, types by display name; noreturn, thunk, thunked, inline, custom (custom storage), external, library, fixup: flags; storage[], src: written, not compared |
+| fn | entry; min, max, size (bytes), ranges: body; name, nparams, params[], storage[], ret, cc, varargs, src: signature, types by display name, parameter storage, signature source; noreturn, thunk, thunked, inline, custom (custom storage), external, library, fixup: flags |
 | ref | fn, from, to, kind (RefType name), op: references for which RefType.isData() holds, whose source lies in the body of fn. `op` is not compared |
 | sw | fn, at (the jump), targets[] (COMPUTED_JUMP references), base[] (labels switchdataD_), cases (labels caseD_, one per table entry), default |
 | str | fn, from, at, len, hash, dt: data reference of fn into a defined string; hash = FNV-1a 64 of the bytes without trailing NULs |
@@ -20,6 +25,12 @@ Trace files (`*.trace.jsonl`): `an` {name, default, enabled, type, priority}, an
 
 Null means "the model has no such field" (Enigma: custom, sw.base, sw.cases, sw.default). Enigma's null return type is
 written as "undefined" and its null calling convention as "unknown", Ghidra's words for the unset state.
+
+Signature source (`src`) is compared after mapping Enigma's SignatureSource vocabulary onto Ghidra's SourceType
+taxonomy (the dumps themselves keep each side's own spelling): `unknown` -> `DEFAULT`, `import_heuristic` ->
+`ANALYSIS`, `known_library` -> `IMPORTED`, `dwarf` -> `IMPORTED`, `pdb` -> `IMPORTED`, `IMPORTED` -> `IMPORTED`,
+`user` -> `USER_DEFINED`, `analysis` -> `ANALYSIS`. Ghidra writes `DEFAULT`, `ANALYSIS`, `IMPORTED`,
+`USER_DEFINED` already.
 
 # Bridge: what the decompiler is told
 

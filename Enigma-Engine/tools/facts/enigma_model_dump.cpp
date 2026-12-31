@@ -280,7 +280,7 @@ private:
 };
 
 int main(int argc, char** argv) {
-    std::string elf, target, trace, mode, listFile, function, memberFile, bridge;
+    std::string elf, target, trace, mode, listFile, function, memberFile, bridge, typesFile;
     bool native = false, usage = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -288,13 +288,14 @@ int main(int argc, char** argv) {
         else if (a == "--trace" && i + 1 < argc) trace = argv[++i];
         else if ((a == "--only" || a == "--without") && i + 1 < argc) mode = a.substr(2), listFile = argv[++i];
         else if (a == "--bridge" && i + 3 < argc) function = argv[++i], memberFile = argv[++i], bridge = argv[++i];
+        else if (a == "--types" && i + 1 < argc) typesFile = argv[++i];
         else if (a[0] == '-') usage = true;
         else if (elf.empty()) elf = a;
         else if (target.empty()) target = a;
         else usage = true;
     }
     if (usage || target.empty() || (native && (!trace.empty() || !mode.empty()))) {
-        std::cerr << "usage: enigma_model_dump ELF OUT [--trace FILE] [--only|--without LIST] | --native\n";
+        std::cerr << "usage: enigma_model_dump ELF OUT [--trace FILE] [--only|--without LIST] [--types FILE] | --native\n";
         return 2;
     }
     std::set<std::string> listed;
@@ -365,6 +366,20 @@ int main(int argc, char** argv) {
     model.dump(out);
     out.close();
     if (!out) { std::cerr << "enigma_model_dump: cannot write " << target << "\n"; return 1; }
+    if (!typesFile.empty()) {
+        std::vector<DataType*> allTypes = program.getDataTypeManager()->getDataTypes();
+        std::sort(allTypes.begin(), allTypes.end(), [](DataType* a, DataType* b) {
+            if (a->getPathName() != b->getPathName()) return a->getPathName() < b->getPathName();
+            return a->getName() < b->getName();
+        });
+        std::ofstream tout(typesFile);
+        for (DataType* dt : allTypes)
+            if (dt)
+                tout << "{\"k\":\"typ\",\"path\":" << q(dt->getPathName()) << ",\"name\":" << q(dt->getName())
+                     << ",\"length\":" << dt->getLength() << "}\n";
+        tout.close();
+        if (!tout) { std::cerr << "enigma_model_dump: cannot write " << typesFile << "\n"; return 1; }
+    }
     if (!bridge.empty()) {
         const Address entry(&ram, static_cast<int64_t>(std::stoull(function, nullptr, 16)));
         std::ifstream file(memberFile);
