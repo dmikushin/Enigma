@@ -11,6 +11,8 @@
 #include <ghidra/Function.h>
 #include <ghidra/FunctionIterator.h>
 #include <ghidra/FunctionManager.h>
+#include <ghidra/Namespace.h>
+#include <ghidra/SymbolTable.h>
 #include <ghidra/Memory.h>
 #include <ghidra/ProgramAddressFactory.h>
 #include <ghidra/storage/SnapshotReader.h>
@@ -99,6 +101,43 @@ int main(int argc, char** argv) {
     TEST("restore.external_block_pairs", pairs == 9);
     if (pairs != 9)
         std::cout << "  pairs=" << pairs << "\n";
+
+    // Function state added by the demangled-name and call-convention work: the remembered
+    // mangled name, the parent namespace chain and its class flag survive a round trip.
+    auto* rst = restored->getSymbolTable();
+    Function* target = nullptr;
+    for (FunctionIterator it = rfm->getFunctions(true); it.hasNext();) {
+        Function* f = it.next();
+        if (f && !f->isExternal() && f->getEntryPoint().isMemoryAddress()) { target = f; break; }
+    }
+    TEST("state.target_function", target != nullptr && rst != nullptr);
+    if (target && rst) {
+        Namespace* outer = rst->createNameSpace(rst->getGlobalNamespace(), "ns", SourceType::ANALYSIS);
+        Namespace* cls = rst->createNameSpace(outer, "C", SourceType::ANALYSIS);
+        cls->setClass(true);
+        target->setParentNamespace(cls);
+        target->setMangledName("_ZN2ns1C12originalNameEv");
+        uint64_t entry = static_cast<uint64_t>(target->getEntryPoint().getOffset());
+        std::vector<uint8_t> data2 = storage::SnapshotWriter::serialize(*restored);
+        auto restored2 = storage::SnapshotReader::deserialize(data2.data(), data2.size());
+        TEST("state.deserialized", restored2 != nullptr);
+        if (restored2) {
+            AddressSpace* space2 = [&]() -> AddressSpace* {
+                auto* fac = dynamic_cast<ProgramAddressFactory*>(restored2->getAddressFactory());
+                return fac ? const_cast<AddressSpace*>(fac->getDefaultAddressSpace()) : nullptr;
+            }();
+            Function* f2 = restored2->getFunctionManager()->getFunctionAt(
+                Address(space2, static_cast<int64_t>(entry)));
+            TEST("state.function_at_entry", f2 != nullptr);
+            if (f2) {
+                TEST("state.mangled_name", f2->getMangledName() == "_ZN2ns1C12originalNameEv");
+                const Namespace* p = f2->getParentNamespace();
+                TEST("state.parent_namespace", p && !p->isGlobal() && p->getName() == "C" &&
+                     p->getParent() && p->getParent()->getName() == "ns");
+                TEST("state.parent_namespace_is_class", p && p->isClass());
+            }
+        }
+    }
     std::cout << passed << "/" << total << " passed\n";
     return passed == total ? 0 : 1;
 }

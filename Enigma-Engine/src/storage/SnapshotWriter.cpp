@@ -291,6 +291,15 @@ std::vector<uint8_t> SnapshotWriter::serialize(const ProgramDB& program) {
     }
 
     // Functions
+    auto nsPath = [](const Namespace* ns) -> std::string {
+        std::string path;
+        while (ns && !ns->isGlobal()) {
+            const std::string name = ns->getName();
+            path = path.empty() ? name : name + "::" + path;
+            ns = ns->getParent();
+        }
+        return path;
+    };
     std::vector<flatbuffers::Offset<fb::FunctionRecord>> functions;
     std::vector<flatbuffers::Offset<fb::CallingConventionRecord>> conventions;
     if (auto* fm = program.getFunctionManager()) {
@@ -348,6 +357,8 @@ std::vector<uint8_t> SnapshotWriter::serialize(const ProgramDB& program) {
             }
             DataType* retDt = func->getReturnType();
             Function* thunked = func->getThunkedFunction();
+            const Namespace* parentNs = func->getParentNamespace();
+            const std::string parentPath = parentNs ? nsPath(parentNs) : "";
             functions.push_back(fb::CreateFunctionRecordDirect(builder,
                 func->getName().c_str(),
                 snapAddress(func->getEntryPoint()),
@@ -365,21 +376,15 @@ std::vector<uint8_t> SnapshotWriter::serialize(const ProgramDB& program) {
                 params.empty() ? nullptr : &params,
                 func->isThunk(),
                 thunked ? snapAddress(thunked->getEntryPoint()) : 0,
-                locals.empty() ? nullptr : &locals));
+                locals.empty() ? nullptr : &locals,
+                func->getMangledName().empty() ? nullptr : func->getMangledName().c_str(),
+                parentPath.empty() ? nullptr : parentPath.c_str(),
+                parentNs && parentNs->isClass()));
         }
     }
 
     // Symbols: full path of the parent namespace so nested namespaces
     // survive the round trip.
-    auto nsPath = [](const Namespace* ns) -> std::string {
-        std::string path;
-        while (ns && !ns->isGlobal()) {
-            const std::string name = ns->getName();
-            path = path.empty() ? name : name + "::" + path;
-            ns = ns->getParent();
-        }
-        return path;
-    };
     std::vector<flatbuffers::Offset<fb::SymbolRecord>> symbols;
     if (auto* st = program.getSymbolTable()) {
         auto it = st->getAllProgramSymbols(true);

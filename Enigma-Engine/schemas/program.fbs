@@ -50,6 +50,10 @@ table FunctionRecord {
     thunk: bool = false;
     thunked_function: ulong = 0;
     locals: [LocalVarRecord];
+    // --- appended (task/demangle) ---
+    mangled_name: string;
+    parent_namespace: string;
+    parent_namespace_is_class: bool = false;
 }
 
 table ParamRecord {

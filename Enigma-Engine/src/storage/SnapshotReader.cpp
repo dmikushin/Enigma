@@ -856,9 +856,14 @@ if (name.empty()) continue;
                 // directly (the importer's pattern): corpus scope maps can
                 // legitimately hold ranges createFunction's overlap check
                 // would reject, and the snapshot must restore them verbatim.
-                Function* func = fm->createFunction(name, entry, AddressSet(),
-                                                    SourceType::DEFAULT);
+                std::string parentPath = fbFunc->parent_namespace() ? fbFunc->parent_namespace()->str() : "";
+                Namespace* parentNs = parentPath.empty() ? nullptr : ensureNamespace(parentPath);
+                Function* func = parentNs
+                    ? fm->createFunction(name, parentNs, entry, AddressSet(), SourceType::DEFAULT)
+                    : fm->createFunction(name, entry, AddressSet(), SourceType::DEFAULT);
                 if (!func) continue;
+                if (parentNs && fbFunc->parent_namespace_is_class()) parentNs->setClass(true);
+                if (fbFunc->mangled_name()) func->setMangledName(fbFunc->mangled_name()->str());
                 if (!body.isEmpty()) {
                     func->setBody(body);
                 }
