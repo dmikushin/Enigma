@@ -499,18 +499,19 @@ struct DecompInterface::Impl {
                 imgBase, imgBase, false);
 
             std::unique_ptr<ghidra::TypeDatabase> typeDB;
-            std::string fmt = program->getExecutableFormat();
-            for (auto& c : fmt) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            if (fmt.find("PE") != std::string::npos)
-                typeDB = ghidra::createWindowsTypeDatabase();
-            else if (fmt.find("ELF") != std::string::npos)
-                typeDB = ghidra::createLinuxTypeDatabase();
-            else if (fmt.find("MACH-O") != std::string::npos ||
-                     fmt.find("FAT") != std::string::npos ||
-                     fmt.find("PEF") != std::string::npos)
-                typeDB = ghidra::createMacOSTypeDatabase();
-
-            if (typeDB) bridge.setTypeDatabase(typeDB.get());
+            if (!conventionOnly) {
+                std::string fmt = program->getExecutableFormat();
+                for (auto& c : fmt) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                if (fmt.find("PE") != std::string::npos)
+                    typeDB = ghidra::createWindowsTypeDatabase();
+                else if (fmt.find("ELF") != std::string::npos)
+                    typeDB = ghidra::createLinuxTypeDatabase();
+                else if (fmt.find("MACH-O") != std::string::npos ||
+                         fmt.find("FAT") != std::string::npos ||
+                         fmt.find("PEF") != std::string::npos)
+                    typeDB = ghidra::createMacOSTypeDatabase();
+                if (typeDB) bridge.setTypeDatabase(typeDB.get());
+            }
 
             try {
                 bridge.bridgeFunctions();
@@ -518,11 +519,13 @@ struct DecompInterface::Impl {
                 bridge.bridgeFlowOverrides();
                 bridge.bridgeTypes();
                 bridge.bridgeFunctionSignatures(memberFunctions, conventionOnly);
-                bridge.bridgeImportSignatures();
+                if (!conventionOnly) bridge.bridgeImportSignatures();
                 bridge.bridgeNoReturnFlags();
                 bridge.bridgeReadOnlyRanges();  // first: a symbol takes the property when it is added
-                bridge.bridgeData();
-                bridge.bridgeLabels();
+                if (!conventionOnly) {
+                    bridge.bridgeData();
+                    bridge.bridgeLabels();
+                }
             } catch (const std::exception& e) {
                 std::cerr << "DecompInterface: type bridge failed: " << e.what() << "\n";
             } catch (const ghidra_decompiler::LowlevelError& e) { // not a std::exception
