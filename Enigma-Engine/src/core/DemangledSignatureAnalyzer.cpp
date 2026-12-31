@@ -276,6 +276,12 @@ static bool classByValue(const std::string& type) {
     if (t.find("(*") != std::string::npos || t.find("(&") != std::string::npos ||
         t.find("::*") != std::string::npos || t.find('(') != std::string::npos)
         return false;
+    int angleDepth = 0;
+    for (char c : t) {
+        if (c == '<') ++angleDepth;
+        else if (c == '>' && --angleDepth < 0) return false;
+    }
+    if (angleDepth != 0) return false;  // a truncated template name is not a class type
     static const std::map<std::string, bool> builtins = {
         {"void", true}, {"bool", true}, {"char", true}, {"signed char", true}, {"unsigned char", true},
         {"short", true}, {"unsigned short", true}, {"int", true}, {"unsigned int", true},
@@ -286,7 +292,9 @@ static bool classByValue(const std::string& type) {
 
 // For a class template whose first template argument is a function type, e.g.
 // std::_Function_handler<std::string(const std::string&), Functor>::_M_invoke, return the stated
-// return type of that function type.
+// return type of that function type. A real function type has a top-level '(' after its return
+// type, outside any nested <>; a type argument such as HashTable<Pair<... (LinkMode)1 ...>>
+// contains only parenthesized constants inside its template arguments and is not a function type.
 static std::string templateFunctionReturn(const std::string& classScope) {
     const size_t open = classScope.find('<');
     if (open == std::string::npos) return "";
@@ -301,9 +309,17 @@ static std::string templateFunctionReturn(const std::string& classScope) {
     const std::vector<std::string> args = split(inside, ",");
     if (args.empty()) return "";
     const std::string first = trim(args.front());
-    const size_t paren = first.find('(');
+    int angle = 0;
+    size_t paren = std::string::npos;
+    for (size_t i = 0; i < first.size(); ++i) {
+        if (first[i] == '<') ++angle;
+        else if (first[i] == '>') { if (--angle < 0) return ""; }
+        else if (first[i] == '(' && angle == 0) { paren = i; break; }
+    }
     if (paren == std::string::npos) return "";
-    return trim(first.substr(0, paren));
+    const std::string returnTypeText = trim(first.substr(0, paren));
+    if (returnTypeText.empty() || returnTypeText.find("::*") != std::string::npos) return "";
+    return returnTypeText;
 }
 
 bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, bool member, ByValue byValue) {
@@ -389,7 +405,7 @@ bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, boo
         returnText = templateFunctionReturn(scope[scope.size() - 2]);
         staticOrNonMember = !returnText.empty();
     }
-    function->setHiddenSretSignature(!takesThis && staticOrNonMember && classByValue(returnText));
+    function->setHiddenSretSignature(staticOrNonMember && classByValue(returnText));
 
     while (!function->getParameters().empty()) function->removeVariable(function->getParameters().front());
     // The class has the arguments of its template in its name, as in Ghidra.

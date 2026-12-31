@@ -263,20 +263,19 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
             // Ghidra's Call Convention ID: the decompiler finds one parameter more than the
             // function has, and the function is in a namespace that is not directly std.
             // A hidden sret result buffer is not `this`: the demangled signature must say the
-            // function is static or not a member and returns a non-trivial class by value
-            // (std::_Function_handler::_M_invoke 08162de0/0815c9d0/0815ce60, from the class
-            // template's function-type argument), and the decompiler's first parameter must be
-            // RDI. A method returning `this` (`mov %rdi,%rax; ret`, 0820a550) or a pointer to its
-            // class (setter, self) is never sret. Remaining vcs1fe __stdcall->__thiscall cases:
-            // 8 functions with a Ghidra decompile pcode error at a jump target outside the 1 MB
-            // window (0812a060 -> 047d63c0, 08149960 -> 041de830, ...), 081bf0f0 and 081fa4e0
-            // using RDI as `this` while Ghidra lists unshifted free parameters, and 08149d10
-            // whose return type is not in the mangling; vcs1 has be90590.
-            // A hidden sret return is not `this`: the demangled signature says the function is
-            // static or not a member and returns a non-trivial class by value, and the
-            // decompiler's first parameter is RDI (it counted the sret pointer as a parameter;
-            // for a member returning a class by value the decompiler already separates the
-            // return storage and the extra input is the real `this`).
+            // function is static or not a member and returns a non-trivial class by value (an
+            // unqualified function template's stated return type, or a class template's genuine
+            // function-type argument such as std::_Function_handler::_M_invoke), and the
+            // decompiler's first parameter must be RDI. A method returning `this`
+            // (`mov %rdi,%rax; ret`, 0820a550), a member of a class template whose argument
+            // contains parenthesized constants like HashTable<... (LinkMode)1 ...>, or a method
+            // returning a pointer to its class (setter, self) is never sret. Remaining vcs1fe
+            // __stdcall->__thiscall cases are 8 functions with a Ghidra decompile pcode error at
+            // a jump target outside the 1 MB window (0812a060 -> 047d63c0, 08149960 ->
+            // 041de830, ...), 081bf0f0 and 081fa4e0 using RDI as `this` while Ghidra lists
+            // unshifted free parameters, 08149d10 whose return type is not in the mangling, and
+            // static sret wrappers 0815c9d0/0815ce60 which Enigma gives __stdcall; vcs1 has
+            // be90590.
             Register* firstArg = program->getRegister("RDI");
             const bool sretParameter = function->hasHiddenSretSignature() && firstArg &&
                 results[i].firstParameterStorage == firstArg->getAddress().getOffset();

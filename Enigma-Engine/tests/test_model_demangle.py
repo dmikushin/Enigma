@@ -22,6 +22,8 @@ Fixtures (with Ghidra 12.1.2 dumps made by ModelDump.java):
                     not a hidden sret buffer; this/__thiscall must be kept
     setter.elf      noinline C* C::set(int v) { x = v; return this; } (`mov %esi,(%rdi);
                     mov %rdi,%rax; ret`): touching `this` and returning it is still a member
+    template_const.elf  a member of Holder<Tag<(E)1>>: the class template argument contains a
+                    parenthesized constant inside nested <>, which is not a function type
 The checks are:
     demangled-name  a defined C++ function has the last component of its demangled path as name
     namespace       its parent namespace chain is the demangled path minus the name
@@ -54,6 +56,8 @@ FIXTURES = {
               os.path.join(CORPUS, "demangle", "self2.ghidra.jsonl"), 0x100000),
     "setter": (os.path.join(CORPUS, "demangle", "setter.elf"),
                os.path.join(CORPUS, "demangle", "setter.ghidra.jsonl"), 0x100000),
+    "template_const": (os.path.join(CORPUS, "demangle", "template_const.elf"),
+                       os.path.join(CORPUS, "demangle", "template_const.ghidra.jsonl"), 0x100000),
 }
 import test_model_imports as model_imports
 SHIFT = 0x100000  # cxx.elf and free.elf are loaded at 0x100000 by Ghidra; dwarf_this.elf is not
@@ -191,6 +195,17 @@ def check_setter(d, wrong):
                 wrong.append(f"setter {entry} (set): {field} Ghidra {gf[field]!r}, Enigma {ef[field]!r}")
 
 
+def check_template_const(d, wrong):
+    g, e = d["template_const"]
+    for entry, gf, ef in matched(g, e, {"touch"}):
+        if ef is None:
+            wrong.append(f"template_const {entry} (touch): no function record in Enigma")
+            continue
+        for field in ("namespace", "cc", "nparams", "params"):
+            if ef[field] != gf[field]:
+                wrong.append(f"template_const {entry} (touch): {field} Ghidra {gf[field]!r}, Enigma {ef[field]!r}")
+
+
 def check_type_set(d, wrong):
     g, e = d["cxx"]
     cxx_types = os.path.join(CORPUS, "demangle", "cxx.types.jsonl")
@@ -203,7 +218,7 @@ def main():
         sys.exit(__doc__)
     tool, work, checks = sys.argv[1], sys.argv[2], (sys.argv[3:] or
         ["demangled-name", "namespace", "thiscall", "free-static", "dwarf-this", "static-sret",
-         "funcptr", "cdecl32", "self-this", "setter", "type-set"])
+         "funcptr", "cdecl32", "self-this", "setter", "template_const", "type-set"])
     os.makedirs(work, exist_ok=True)
     data = {}
     for name, (elf, ghidra, _) in FIXTURES.items():
