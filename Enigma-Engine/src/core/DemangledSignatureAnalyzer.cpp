@@ -53,6 +53,20 @@ std::vector<std::string> split(const std::string& s, const std::string& separato
     return parts;
 }
 
+// Whether `token` appears outside every bracketed group. A function pointer or a pointer to a
+// member inside a template argument, as in std::pair<string, void (*)(bool)>, is part of a class
+// type and not the shape of the parameter itself.
+bool containsAtTopLevel(const std::string& s, const char* token) {
+    const size_t n = std::char_traits<char>::length(token);
+    int depth = 0;
+    for (size_t i = 0; i + n <= s.size(); ++i) {
+        if (depth == 0 && s.compare(i, n, token) == 0) return true;
+        if (s[i] == '<' || s[i] == '(' || s[i] == '[' || s[i] == '{') ++depth;
+        else if ((s[i] == '>' || s[i] == ')' || s[i] == ']' || s[i] == '}') && depth > 0) --depth;
+    }
+    return false;
+}
+
 // The last component of a qualified name without template arguments.
 std::string baseName(const std::string& qualified) {
     std::string name = split(qualified, "::").back();
@@ -151,12 +165,12 @@ public:
 
     DataType* parse(std::string text) {
         // "R (*)(A)" and "R (&)[4]": all that matters is that it is a pointer.
-        if (text.find("(*") != std::string::npos || text.find("(&") != std::string::npos) {
+        if (containsAtTopLevel(text, "(*") || containsAtTopLevel(text, "(&")) {
             const std::string name = anonymousFunctionName(text);
             return pointer(keep(new FunctionDefinitionDataType(
                 CategoryPath("/Demangler/!_anon_funcs_"), name, nullptr, dtm_)));
         }
-        if (text.find("::*") != std::string::npos)
+        if (containsAtTopLevel(text, "::*"))
             return pointer(keep(new FunctionDefinitionDataType("code", dtm_)));
         int indirections = 0;
         text = trim(text);
