@@ -184,10 +184,17 @@ public:
         if (!type) {
             std::string name = baseName(text);
             if (name.empty()) return nullptr;
-            // A class or enumeration passed by value has an unknown size, so the
-            // registers of the parameters are unknown: Ghidra's decompiler ignores
-            // such a signature and infers the call.
-            if (!indirections) return nullptr;
+            // A class or enumeration passed by value had an unknown size, so the
+            // registers of the parameters were unknown: Ghidra's decompiler ignores
+            // such a signature and infers the call. An enumeration the program already
+            // declares by name (debug information puts it at the root) is an integer
+            // of its declared size, passed in one register; take it. A class still is
+            // not taken here: its ABI class depends on more than a size.
+            if (!indirections) {
+                DataType* known = dtm_->getDataType(CategoryPath::ROOT(), name);
+                if (known && dynamic_cast<Enum*>(known) && known->getLength() > 0) return known;
+                return nullptr;
+            }
             const std::vector<std::string> parts = split(text, "::");
             const std::vector<std::string> namespaces = parts.size() > 1
                 ? std::vector<std::string>(parts.begin(), parts.end() - 1) : std::vector<std::string>();
