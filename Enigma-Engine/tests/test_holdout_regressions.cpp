@@ -1,6 +1,6 @@
-// The three functions whose Enigma text was worse than Ghidra's in the 500-function holdout
-// (HOLDOUT-WORSE.md). Each check asserts the property the machine code supports, not the
-// spelling of the whole function:
+// The five functions whose Enigma text was worse than Ghidra's in the 500-function holdout
+// (HOLDOUT-WORSE.md and HOLDOUT-WORSE2.md). Each check asserts the property the machine
+// code supports, not the spelling of the whole function:
 //
 //   vcs1-52abc30   The indirect call through the vtable slot at +0x10 (0x52abce4) runs with
 //                  rdi=self, rsi=a1 and rdx=a2, all unchanged since entry. Enigma must pass
@@ -11,6 +11,14 @@
 //   vcs1fe-7243f40 DWARF and the mangled name are variadic; the registers rcx/r8/r9 and
 //                  xmm0-7 are spilled into the va_list save area and vsnprintf consumes them.
 //                  Enigma must keep the variadic signature and those stores.
+//   vcs1fe-599dcd0 At the indirect call 0x599e00d through vtable+0xe90 the machine pushes a
+//                  7th stack argument 0 (0x599e006). The later call's active rcx trial was
+//                  accepted only because the XOR rule ignores a self-XOR; it must not make
+//                  this stack argument look like a double use.
+//   vcsnew-6175c80 The direct call 0x6175e49 to _M_emplace_hint_unique passes r8=&local_59
+//                  (lea rsp+0x27 at 0x6175e31) as its 5th argument. A by-value class template
+//                  parameter contains "(*)" inside its template arguments; it is not a
+//                  function pointer, so the callee must not get a locked 4-parameter signature.
 #include "ghidra/Address.h"
 #include "ghidra/AddressSet.h"
 #include "ghidra/AddressSpace.h"
@@ -111,6 +119,23 @@ int main() {
         check("vcs1fe-7243f40: the variadic signature and the va_list save area are kept",
               has(text, "char *param_3,...)") && has(text, "local_b0 = in_RCX") &&
                   has(text, "local_98 = in_XMM0_Qa") && has(text, "local_28 = in_XMM7_Qa"), text);
+    }
+
+    // 4. The indirect call vtable+0xe90 at 0x599e00d keeps its 7th stack argument 0.
+    {
+        const std::string text = decompile(corpus + "vcs1fe-599dcd0.elf", 0x599dcd0,
+                                           {0x66a0b40, 0x66a0fd0});
+        check("vcs1fe-599dcd0: the vtable+0xe90 call keeps its 7th stack argument",
+              has(text, "0xe90))(plVar12,plVar11,lVar13,0,0,0,0)"), text);
+    }
+
+    // 5. The _M_emplace_hint_unique call passes the r8 empty-tuple argument &local_59.
+    {
+        const std::string text = decompile(corpus + "vcsnew-6175c80.elf", 0x6175c80,
+                                           {0x753eec0});
+        check("vcsnew-6175c80: _M_emplace_hint_unique keeps its r8 argument",
+              has(text, "_M_emplace_hint_unique") &&
+                  has(text, "&std::piecewise_construct,&local_58,&local_59)"), text);
     }
 
     return failures != 0;
