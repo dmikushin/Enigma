@@ -479,8 +479,12 @@ bool ApplyDataArchiveAnalyzer::added(Program* program, const AddressSetView& set
                 name == "float" || name == "double" || name == "string") continue;
             // A 64-bit ELF gets its types from the generic_clib_64 archive itself; the old
             // partial table would add 32-bit-sized copies beside them (size_t:4 vs :8,
-            // wchar_t:2 vs :4, FILE:8 vs :216, ...).
-            if (ptrSize == 8 && ClibArchive::instance().type(name)) continue;
+            // wchar_t:2 vs :4, FILE:8 vs :216, ...). Resolve the name through the archive
+            // so the program has the archive's single type of that name.
+            if (ptrSize == 8 && ClibArchive::instance().type(name)) {
+                if (ClibArchive::instance().dataType(progDTM, name, ptrSize, false)) ++totalTypesAdded;
+                continue;
+            }
 
             CategoryPath catPath = dt->getCategoryPath();
             if (progDTM->getDataType(catPath, name)) continue;
