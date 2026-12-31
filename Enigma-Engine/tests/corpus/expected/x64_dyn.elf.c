@@ -2,7 +2,7 @@
 void _start(undefined8 param_1,char *param_2,undefined8 param_3,size_t param_4)
 
 {
-  uint __request;
+  __ptrace_request __request;
   int extraout_EDX;
   undefined4 extraout_EDX_00;
   undefined4 extraout_var;
