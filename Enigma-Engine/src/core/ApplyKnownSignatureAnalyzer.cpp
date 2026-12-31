@@ -4,6 +4,8 @@
 #include <ghidra/SignatureSource.h>
 #include <ghidra/SymbolTable.h>
 #include <ghidra/DataTypeManager.h>
+#include <ghidra/DataOrganization.h>
+#include <ghidra/TypedefDataType.h>
 #include <ghidra/ParameterDefinitionImpl.h>
 #include <ghidra/ParameterImpl.h>
 #include <ghidra/VariableStorage.h>
@@ -539,6 +541,34 @@ bool ApplyKnownSignatureAnalyzer::canAnalyze(Program* program) const {
 DataType* ApplyKnownSignatureAnalyzer::resolveType(DataTypeManager* dtm, const std::string& name) {
     if (!dtm || name.empty()) return nullptr;
 
+    if (name == "size_t") {
+        // Ghidra's size_t is the generic_clib archive's typedef of the data organization's
+        // unsigned long (/stddef.h/size_t, 8 bytes on x86-64). Apply Data Archives creates it
+        // before this FUNCTION analyzer runs, so the program's own type of that name and
+        // length is the right one; when the program has none (a synthetic program), build the
+        // typedef over its unsigned long of that size.
+        DataOrganization* org = dtm->getDataOrganization();
+        const int length = org ? org->getLongSize() : 8;
+        DataType* sameName = nullptr;
+        for (DataType* t : dtm->getDataTypes()) {
+            if (!t || t->getName() != "size_t") continue;
+            if (t->getLength() == length) return t;
+            if (!sameName) sameName = t;
+        }
+        if (sameName) return sameName;
+        static const char* const unsignedNames[] = {"ulong", "uint", "ushort", "byte"};
+        DataType* base = nullptr;
+        for (const char* n : unsignedNames) {
+            DataType* t = dtm->getDataType(CategoryPath("/"), n);
+            if (t && t->getLength() == length) { base = t; break; }
+        }
+        if (!base) return nullptr;
+        auto* created = new TypedefDataType(CategoryPath("/"), "size_t", base, dtm);
+        DataType* held = dtm->addDataType(created, nullptr);
+        if (held != created) delete created;
+        return held;
+    }
+
     if (name == "void") return dtm->getDataType(CategoryPath("/"), "void");
     if (name == "int") return dtm->getDataType(CategoryPath("/"), "int");
     if (name == "char" || name == "CHAR") return dtm->getDataType(CategoryPath("/"), "byte");
@@ -547,7 +577,7 @@ DataType* ApplyKnownSignatureAnalyzer::resolveType(DataTypeManager* dtm, const s
     if (name == "unsigned") return dtm->getDataType(CategoryPath("/"), "bool"); // bool for unsigned int
     if (name == "DWORD" || name == "UINT" || name == "ULONG" || name == "DWORD64") return dtm->getDataType(CategoryPath("/"), "dword");
     if (name == "BOOL") return dtm->getDataType(CategoryPath("/"), "bool");
-    if (name == "SIZE_T" || name == "size_t") return dtm->getDataType(CategoryPath("/"), "qword");
+    if (name == "SIZE_T") return dtm->getDataType(CategoryPath("/"), "qword");
     if (name == "int64" || name == "INT64" || name == "LONGLONG") return dtm->getDataType(CategoryPath("/"), "qword");
     if (name == "uint64" || name == "UINT64" || name == "ULONGLONG") return dtm->getDataType(CategoryPath("/"), "qword");
     if (name == "wchar_t" || name == "WCHAR") return dtm->getDataType(CategoryPath("/"), "word");

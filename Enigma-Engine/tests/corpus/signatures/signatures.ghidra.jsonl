@@ -1,0 +1,20 @@
+{"k":"meta","side":"ghidra","program":"signatures.elf","base":"400000","language":"x86:LE:64:default:gcc","instructions":2}
+{"k":"blk","name":"segment_0","start":"400000","end":"400157","perm":"r--","init":true}
+{"k":"blk","name":".text","start":"401000","end":"401001","perm":"r-x","init":true}
+{"k":"blk","name":".note.gnu.property","start":"402000","end":"40202f","perm":"r--","init":true}
+{"k":"blk","name":".shstrtab","start":".shstrtab:0","end":".shstrtab:33","perm":"---","init":true}
+{"k":"blk","name":".strtab","start":".strtab:0","end":".strtab:26","perm":"---","init":true}
+{"k":"blk","name":".symtab","start":".symtab:0","end":".symtab:8f","perm":"---","init":true}
+{"k":"blk","name":"_elfSectionHeaders","start":"_elfsectionheaders:0","end":"_elfsectionheaders:17f","perm":"---","init":true}
+{"k":"fn","entry":"401000","min":"401000","max":"401000","size":1,"ranges":1,"name":"strlen","nparams":1,"params":["char *"],"storage":["RDX:8"],"ret":"size_t","cc":"processEntry","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":false,"library":"","fixup":""}
+{"k":"fn","entry":"401001","min":"401001","max":"401001","size":1,"ranges":1,"name":"memcpy","nparams":3,"params":["void *","void *","size_t"],"storage":["RDI:8","RSI:8","RDX:8"],"ret":"void *","cc":"__stdcall","varargs":false,"src":"IMPORTED","noreturn":false,"thunk":false,"thunked":"","inline":false,"custom":false,"external":false,"library":"","fixup":""}
+{"k":"sdata","at":".shstrtab:1","len":8,"hash":"b6718a55a01661ff","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:9","len":8,"hash":"80ab0f17c030d04b","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:11","len":10,"hash":"6eabeea2eab12d94","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:1b","len":6,"hash":"03434b2faac71b62","dt":"string-utf8"}
+{"k":"sdata","at":".shstrtab:21","len":19,"hash":"70519089845519c2","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:1","len":7,"hash":"974adb99dcff7a24","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:8","len":12,"hash":"98fbb98acf69709a","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:14","len":7,"hash":"baae645514b4e7a1","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:1b","len":5,"hash":"3daa7443932b3d2b","dt":"string-utf8"}
+{"k":"sdata","at":".strtab:20","len":7,"hash":"8cdf54d90b9b8a37","dt":"string-utf8"}

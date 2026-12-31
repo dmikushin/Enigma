@@ -1,0 +1,25 @@
+{"k":"typ","path":"/ELF/Elf64_Ehdr","name":"Elf64_Ehdr","length":64}
+{"k":"typ","path":"/ELF/Elf64_Phdr","name":"Elf64_Phdr","length":56}
+{"k":"typ","path":"/ELF/Elf64_Phdr[5]","name":"Elf64_Phdr[5]","length":280}
+{"k":"typ","path":"/ELF/Elf64_Shdr","name":"Elf64_Shdr","length":64}
+{"k":"typ","path":"/ELF/Elf64_Shdr[6]","name":"Elf64_Shdr[6]","length":384}
+{"k":"typ","path":"/ELF/Elf64_Sym","name":"Elf64_Sym","length":24}
+{"k":"typ","path":"/ELF/Elf64_Sym[6]","name":"Elf64_Sym[6]","length":144}
+{"k":"typ","path":"/ELF/Elf_ProgramHeaderType","name":"Elf_ProgramHeaderType","length":4}
+{"k":"typ","path":"/ELF/Elf_SectionHeaderType","name":"Elf_SectionHeaderType","length":4}
+{"k":"typ","path":"/ELF/NoteGnuProperty_4","name":"NoteGnuProperty_4","length":16}
+{"k":"typ","path":"/NoteGnuPropertyElement_4","name":"NoteGnuPropertyElement_4","length":12}
+{"k":"typ","path":"/byte","name":"byte","length":1}
+{"k":"typ","path":"/byte[4]","name":"byte[4]","length":4}
+{"k":"typ","path":"/byte[7]","name":"byte[7]","length":7}
+{"k":"typ","path":"/char","name":"char","length":1}
+{"k":"typ","path":"/char *","name":"char *","length":8}
+{"k":"typ","path":"/dword","name":"dword","length":4}
+{"k":"typ","path":"/qword","name":"qword","length":8}
+{"k":"typ","path":"/stddef.h/size_t","name":"size_t","length":8}
+{"k":"typ","path":"/string","name":"string","length":-1}
+{"k":"typ","path":"/string-utf8","name":"string-utf8","length":-1}
+{"k":"typ","path":"/ulong","name":"ulong","length":8}
+{"k":"typ","path":"/void","name":"void","length":0}
+{"k":"typ","path":"/void *","name":"void *","length":8}
+{"k":"typ","path":"/word","name":"word","length":2}
