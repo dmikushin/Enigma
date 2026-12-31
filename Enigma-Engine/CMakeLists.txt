@@ -881,6 +881,15 @@ set_tests_properties(
 set(_enigma_pe_reject FALSE)
 set(_enigma_pe_register_path "${ENIGMA_TEST_PE}")
 if(NOT WIN32)
+    # Locate test once and call it by absolute path; without it special files
+    # cannot be distinguished from regular files.
+    find_program(ENIGMA_TEST_FILE_TOOL NAMES test)
+    if(NOT ENIGMA_TEST_FILE_TOOL OR NOT EXISTS "${ENIGMA_TEST_FILE_TOOL}")
+        message(STATUS "test command not found: special files cannot be excluded from ENIGMA_TEST_PE classification")
+        set(_enigma_test_tool_warned TRUE)
+    else()
+        set(_enigma_test_tool_warned FALSE)
+    endif()
     # Resolve relative paths against the build directory, where ctest runs the
     # self-loading tests, and never open the path: test -f only stats it.
     function(enigma_absolute_path path result)
@@ -896,7 +905,15 @@ if(NOT WIN32)
             set(${result} FALSE PARENT_SCOPE)
             return()
         endif()
-        execute_process(COMMAND test -f "${path}"
+        if(NOT ENIGMA_TEST_FILE_TOOL OR NOT EXISTS "${ENIGMA_TEST_FILE_TOOL}")
+            if(NOT _enigma_test_tool_warned)
+                message(STATUS "test command not found: special files cannot be excluded from ENIGMA_TEST_PE classification")
+                set(_enigma_test_tool_warned TRUE PARENT_SCOPE)
+            endif()
+            set(${result} TRUE PARENT_SCOPE)
+            return()
+        endif()
+        execute_process(COMMAND "${ENIGMA_TEST_FILE_TOOL}" -f "${path}"
                         RESULT_VARIABLE _enigma_test_result
                         OUTPUT_QUIET ERROR_QUIET)
         if(_enigma_test_result STREQUAL "0")
