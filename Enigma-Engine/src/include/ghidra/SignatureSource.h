@@ -27,6 +27,20 @@ inline const char* signatureSourceName(SignatureSource s) {
     }
 }
 
+/// The name Ghidra's SourceType has for the same origin (its model dump writes src).
+inline const char* ghidraSourceTypeName(SignatureSource s) {
+    switch (s) {
+        case SignatureSource::UNKNOWN:           return "DEFAULT";
+        case SignatureSource::IMPORT_HEURISTIC:   return "ANALYSIS";
+        case SignatureSource::KNOWN_LIBRARY:      return "IMPORTED";
+        case SignatureSource::PDB:                return "IMPORTED";
+        case SignatureSource::DWARF:              return "IMPORTED";
+        case SignatureSource::USER:               return "USER_DEFINED";
+        case SignatureSource::ANALYSIS:           return "ANALYSIS";
+        default:                                  return "DEFAULT";
+    }
+}
+
 inline bool signatureSourceOutranks(SignatureSource candidate, SignatureSource existing) {
     return static_cast<uint8_t>(candidate) > static_cast<uint8_t>(existing);
 }
