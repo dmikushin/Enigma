@@ -166,13 +166,14 @@ void checkAdapter(const std::string& name, const std::string& path, const Expect
     checkText(name + ", DecompilerAdapter", throughLibrary(path, codeAddress, true), e);
 }
 
-void run(const std::string& name, const std::vector<Section>& sections, const std::string& stub, const Expected& e) {
+void run(const std::string& name, const std::vector<Section>& sections, const std::string& stub, const Expected& e,
+         const Expected* tool = nullptr) {
     const std::string path = work + "/" + name + ".elf";
     std::ofstream(path, std::ios::binary) << elf(sections, stub);
     for (const bool cli : {false, true}) {
         if (cli && !withTool) continue;
         const std::string text = cli ? throughTool(path, codeAddress) : throughInterface(path);
-        checkText(name + (cli ? ", tool" : ", DecompInterface"), text, e);
+        checkText(name + (cli ? ", tool" : ", DecompInterface"), text, cli && tool ? *tool : e);
     }
 }
 
@@ -196,28 +197,37 @@ int main(int argc, char** argv) {
     checkAdapter("cut_off_instruction", work + "/cut_off_instruction.elf",
                  {{"halt_baddata()"}, {"myAssert("}});
 
-    // movzx eax,dil; cmp al,0xff; je +0x22; lea rdx,[table]; movsxd rax,[rdx+rax*4]; add rax,rdx; jmp rax;
+    // movzx eax,dil; cmp al,LIMIT; jae +0x22; lea rdx,[table]; movsxd rax,[rdx+rax*4]; add rax,rdx; jmp rax;
     // at 0x18, 0x1e, 0x24: mov eax,N; ret; at 0x2a: xor eax,eax; ret
-    const std::string jump = "\x40\x0f\xb6\xc7\x3c\xff\x74\x22\x48\x8d\x15" +
-        little(static_cast<int64_t>(tableAddress - codeAddress - 0xf)) + "\x48\x63\x04\x82\x48\x01\xd0\xff\xe0" +
-        "\xb8" + little(11) + "\xc3\xb8" + little(22) + "\xc3\xb8" + little(33) + "\xc3\x31\xc0\xc3";
+    const auto jump = [](int limit) {
+        return "\x40\x0f\xb6\xc7\x3c" + std::string(1, static_cast<char>(limit)) +
+               "\x73\x22\x48\x8d\x15" +
+               little(static_cast<int64_t>(tableAddress - codeAddress - 0xf)) +
+               "\x48\x63\x04\x82\x48\x01\xd0\xff\xe0" +
+               "\xb8" + little(11) + "\xc3\xb8" + little(22) + "\xc3\xb8" + little(33) + "\xc3\x31\xc0\xc3";
+    };
+    const Expected interfaceJump{{"&DAT_00403000 + *(int *)(&DAT_00403000 + (ulong)param_1 * 4)", "return 0;",
+                                  "Could not emulate address calculation", "Treating indirect jump as call"},
+                                 {"switch", "halt_baddata"}};
+    const Expected toolJump{{"* 4 + 0x403000) + 0x403000)", "return 0;",
+                             "Could not emulate address calculation", "Treating indirect jump as call"},
+                            {"switch", "halt_baddata"}};
     std::string table;
     for (int i = 0; i < 255; ++i)
         table += little(static_cast<int64_t>(codeAddress + 0x18 + 6 * (i % 3)) - static_cast<int64_t>(tableAddress));
-    run("whole_jump_table", {{codeAddress, jump, true}, ret, {tableAddress, table, false}}, "unused",
+    run("whole_jump_table", {{codeAddress, jump(255), true}, ret, {tableAddress, table, false}}, "unused",
         {{"switch", "0x21"}, {"Treating indirect jump as call", "halt_baddata"}});
     checkAdapter("whole_jump_table", work + "/whole_jump_table.elf",
                  {{"switch", "0x21"}, {"Treating indirect jump as call", "halt_baddata"}});
     // The code admits 255 entries, the file holds three.
-    run("cut_off_jump_table", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 12), false}}, "unused",
-        {{"*(code *)", "403000", "return 0;", "Could not emulate address calculation",
-          "Treating indirect jump as call"}, {"switch", "halt_baddata"}});
+    run("cut_off_jump_table", {{codeAddress, jump(255), true}, ret, {tableAddress, table.substr(0, 12), false}}, "unused",
+        interfaceJump, &toolJump);
     checkAdapter("cut_off_jump_table", work + "/cut_off_jump_table.elf",
                  {{"* 4 + 0x403000) + 0x403000)", "return 0;"},
                   {"Could not emulate address calculation", "Treating indirect jump as call", "halt_baddata", "switch"}});
 
     // A case jumps to another function, and the symbol of this one has no size.
-    std::string tail = jump;
+    std::string tail = jump(255);
     tail.replace(0x24, 6, "\xe9" + little(static_cast<int64_t>(stubAddress - codeAddress - 0x29)) + "\x90");
     functionHasSize = false;
     run("tail_call_in_switch", {{codeAddress, tail, true}, ret, {tableAddress, table, false}}, "callee",
@@ -299,9 +309,8 @@ int main(int argc, char** argv) {
     run("enumeration_by_value", {{codeAddress, enumeration, true}, ret}, "_Z4sendPvi4Kind", {{"7,0)"}, {}});
 
     // The code admits four entries, the file holds three and a half.
-    run("cut_off_table_entry", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 14), false}}, "unused",
-        {{"*(code *)", "403000", "return 0;", "Could not emulate address calculation",
-          "Treating indirect jump as call"}, {"switch", "halt_baddata"}});
+    run("cut_off_table_entry", {{codeAddress, jump(4), true}, ret, {tableAddress, table.substr(0, 14), false}}, "unused",
+        interfaceJump, &toolJump);
     checkAdapter("cut_off_table_entry", work + "/cut_off_table_entry.elf",
                  {{"* 4 + 0x403000) + 0x403000)", "return 0;"},
                   {"Could not emulate address calculation", "Treating indirect jump as call", "switch", "halt_baddata"}});
@@ -313,7 +322,7 @@ int main(int argc, char** argv) {
         {{"return 0x2a", "callee("}, {"halt_baddata"}});
     checkAdapter("instruction_in_two_blocks", work + "/instruction_in_two_blocks.elf",
                  {{"return 0x2a"}, {"halt_baddata"}});
-    run("table_entry_in_two_blocks", {{codeAddress, jump, true}, ret, {tableAddress, table.substr(0, 6), false},
+    run("table_entry_in_two_blocks", {{codeAddress, jump(255), true}, ret, {tableAddress, table.substr(0, 6), false},
         {tableAddress + 6, table.substr(6), false}}, "unused",
         {{"switch", "0x21"}, {"halt_baddata"}});
     checkAdapter("table_entry_in_two_blocks", work + "/table_entry_in_two_blocks.elf",
