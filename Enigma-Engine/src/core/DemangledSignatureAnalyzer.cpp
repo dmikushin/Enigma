@@ -67,6 +67,48 @@ bool containsAtTopLevel(const std::string& s, const char* token) {
     return false;
 }
 
+// A pointer-to-member-function parameter such as "void (A::*)(int)" has its "::*" inside the
+// parameter's own top-level parentheses, at bracket depth 1, not at depth 0. Rewrite it to the
+// equivalent free-function-pointer spelling so the anonymous function type is named as Ghidra
+// names it ("_func_void *"). A pointer to member data ("int A::*") has no such parentheses.
+bool memberFunctionPointerText(const std::string& s, std::string& rewritten) {
+    int angle = 0, paren = 0, bracket = 0, brace = 0;
+    size_t groupOpen = std::string::npos;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (angle == 0 && bracket == 0 && brace == 0 && paren == 1 &&
+            i + 3 <= s.size() && s.compare(i, 3, "::*") == 0) {
+            size_t close = i + 3;
+            int depth = 1;
+            while (close < s.size() && depth > 0) {
+                if (s[close] == '(') ++depth;
+                else if (s[close] == ')') --depth;
+                ++close;
+            }
+            if (depth != 0 || close > s.size()) return false;
+            const size_t argsOpen = s.find('(', close);
+            const size_t argsClose = s.rfind(')');
+            if (argsOpen == std::string::npos || argsClose == std::string::npos || argsClose < argsOpen)
+                return false;
+            const std::string returned = trim(s.substr(0, groupOpen));
+            const std::string args = s.substr(argsOpen + 1, argsClose - argsOpen - 1);
+            rewritten = returned + " (*)(" + args + ")";
+            return true;
+        }
+        const char c = s[i];
+        if (c == '<') ++angle;
+        else if (c == '>' && angle > 0) --angle;
+        else if (c == '[') ++bracket;
+        else if (c == ']' && bracket > 0) --bracket;
+        else if (c == '{') ++brace;
+        else if (c == '}' && brace > 0) --brace;
+        else if (c == '(') {
+            if (paren == 0 && angle == 0 && bracket == 0 && brace == 0) groupOpen = i;
+            ++paren;
+        } else if (c == ')' && paren > 0) --paren;
+    }
+    return false;
+}
+
 // The last component of a qualified name without template arguments.
 std::string baseName(const std::string& qualified) {
     std::string name = split(qualified, "::").back();
@@ -167,6 +209,12 @@ public:
         // "R (*)(A)" and "R (&)[4]": all that matters is that it is a pointer.
         if (containsAtTopLevel(text, "(*") || containsAtTopLevel(text, "(&")) {
             const std::string name = anonymousFunctionName(text);
+            return pointer(keep(new FunctionDefinitionDataType(
+                CategoryPath("/Demangler/!_anon_funcs_"), name, nullptr, dtm_)));
+        }
+        std::string memberFunction;
+        if (memberFunctionPointerText(text, memberFunction)) {
+            const std::string name = anonymousFunctionName(memberFunction);
             return pointer(keep(new FunctionDefinitionDataType(
                 CategoryPath("/Demangler/!_anon_funcs_"), name, nullptr, dtm_)));
         }

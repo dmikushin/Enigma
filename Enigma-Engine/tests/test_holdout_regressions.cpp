@@ -1,6 +1,7 @@
 // The five functions whose Enigma text was worse than Ghidra's in the 500-function holdout
-// (HOLDOUT-WORSE.md and HOLDOUT-WORSE2.md). Each check asserts the property the machine
-// code supports, not the spelling of the whole function:
+// (HOLDOUT-WORSE.md and HOLDOUT-WORSE2.md), plus a synthetic member-pointer probe. Each check
+// asserts the property the machine code or Ghidra model supports, not the spelling of the
+// whole function:
 //
 //   vcs1-52abc30   The indirect call through the vtable slot at +0x10 (0x52abce4) runs with
 //                  rdi=self, rsi=a1 and rdx=a2, all unchanged since entry. Enigma must pass
@@ -19,18 +20,24 @@
 //                  (lea rsp+0x27 at 0x6175e31) as its 5th argument. A by-value class template
 //                  parameter contains "(*)" inside its template arguments; it is not a
 //                  function pointer, so the callee must not get a locked 4-parameter signature.
+//   memberptr       A pointer-to-member-function parameter "void (A::*)( )" has its "::*"
+//                  inside the parameter's own parentheses; it must keep one parameter of
+//                  Ghidra's anonymous function-pointer type, not lose the parameter.
 #include "ghidra/Address.h"
 #include "ghidra/AddressSet.h"
 #include "ghidra/AddressSpace.h"
 #include "ghidra/AutoAnalysisManager.h"
 #include "ghidra/BinaryLoader.h"
+#include "ghidra/DataType.h"
 #include "ghidra/DecompInterface.h"
 #include "ghidra/Function.h"
 #include "ghidra/FunctionDiscoveryAnalyzer.h"
 #include "ghidra/FunctionManager.h"
 #include "ghidra/ProgramAddressFactory.h"
 #include "ghidra/ProgramDB.h"
+#include "ghidra/SignatureSource.h"
 #include "ghidra/TaskMonitor.h"
+#include "ghidra/Variable.h"
 
 #include <cstdint>
 #include <iostream>
@@ -47,8 +54,14 @@ void check(const std::string& name, bool ok, const std::string& detail) {
     failures += !ok;
 }
 
+struct ModelInfo {
+    size_t nparams = 0;
+    std::string param0;
+    std::string source;
+};
+
 std::string decompile(const std::string& path, uint64_t address,
-                      const std::set<uint64_t>& members) {
+                      const std::set<uint64_t>& members, ModelInfo* model = nullptr) {
     auto loader = ghidra::createLoader();
     if (!loader || !loader->load(path)) return "the loader cannot read " + path;
 
@@ -77,6 +90,16 @@ std::string decompile(const std::string& path, uint64_t address,
     analysis.initializeDefaultAnalyzers();
     analysis.startAnalysis(&monitor);
     analysis.waitForAnalysis(0, &monitor);
+
+    if (model) {
+        const ghidra::Function* function = functions->getFunctionAt(entry);
+        if (function) {
+            model->nparams = function->getParameters().size();
+            if (!function->getParameters().empty() && function->getParameters()[0]->getDataType())
+                model->param0 = function->getParameters()[0]->getDataType()->getDisplayName();
+            model->source = ghidra::ghidraSourceTypeName(function->getSignatureSource());
+        }
+    }
 
     ghidra::DecompInterface decompiler;
     decompiler.setMemberFunctions(members);
@@ -136,6 +159,16 @@ int main() {
         check("vcsnew-6175c80: _M_emplace_hint_unique keeps its r8 argument",
               has(text, "_M_emplace_hint_unique") &&
                   has(text, "&std::piecewise_construct,&local_58,&local_59)"), text);
+    }
+
+    // 6. A pointer-to-member-function parameter keeps its one Ghidra-named parameter.
+    {
+        ModelInfo model;
+        const std::string text = decompile(corpus + "memberptr.elf", 0x1000, {}, &model);
+        check("memberptr: pointer-to-member-function keeps its Ghidra type and source",
+              model.nparams == 1 && model.param0 == "_func_void *" && model.source == "ANALYSIS",
+              "nparams=" + std::to_string(model.nparams) + " param0=" + model.param0 +
+                  " source=" + model.source + "\n" + text);
     }
 
     return failures != 0;
