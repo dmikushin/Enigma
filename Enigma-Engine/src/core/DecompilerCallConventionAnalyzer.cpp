@@ -234,15 +234,49 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
         // namespace cannot take `this`, so with one convention its result is already known.
         if (!only || candidate.path.size() > 1) tasks.push_back(i);
     }
-    std::vector<std::unique_ptr<DecompInterface>> workers;
+    // A decompiler architecture keeps the symbols and types the recovered prototypes added
+    // for every function it has decompiled; over a whole window that cache is several hundred
+    // megabytes per pool. Process the candidates in waves of small batches and let the worker
+    // architectures go (and trim the allocator) between waves.
+    std::vector<DecompileResults> results(candidates.size());
     bool opened = true;
-    if (!tasks.empty()) {
-        const size_t workerCount = tasks.size() >= 64 ? 8 : 1;
-        for (size_t w = 0; w < workerCount; ++w) {
+    const size_t workerCount = tasks.size() >= 64 ? 4 : 1;
+    const size_t batchSize = 32;
+    for (size_t base = 0; opened && base < tasks.size(); base += workerCount * batchSize) {
+        if (monitor && monitor->isCancelled()) break;
+        const size_t remaining = tasks.size() - base;
+        const size_t waveWorkers = std::min(workerCount, (remaining + batchSize - 1) / batchSize);
+        std::vector<std::unique_ptr<DecompInterface>> workers;
+        for (size_t w = 0; w < waveWorkers; ++w) {
             workers.push_back(std::make_unique<DecompInterface>());
             workers.back()->setConventionAnalysis(true);
             if (!workers.back()->openProgram(program, false)) { opened = false; break; }
         }
+        if (!opened) break;
+        if (waveWorkers == 1) {
+            const size_t end = std::min(base + batchSize, tasks.size());
+            for (size_t at = base; at < end; ++at) {
+                if (monitor && monitor->isCancelled()) break;
+                const size_t i = tasks[at];
+                results[i] = workers[0]->decompileFunction(candidates[i].function, monitor);
+            }
+        } else {
+            std::vector<std::thread> pool;
+            for (size_t w = 0; w < waveWorkers; ++w) {
+                pool.emplace_back([&, w] {
+                    const size_t begin = base + w * batchSize;
+                    const size_t end = std::min(begin + batchSize, tasks.size());
+                    for (size_t at = begin; at < end; ++at) {
+                        if (monitor && monitor->isCancelled()) break;
+                        const size_t i = tasks[at];
+                        results[i] = workers[w]->decompileFunction(candidates[i].function, nullptr);
+                    }
+                });
+            }
+            for (std::thread& t : pool) t.join();
+        }
+        workers.clear();
+        malloc_trim(0);
     }
     if (!opened) log.append(getName() + ": the decompiler cannot open the program");
     // Put the program's sources back after the waves: every architecture opened while they were
