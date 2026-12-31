@@ -145,8 +145,11 @@ public:
     void setStackFrameSize(int size) { stackFrameSize_ = size; }
 
     /// Ghidra's Function.getStackPurgeSize/hasCustomVariableStorage: Enigma's Program model does
-    /// not produce either field yet (the model dump's custom field is always null), so the
-    /// Call Convention ID port sees their Ghidra defaults: no purge and no custom storage.
+    /// not produce either field (the model dump's custom field is always null), so these are
+    /// inert constants set to Ghidra's defaults. The Call Convention ID port's 32-bit
+    /// __stdcall->__cdecl purge guard and custom-storage skip are therefore not exercised by any
+    /// fixture (cdecl32.elf only checks the 32-bit calling convention, which the decompiler
+    /// already returns as __cdecl).
     int getStackPurgeSize() const { return 0; }
     bool hasCustomVariableStorage() const { return false; }
 
