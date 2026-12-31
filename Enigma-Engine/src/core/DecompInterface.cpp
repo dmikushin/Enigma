@@ -615,7 +615,7 @@ struct DecompInterface::Impl {
             decompiled = fd;
             for (ghidra_decompiler::int4 i = 0; i < fd->getFuncProto().numParams(); ++i)
                 fd->getFuncProto().getParam(i)->setNameLock(true);
-            if (program) {
+            if (!conventionOnly && program) {
                 const FunctionTrace trace = traceFunction(*fd, *program);
                 declareStackLocals(*fd, trace);
                 declareTracedData(*fd, *program, trace);
