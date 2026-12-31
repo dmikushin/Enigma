@@ -874,7 +874,24 @@ enigma_apply_warning_policy(enigma_rebuild_fks_index)
 # PLT/GOT test expects section-header-stripped corpus copies under
 # test_binaries/. Both are produced by the Windows toolchain/corpus setup.
 set(ENIGMA_TEST_PE "" CACHE FILEPATH "PE binary used by self-loading tests on non-Windows hosts")
+set(_enigma_pe_reject FALSE)
 if(NOT WIN32)
+    # Classify without opening the path: test -f only stats it, so a FIFO or
+    # socket is rejected instead of blocking a configure.
+    function(enigma_is_regular_file path result)
+        if(NOT EXISTS "${path}" OR IS_DIRECTORY "${path}")
+            set(${result} FALSE PARENT_SCOPE)
+            return()
+        endif()
+        execute_process(COMMAND test -f "${path}"
+                        RESULT_VARIABLE _enigma_test_result
+                        OUTPUT_QUIET ERROR_QUIET)
+        if(_enigma_test_result STREQUAL "0")
+            set(${result} TRUE PARENT_SCOPE)
+        else()
+            set(${result} FALSE PARENT_SCOPE)
+        endif()
+    endfunction()
     # Ghidra's samples come first: they are PE32 with resources and hundreds of
     # functions. The checked-in PE32+ is tiny and serves where Ghidra is absent.
     set(_enigma_pe_auto "")
@@ -883,7 +900,8 @@ if(NOT WIN32)
         "/opt/ghidra/docs/GhidraClass/ExerciseFiles/WinhelloCPP/WinHelloCPP.exe"
         "/opt/ghidra/docs/GhidraClass/ExerciseFiles/VersionTracking/WallaceSrc.exe"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/pe_test.bin")
-        if(EXISTS "${candidate}" AND NOT IS_DIRECTORY "${candidate}")
+        enigma_is_regular_file("${candidate}" _enigma_candidate_is_file)
+        if(_enigma_candidate_is_file)
             set(_enigma_pe_auto "${candidate}")
             break()
         endif()
@@ -891,17 +909,22 @@ if(NOT WIN32)
     if("${ENIGMA_TEST_PE}" STREQUAL "")
         if("${_enigma_pe_auto}" STREQUAL "")
             message(WARNING "No PE candidate exists: the candidate list has no existing file, so the five self-loading tests will not get a PE binary. Pass -DENIGMA_TEST_PE=<existing PE> or install Ghidra's samples.")
+            set(_enigma_pe_reject TRUE)
         else()
             set(ENIGMA_TEST_PE "${_enigma_pe_auto}" CACHE FILEPATH "PE binary used by self-loading tests" FORCE)
         endif()
-    elseif(NOT EXISTS "${ENIGMA_TEST_PE}" OR IS_DIRECTORY "${ENIGMA_TEST_PE}")
-        message(WARNING "ENIGMA_TEST_PE is set to '${ENIGMA_TEST_PE}', which is not a regular file; keeping it")
-    elseif(NOT "${_enigma_pe_auto}" STREQUAL ""
-           AND NOT "${ENIGMA_TEST_PE}" STREQUAL "${_enigma_pe_auto}")
-        message(STATUS "ENIGMA_TEST_PE is set to '${ENIGMA_TEST_PE}', while the first existing candidate is '${_enigma_pe_auto}'. Run `cmake -UENIGMA_TEST_PE -S . -B <dir>` to switch to automatic selection; `-DENIGMA_TEST_PE=` returns the tree to automatic selection.")
+    else()
+        enigma_is_regular_file("${ENIGMA_TEST_PE}" _enigma_cached_is_file)
+        if(NOT _enigma_cached_is_file)
+            message(WARNING "ENIGMA_TEST_PE is set to '${ENIGMA_TEST_PE}', which is not a regular file; keeping it")
+            set(_enigma_pe_reject TRUE)
+        elseif(NOT "${_enigma_pe_auto}" STREQUAL ""
+               AND NOT "${ENIGMA_TEST_PE}" STREQUAL "${_enigma_pe_auto}")
+            message(STATUS "ENIGMA_TEST_PE is set to '${ENIGMA_TEST_PE}', while the first existing candidate is '${_enigma_pe_auto}'. Run `cmake -UENIGMA_TEST_PE -S . -B <dir>` to switch to automatic selection; `-DENIGMA_TEST_PE=` returns the tree to automatic selection.")
+        endif()
     endif()
 endif()
-if(ENIGMA_TEST_PE)
+if(ENIGMA_TEST_PE AND NOT _enigma_pe_reject)
     set_tests_properties(
         enigma_test_decompiler enigma_test_loader enigma_test_headless_suite
         enigma_test_analyzer_integration enigma_test_decomp_interface
