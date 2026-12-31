@@ -291,14 +291,17 @@ std::vector<uint8_t> SnapshotWriter::serialize(const ProgramDB& program) {
     }
 
     // Functions
+    // Length-prefixed parts: a namespace name may itself contain "::" (e.g. Tm<int::X>).
     auto nsPath = [](const Namespace* ns) -> std::string {
-        std::string path;
+        std::vector<std::string> parts;
         while (ns && !ns->isGlobal()) {
-            const std::string name = ns->getName();
-            path = path.empty() ? name : name + "::" + path;
+            parts.insert(parts.begin(), ns->getName());
             ns = ns->getParent();
         }
-        return path;
+        std::string encoded;
+        for (const std::string& part : parts)
+            encoded += std::to_string(part.size()) + ":" + part;
+        return encoded;
     };
     std::vector<flatbuffers::Offset<fb::FunctionRecord>> functions;
     std::vector<flatbuffers::Offset<fb::CallingConventionRecord>> conventions;

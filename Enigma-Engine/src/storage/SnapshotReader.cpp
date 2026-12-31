@@ -757,15 +757,41 @@ if (newDt) {
 auto* st = program->getSymbolTable();
     auto* em = program->getExternalManager();
     long nextNamespaceId = -1;
+    // Decode the length-prefixed namespace path written by SnapshotWriter; an old snapshot that
+    // still has "::" separators is accepted as a fallback.
+    auto splitNamespacePath = [](const std::string& path) -> std::vector<std::string> {
+        std::vector<std::string> parts;
+        size_t pos = 0;
+        bool encoded = !path.empty();
+        while (pos < path.size()) {
+            size_t colon = path.find(':', pos);
+            if (colon == std::string::npos || colon == pos) { encoded = false; break; }
+            size_t length = 0;
+            for (size_t i = pos; i < colon; ++i) {
+                if (path[i] < '0' || path[i] > '9') { encoded = false; break; }
+                length = length * 10 + static_cast<size_t>(path[i] - '0');
+            }
+            if (!encoded || colon + 1 + length > path.size()) { encoded = false; break; }
+            parts.push_back(path.substr(colon + 1, length));
+            pos = colon + 1 + length;
+        }
+        if (encoded) return parts;
+        parts.clear();
+        size_t begin = 0;
+        while (begin <= path.size()) {
+            size_t end = path.find("::", begin);
+            if (end == std::string::npos) end = path.size();
+            parts.push_back(path.substr(begin, end - begin));
+            if (end == path.size()) break;
+            begin = end + 2;
+        }
+        return parts;
+    };
     auto ensureNamespace = [&](const std::string& path) -> Namespace* {
         if (path.empty()) return st->getGlobalNamespace();
         Namespace* current = st->getGlobalNamespace();
-        size_t pos = 0;
-        while (pos <= path.size()) {
-            size_t end = path.find("::", pos);
-            if (end == std::string::npos) end = path.size();
-            std::string segment = path.substr(pos, end - pos);
-            if (segment.empty()) return current;
+        for (const std::string& segment : splitNamespacePath(path)) {
+            if (segment.empty()) continue;
             const auto& nsMap = st->getNamespaces();
             Namespace* child = nullptr;
             for (const auto& kv : nsMap) {
@@ -779,8 +805,6 @@ auto* st = program->getSymbolTable();
                 child = st->addNamespaceWithId(nextNamespaceId--, segment, current);
             }
             current = child;
-            if (end == path.size()) break;
-            pos = end + 2;
         }
         return current;
     };

@@ -113,7 +113,10 @@ int main(int argc, char** argv) {
     TEST("state.target_function", target != nullptr && rst != nullptr);
     if (target && rst) {
         Namespace* outer = rst->createNameSpace(rst->getGlobalNamespace(), "ns", SourceType::ANALYSIS);
-        Namespace* cls = rst->createNameSpace(outer, "C", SourceType::ANALYSIS);
+        // A class template name may itself contain "::" (e.g. Tm<int::X>); the snapshot must
+        // keep it one namespace segment.
+        Namespace* middle = rst->createNameSpace(outer, "Tm<int::X>", SourceType::ANALYSIS);
+        Namespace* cls = rst->createNameSpace(middle, "C", SourceType::ANALYSIS);
         cls->setClass(true);
         target->setParentNamespace(cls);
         target->setMangledName("_ZN2ns1C12originalNameEv");
@@ -133,7 +136,10 @@ int main(int argc, char** argv) {
                 TEST("state.mangled_name", f2->getMangledName() == "_ZN2ns1C12originalNameEv");
                 const Namespace* p = f2->getParentNamespace();
                 TEST("state.parent_namespace", p && !p->isGlobal() && p->getName() == "C" &&
-                     p->getParent() && p->getParent()->getName() == "ns");
+                     p->getParent() && p->getParent()->getName() == "Tm<int::X>" &&
+                     p->getParent()->getParent() && p->getParent()->getParent()->getName() == "ns" &&
+                     p->getParent()->getParent()->getParent() &&
+                     p->getParent()->getParent()->getParent()->isGlobal());
                 TEST("state.parent_namespace_is_class", p && p->isClass());
             }
         }
