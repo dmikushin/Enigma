@@ -72,6 +72,15 @@ static std::string q(const std::string& s) {
 
 static std::string flag(bool v) { return v ? "true" : "false"; }
 
+static std::string namespaceOf(const Function* f) {
+    std::vector<std::string> names;
+    for (const Namespace* ns = f ? f->getParentNamespace() : nullptr; ns && !ns->isGlobal(); ns = ns->getParent())
+        names.insert(names.begin(), ns->getName());
+    std::string path;
+    for (const std::string& part : names) path += (path.empty() ? "" : "::") + part;
+    return path;
+}
+
 static std::string at(const Address& a) {
     if (!a.isValid()) return "none";
     if (a.isStackAddress()) return "stack:" + std::to_string(a.getOffset());
@@ -147,7 +156,7 @@ public:
         }
         const FunctionSignature* s = f->getSignature();
         // An unset field is a null pointer here and "undefined"/"unknown" in Ghidra.
-        g[1] = "\"name\":" + q(f->getName()) + ",\"nparams\":" + std::to_string(types.size()) + ",\"params\":" + list(types) +
+        g[1] = "\"name\":" + q(f->getName()) + ",\"namespace\":" + q(namespaceOf(f)) + ",\"nparams\":" + std::to_string(types.size()) + ",\"params\":" + list(types) +
                ",\"storage\":" + list(storage) + ",\"ret\":" + q(f->getReturnType() ? f->getReturnType()->getDisplayName() : "undefined") +
                ",\"cc\":" + q(f->getCallingConvention() ? f->getCallingConvention()->getName() : "unknown") +
                ",\"varargs\":" + flag(s && s->hasVarArgs()) + ",\"src\":" + q(signatureSourceName(f->getSignatureSource()));

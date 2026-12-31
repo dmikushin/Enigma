@@ -62,6 +62,16 @@ public class ModelRecords extends GhidraScript {
         return l == null ? "" : l.getLibraryName();
     }
 
+    static String namespaceOf(Function f) {
+        Deque<String> parts = new ArrayDeque<>();
+        Namespace ns = f.getParentNamespace();
+        while (ns != null && !ns.isGlobal()) {
+            parts.addFirst(ns.getName());
+            ns = ns.getParentNamespace();
+        }
+        return String.join("::", parts);
+    }
+
     /** One string of records per group of GROUPS. */
     static String[] function(Program p, Function f) {
         String[] g = new String[GROUPS.length];
@@ -74,7 +84,7 @@ public class ModelRecords extends GhidraScript {
             types.add(a.getDataType().getDisplayName());
             storage.add(a.getVariableStorage().toString());
         }
-        g[1] = "\"name\":" + q(f.getName()) + ",\"nparams\":" + types.size() + ",\"params\":" + list(types) + ",\"storage\":" + list(storage)
+        g[1] = "\"name\":" + q(f.getName()) + ",\"namespace\":" + q(namespaceOf(f)) + ",\"nparams\":" + types.size() + ",\"params\":" + list(types) + ",\"storage\":" + list(storage)
             + ",\"ret\":" + q(f.getReturnType().getDisplayName()) + ",\"cc\":" + q(f.getCallingConventionName())
             + ",\"varargs\":" + f.hasVarArgs() + ",\"src\":" + q(f.getSignatureSource().toString());
         Function thunked = f.isThunk() ? f.getThunkedFunction(false) : null;
