@@ -12,6 +12,7 @@
 #include <ghidra/NamingService.h>
 #include <ghidra/TaskMonitor.h>
 #include <ghidra/MessageLog.h>
+#include <ghidra/Namespace.h>
 #include <ghidra/SourceType.h>
 #include <ghidra/Msg.h>
 #include <string>
@@ -53,31 +54,49 @@ bool GnuDemanglerAnalyzer::added(Program* program, const AddressSetView& set, Ta
     auto* symTable = program->getSymbolTable();
     if (!symTable) return false;
 
-    // Ghidra's Demangler GNU renames the function itself to the last component of the demangled
-    // path (its namespace is separate); Enigma kept the mangled name in the function, which is the
-    // name of its model record: external NAME, the EXTERNAL-block function and the PLT stub all
-    // read "_Z..." instead of Ghidra's simple name (466 external records paired by demangled name,
-    // 412 PLT stubs on vcs1). This runs before the symbol alias pass below, which the windows stop
-    // with an exception when a full demangled name contains spaces (a pre-existing defect of that
-    // alias pass: a full demangled signature is not a symbol name).
+    // Ghidra's Demangler GNU renames every demangled function to the last component of the
+    // demangled path and puts it in the namespaces in front (DemangledFunction.applyDemangledName);
+    // Enigma kept the mangled name in code functions, which is the name of its model record
+    // (`name:mangled-in-enigma`). The imported records were renamed first (d3c5bbbf); defined C++
+    // functions get the same simple name and their namespace chain here. This runs before the
+    // symbol alias pass below, which the windows stop with an exception when a full demangled name
+    // contains spaces (a pre-existing defect of that alias pass: a full demangled signature is not
+    // a symbol name).
     FunctionManager* funcMgr = program->getFunctionManager();
     int renamed = 0;
     if (funcMgr) {
+        Namespace* global = symTable->getGlobalNamespace();
         FunctionIterator funcs = funcMgr->getFunctions(true);
         while (funcs.hasNext()) {
             if (monitor && monitor->isCancelled()) break;
             Function* func = funcs.next();
             if (!func) continue;
-            // Only the functions of imported records: the external function, its EXTERNAL-block
-            // function and its PLT stub are thunks or external. Later analyzers of program functions
-            // read the mangled name of a code function (Decompiler Call Convention, Demangled
-            // Signatures), so a code function keeps its name.
-            if (!func->isExternal() && !func->isThunk()) continue;
             const std::string mangled = func->getName();
             if (mangled.size() < 3 || mangled[0] != '_' || mangled[1] != 'Z') continue;
             const std::vector<std::string> path = demangledPath(mangled);
             if (path.empty() || path.back().empty() || path.back() == mangled) continue;
             func->setName(path.back());
+            // The imported records keep the library namespace of their external location; a
+            // defined function lives in the namespace chain that precedes its name (the global
+            // namespace for a name with no scope, which tells later analyzers that it was
+            // demangled).
+            if (!func->isExternal() && !func->isThunk() && global) {
+                Namespace* scope = global;
+                bool known = true;
+                for (size_t i = 0; i + 1 < path.size(); ++i) {
+                    Namespace* child = symTable->getNamespace(path[i], scope);
+                    if (!child) {
+                        try {
+                            child = symTable->createNameSpace(scope, path[i], SourceType::ANALYSIS);
+                        } catch (const std::exception&) {
+                            child = nullptr;
+                        }
+                    }
+                    if (!child) { known = false; break; }
+                    scope = child;
+                }
+                if (known) func->setParentNamespace(scope);
+            }
             ++renamed;
         }
     }
