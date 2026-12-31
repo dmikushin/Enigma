@@ -15,8 +15,11 @@ Fixtures (with Ghidra 12.1.2 dumps made by ModelDump.java):
                     returns std::string by value (hidden sret buffer in RDI, not `this`)
     funcptr.elf     a method with function-pointer parameters, whose Ghidra type names are
                     _func_int_int * and _func_void_int_ptr *
-    cdecl32.elf     a 32-bit i386 C++ program: a namespace function with parameters must be
-                    __cdecl, not __stdcall (Ghidra's updateCallingConvention conversion)
+    cdecl32.elf     a 32-bit i386 C++ program whose namespace function Ghidra calls __cdecl;
+                    the decompiler itself already returns __cdecl here, so this only checks the
+                    32-bit calling convention, not the stack-purge conversion branch
+    self2.elf       C::self() { return this; } (`mov %rax,%rdi; ret`): returning RDI in RAX is
+                    not a hidden sret buffer; this/__thiscall must be kept
 The checks are:
     demangled-name  a defined C++ function has the last component of its demangled path as name
     namespace       its parent namespace chain is the demangled path minus the name
@@ -45,6 +48,8 @@ FIXTURES = {
                 os.path.join(CORPUS, "demangle", "funcptr.ghidra.jsonl"), 0x100000),
     "cdecl32": (os.path.join(CORPUS, "demangle", "cdecl32.elf"),
                 os.path.join(CORPUS, "demangle", "cdecl32.ghidra.jsonl"), 0x10000),
+    "self2": (os.path.join(CORPUS, "demangle", "self2.elf"),
+              os.path.join(CORPUS, "demangle", "self2.ghidra.jsonl"), 0x100000),
 }
 import test_model_imports as model_imports
 SHIFT = 0x100000  # cxx.elf and free.elf are loaded at 0x100000 by Ghidra; dwarf_this.elf is not
@@ -160,6 +165,17 @@ def check_cdecl32(d, wrong):
                 wrong.append(f"cdecl32 {entry} ({gf['name']}): {field} Ghidra {gf[field]!r}, Enigma {ef[field]!r}")
 
 
+def check_self_this(d, wrong):
+    g, e = d["self2"]
+    for entry, gf, ef in matched(g, e, {"self"}):
+        if ef is None:
+            wrong.append(f"self2 {entry} (self): no function record in Enigma")
+            continue
+        for field in ("namespace", "cc", "nparams", "params"):
+            if ef[field] != gf[field]:
+                wrong.append(f"self2 {entry} (self): {field} Ghidra {gf[field]!r}, Enigma {ef[field]!r}")
+
+
 def check_type_set(d, wrong):
     g, e = d["cxx"]
     cxx_types = os.path.join(CORPUS, "demangle", "cxx.types.jsonl")
@@ -172,7 +188,7 @@ def main():
         sys.exit(__doc__)
     tool, work, checks = sys.argv[1], sys.argv[2], (sys.argv[3:] or
         ["demangled-name", "namespace", "thiscall", "free-static", "dwarf-this", "static-sret",
-         "funcptr", "cdecl32", "type-set"])
+         "funcptr", "cdecl32", "self-this", "type-set"])
     os.makedirs(work, exist_ok=True)
     data = {}
     for name, (elf, ghidra, _) in FIXTURES.items():

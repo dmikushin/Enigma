@@ -107,38 +107,64 @@ bool returnsFirstArgument(Program* program, const Function& function) {
     Register* rdi = program ? program->getRegister("RDI") : nullptr;
     Register* rax = program ? program->getRegister("RAX") : nullptr;
     if (!listing || !rdi || !rax) return false;
+    const int rdiSpace = rdi->getAddress().getAddressSpace() ? rdi->getAddress().getAddressSpace()->getSpaceID() : 0;
+    const int raxSpace = rax->getAddress().getAddressSpace() ? rax->getAddress().getAddressSpace()->getSpaceID() : 0;
     const long rdiOffset = rdi->getAddress().getOffset();
     const long raxOffset = rax->getAddress().getOffset();
-    std::set<long> tainted{rdiOffset};
+    auto key = [](const Varnode& v) { return std::make_pair(v.getSpace(), v.getOffset()); };
+    // `returned` tracks the RDI value itself (direct copies only, so an address of a member
+    // computed with `lea offset(%rdi), %rax` is not a return of RDI). `address` also follows
+    // pointer arithmetic, to recognize memory accesses through the pointer.
+    std::set<std::pair<int, long>> returnedValue{{rdiSpace, rdiOffset}};
+    std::set<std::pair<int, long>> address{{rdiSpace, rdiOffset}};
     bool returned = false;
+    bool returnBufferEvidence = false;
     for (Instruction* instruction : listing->getInstructions(function.getBody())) {
         if (!instruction) continue;
         bool isReturn = false;
+        bool isCall = false;
         auto pcode = instruction->getPcode();
         for (PcodeOp* op : pcode) {
             if (!op) continue;
             const int opcode = op->getOpcode();
             Varnode* output = op->getOutput();
-            bool inputTainted = false;
-            for (Varnode* v : op->getInputs())
-                if (v && v->isRegister() && tainted.count(v->getOffset())) { inputTainted = true; break; }
-            if (opcode == PcodeOp::COPY || opcode == PcodeOp::CAST || opcode == PcodeOp::SUBPIECE) {
-                if (output && output->isRegister()) {
-                    if (inputTainted) tainted.insert(output->getOffset());
-                    else tainted.erase(output->getOffset());
-                }
-            } else if (output && output->isRegister()) {
-                tainted.erase(output->getOffset());
+            bool inputValue = false;
+            bool inputAddress = false;
+            for (Varnode* v : op->getInputs()) {
+                if (!v) continue;
+                if (returnedValue.count(key(*v))) inputValue = true;
+                if (address.count(key(*v))) inputAddress = true;
+            }
+            // Only the address operand of a load/store is evidence; storing RDI itself into a
+            // stack slot (`mov %rdi,-0x120(%rbp)`) is not a write through the return buffer.
+            if (opcode == PcodeOp::LOAD || opcode == PcodeOp::STORE) {
+                const auto& operands = op->getInputs();
+                if (operands.size() > 1 && operands[1] && address.count(key(*operands[1])))
+                    returnBufferEvidence = true;
+            }
+            if (opcode == PcodeOp::CALL || opcode == PcodeOp::CALLIND || opcode == PcodeOp::CALLOTHER)
+                isCall = true;
+            const bool valueCopy = opcode == PcodeOp::COPY || opcode == PcodeOp::CAST ||
+                opcode == PcodeOp::SUBPIECE;
+            const bool pointerStep = valueCopy || opcode == PcodeOp::INT_ADD || opcode == PcodeOp::INT_SUB ||
+                opcode == PcodeOp::PTRADD || opcode == PcodeOp::PTRSUB;
+            if (output) {
+                if (valueCopy && inputValue) returnedValue.insert(key(*output));
+                else returnedValue.erase(key(*output));
+                if (pointerStep && inputAddress) address.insert(key(*output));
+                else address.erase(key(*output));
             }
             if (opcode == PcodeOp::RETURN) isReturn = true;
         }
-        if (isReturn && tainted.count(raxOffset)) returned = true;
-        if (isReturn) tainted.erase(raxOffset);
+        if (isCall && returnedValue.count({rdiSpace, rdiOffset})) returnBufferEvidence = true;
+        if (isReturn && returnedValue.count({raxSpace, raxOffset})) returned = true;
+        if (isReturn) {
+            returnedValue.erase({raxSpace, raxOffset});
+            address.erase({raxSpace, raxOffset});
+        }
     }
-    return returned;
-}
-
-// Ghidra's Call Convention ID: a function whose signature is non-default and lies in a
+    return returned && returnBufferEvidence;
+}// Ghidra's Call Convention ID: a function whose signature is non-default and lies in a
 // namespace, or that has a parameter of a defined type.
 bool hasNonDefaultSignatureWithinNamespace(const Function& function, const std::vector<std::string>& path) {
     if (function.getSignatureSource() == SignatureSource::UNKNOWN) return false;
@@ -310,14 +336,17 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
             }
             // Ghidra's Call Convention ID: the decompiler finds one parameter more than the
             // function has, and the function is in a namespace that is not directly std.
-            // A hidden sret result buffer in RDI (std::_Function_handler::_M_invoke 08162de0,
-            // static and returning std::string by value) is not `this`; returnsFirstArgument
-            // recognizes that return pointer. The remaining differences from Ghidra's model are:
-            // 9 of the 12 vcs1fe functions have a Ghidra decompile pcode error at a jump target
-            // outside the 1 MB window ("Could not follow disassembly flow into non-existing
-            // memory", e.g. 0812a060 -> 047d63c0 and 08149960 -> 041de830), and 081bf0f0,
-            // 081fa4e0 and vcs1 0be9af50 use RDI as `this` in their machine code while Ghidra's
-            // model lists the parameters unshifted.
+            // A hidden sret result buffer in RDI (std::_Function_handler::_M_invoke 08162de0
+            // and createPortConnectAttribute 08149d10) is not `this`: returnsFirstArgument needs
+            // the RDI value back in RAX and evidence that it is a return buffer (memory operand
+            // through it or a call while it still holds RDI). A method that only returns RDI
+            // (`mov %rax,%rdi; ret`) keeps its `this`. The remaining differences are: 8 of the 10
+            // vcs1fe functions have a Ghidra decompile pcode error at a jump target outside the
+            // 1 MB window ("Could not follow disassembly flow into non-existing memory", e.g.
+            // 0812a060 -> 047d63c0 and 08149960 -> 041de830); 081bf0f0, 081fa4e0 and vcs1 be90590
+            // use RDI as `this` in their machine code while Ghidra's model lists the parameters
+            // unshifted; static sret wrappers 0815c9d0/0815ce60 are __stdcall here while Ghidra's
+            // model still calls them __thiscall.
             // A hidden sret return is not `this` only when the decompiler counted the sret
             // pointer (RDI) among its parameters; for a member returning a class by value the
             // decompiler already puts the sret pointer in the return storage and the extra
