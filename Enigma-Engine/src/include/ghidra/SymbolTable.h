@@ -69,6 +69,8 @@ public:
     Namespace* getGlobalNamespace() const;
     Namespace* getNamespace(const std::string& name, Namespace* parent) const;
     Namespace* createNameSpace(Namespace* parent, const std::string& name, SourceType source);
+    /// Ghidra's NamespaceUtils.convertNamespaceToClass: the namespace's symbol becomes a class.
+    void convertNamespaceToClass(Namespace* ns);
     Namespace* addNamespaceWithId(long id, const std::string& name, Namespace* parent);
     const std::unordered_map<long, std::unique_ptr<Namespace>>& getNamespaces() const { return namespaces_; }
 

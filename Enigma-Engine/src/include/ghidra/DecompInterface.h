@@ -76,6 +76,9 @@ public:
     bool isOpen() const;
 
     std::vector<DecompFunctionSummary> getFunctions() const;
+    /// Only the convention and parameter count are needed: decompile with the paramid action
+    /// group, without printing C or declaring lost arguments (Ghidra's Call Convention ID).
+    void setConventionAnalysis(bool v);
     DecompileResults decompileFunction(const Address& entryPoint, TaskMonitor* monitor);
     DecompileResults decompileFunction(Function* function, TaskMonitor* monitor);
 

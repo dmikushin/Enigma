@@ -254,6 +254,11 @@ Namespace* SymbolTable::createNameSpace(Namespace* parent, const std::string& na
     return raw;
 }
 
+void SymbolTable::convertNamespaceToClass(Namespace* ns) {
+    if (!ns || ns->isGlobal()) return;
+    ns->setClass(true);
+}
+
 Namespace* SymbolTable::addNamespaceWithId(long id, const std::string& name, Namespace* parent) {
     Namespace* actualParent = parent ? parent : globalNamespace_.get();
     auto ns = std::make_unique<Namespace>(name, actualParent, id);

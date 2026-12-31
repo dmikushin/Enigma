@@ -377,6 +377,7 @@ struct DecompInterface::Impl {
     std::exception_ptr openFailure;
     std::set<uint64_t> memberFunctions;
     std::map<uint64_t, std::string> symbolNames;
+    bool conventionOnly = false;
 
     Impl() : program(nullptr), loader(nullptr), archInitialized(false) {}
 
@@ -625,8 +626,9 @@ struct DecompInterface::Impl {
                 arch->allacts.getCurrent()->reset(*fd);
                 arch->allacts.getCurrent()->perform(*fd);
             };
+            if (conventionOnly) arch->allacts.setCurrent("paramid");
             perform();
-            if (program && fd->isProcStarted() && !fd->hasNoCode()) {
+            if (!conventionOnly && program && fd->isProcStarted() && !fd->hasNoCode()) {
                 const PassedArguments before = passedArguments(*fd);
                 auto* database = dynamic_cast<ProgramDB*>(program);
                 bool signatures = false;
@@ -673,6 +675,7 @@ struct DecompInterface::Impl {
         if (proto.hasModel())
             results.conventionName = proto.getModelName();
         results.stackPurgeSize = proto.getExtraPop();
+        if (conventionOnly) return results;
 
         ghidra::AddressSpace* gSpace = program
             ? const_cast<ghidra::AddressSpace*>(
@@ -788,6 +791,10 @@ bool DecompInterface::openProgram(Program* program, bool analyze) {
         manager.analyze(&getDummyMonitor());
     }
     return impl->setup(program);
+}
+
+void DecompInterface::setConventionAnalysis(bool v) {
+    impl->conventionOnly = v;
 }
 
 void DecompInterface::setMemberFunctions(std::set<uint64_t> entryPoints) {

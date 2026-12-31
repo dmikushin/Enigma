@@ -20,6 +20,7 @@
 #include <ghidra/Program.h>
 #include <ghidra/SignatureSource.h>
 #include <ghidra/StructureDataType.h>
+#include <ghidra/SymbolTable.h>
 #include <ghidra/TypeDef.h>
 #include <ghidra/Undefined.h>
 
@@ -31,27 +32,62 @@ namespace ghidra {
 
 namespace {
 
-// The `this` of a function in a class: a pointer to the structure named by its class, as
-// DemangledSignatureAnalyzer makes it.
-DataType* thisPointer(Program* program, const std::string& className) {
+// Ghidra's NamespaceUtils.convertNamespaceToClass plus maybeCreateClassStructure: the class
+// structure is named after the namespace and the `this` parameter is a pointer to it.
+DataType* thisPointer(Program* program, Namespace* scope) {
     auto* dtm = program ? dynamic_cast<DataTypeManagerImpl*>(program->getDataTypeManager()) : nullptr;
-    if (!dtm) return nullptr;
+    if (!dtm || !scope) return nullptr;
+    const std::string& className = scope->getName();
     DataType* structure = dtm->getDataType(CategoryPath::ROOT(), className);
     if (structure && !dynamic_cast<Composite*>(structure) && !dynamic_cast<Enum*>(structure) &&
         !dynamic_cast<TypeDef*>(structure))
         structure = nullptr;  // the class std::string is not the built-in type "string"
-    if (structure) {
-        DataType* pointer = dtm->addDataType(new PointerDataType(structure, 8, dtm));
-        return pointer;
+    if (!structure) {
+        DataType* fresh = new StructureDataType(CategoryPath::ROOT(), className, 0, dtm);
+        DataType* kept = dtm->addDataType(fresh);
+        if (kept != fresh) delete fresh;
+        structure = kept;
     }
-    DataType* fresh = new StructureDataType(CategoryPath::ROOT(), className, 0, dtm);
-    DataType* kept = dtm->addDataType(fresh);
-    if (kept != fresh) delete fresh;
-    if (!kept) return nullptr;
-    DataType* pointer = new PointerDataType(kept, 8, dtm);
+    if (!structure) return nullptr;
+    DataType* pointer = new PointerDataType(structure, 8, dtm);
     DataType* keptPointer = dtm->addDataType(pointer);
     if (keptPointer != pointer) delete pointer;
     return keptPointer;
+}
+
+// Ghidra's Call Convention ID: a function whose signature is non-default and lies in a
+// namespace, or that has a parameter of a defined type.
+bool hasNonDefaultSignatureWithinNamespace(const Function& function, const std::vector<std::string>& path) {
+    if (function.getSignatureSource() == SignatureSource::UNKNOWN) return false;
+    const Namespace* parent = function.getParentNamespace();
+    if (parent) return !parent->isGlobal();
+    return path.size() > 1;
+}
+
+bool hasDefinedParameterTypes(const Function& function) {
+    const auto& parameters = function.getParameters();
+    return std::any_of(parameters.begin(), parameters.end(),
+                       [](const Variable* p) { return p->getDataType() && !Undefined::isUndefined(p->getDataType()); });
+}
+
+// Ghidra's DecompilerCallConventionAnalyzer.isInStdNameSpace: the immediate parent is std and
+// its own parent is global.
+bool isInStdNameSpace(const Function& function, const std::vector<std::string>& path) {
+    const Namespace* parent = function.getParentNamespace();
+    if (parent && !parent->isGlobal()) {
+        const Namespace* above = parent->getParent();
+        return parent->getName() == "std" && (!above || above->isGlobal());
+    }
+    return path.size() == 2 && path[0] == "std";
+}
+
+// The functions the previous analyzer looked at: a mangled name in a non-std namespace states a
+// signature, and so does a name whose signature was refused (a class by value). They still get a
+// convention, as on main; only the `this` decision uses the candidate rule above.
+bool hasSignature(const Function& function, const std::vector<std::string>& path) {
+    if (path.size() > 1) return !(path.size() == 2 && path[0] == "std");
+    if (!path.empty() && function.getSignatureSource() == SignatureSource::UNKNOWN) return true;
+    return hasDefinedParameterTypes(function);
 }
 
 } // namespace
@@ -70,24 +106,16 @@ bool DecompilerCallConventionAnalyzer::canAnalyze(Program* program) const {
            program->getCompilerSpec()->getCallingConventionNames().size() > 1;
 }
 
-// Ghidra's Call Convention ID looks at functions with an unknown convention whose signature is
-// non-default and lies in a namespace, or that have a parameter of a defined type.
-static bool isCandidate(const Function& function, const std::vector<std::string>& path) {
-    if (path.size() > 1) return !(path.size() == 2 && path[0] == "std");
-    if (!path.empty() && function.getSignatureSource() == SignatureSource::UNKNOWN) return true;
-    const auto& parameters = function.getParameters();
-    return std::any_of(parameters.begin(), parameters.end(),
-                       [](const Variable* p) { return p->getDataType() && !Undefined::isUndefined(p->getDataType()); });
-}
-
 bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetView& set, TaskMonitor* monitor, MessageLog& log) {
     if (!canAnalyze(program)) return false;
     FunctionManager* functions = program->getFunctionManager();
     Memory* memory = program->getMemory();
+    SymbolTable* symbols = program->getSymbolTable();
     struct Candidate {
         Function* function;
         std::vector<std::string> path;
         Function::SignatureSources sources;
+        bool candidate;  // Ghidra's findLocations: may take `this`
     };
     std::vector<Candidate> candidates;
     for (FunctionIterator it = functions->getFunctions(set, true); it.hasNext();) {
@@ -97,43 +125,58 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
             function->isInline() || !function->getCallFixup().empty())
             continue;
         const std::vector<std::string> path = functionPath(*function);
-        if (!isCandidate(*function, path)) continue;
+        if (isInStdNameSpace(*function, path)) continue;
+        const bool candidate = hasNonDefaultSignatureWithinNamespace(*function, path) || hasDefinedParameterTypes(*function);
+        if (!candidate && !hasSignature(*function, path)) continue;
         // Ghidra's DecompilerParallelConventionAnalysisCmd leaves the external glue blocks alone.
         MemoryBlock* block = memory ? memory->getBlock(function->getEntryPoint()) : nullptr;
         if (block) {
             const std::string& blockName = block->getName();
             if (blockName == "EXTERNAL" || blockName == ".plt" || blockName == "__stub_helper") continue;
         }
-        candidates.push_back({function, path, function->signatureSources()});
+        candidates.push_back({function, path, function->signatureSources(), candidate});
     }
     // Like Ghidra's Call Convention ID (signatureSource DEFAULT), hide the signature from the
     // decompiler so that it infers the parameters from the code: a member function then has one
     // parameter more than its mangled signature states and its namespace is a class.
-    for (Candidate& candidate : candidates) candidate.function->hideSignatureSources();
+    for (Candidate& candidate : candidates)
+        if (candidate.candidate) candidate.function->hideSignatureSources();
 
-    // With one candidate the decompiler has nothing to find out: it answers with that one.
-    // A function in a namespace still needs the decompiler's own parameter count (Ghidra's
-    // Call Convention ID): that is what tells a member function from a free one.
     PrototypeModel* only = program->getCompilerSpec()->getEvaluatedCallingConvention();
     bool needDecompiler = !only;
     for (const Candidate& candidate : candidates) {
-        if (candidate.path.size() > 1 && candidate.path[candidate.path.size() - 2] != "std") needDecompiler = true;
+        if (!candidate.candidate) { if (!only) needDecompiler = true; continue; }
+        // Ghidra's Call Convention ID decompiles an eligible function; a function outside a
+        // namespace cannot take `this`, so with one convention its result is already known.
+        if (!only || candidate.path.size() > 1) needDecompiler = true;
     }
     DecompInterface decompiler;
+    decompiler.setConventionAnalysis(true);
     bool opened = !needDecompiler || decompiler.openProgram(program, false);
     if (!opened) log.append(getName() + ": the decompiler cannot open the program");
+    // The decompiler built its prototypes while the signatures were hidden. Put the program's
+    // sources back before decompiling: declareLostArguments() reads them on the callees.
+    for (Candidate& candidate : candidates)
+        if (candidate.candidate) candidate.function->setSignatureSources(candidate.sources);
     if (opened) {
         for (Candidate& candidate : candidates) {
             if (monitor && monitor->isCancelled()) break;
             Function* function = candidate.function;
-            // Ghidra's Call Convention ID leaves a function directly in std alone.
-            const bool standard =
-                candidate.path.size() > 1 && candidate.path[candidate.path.size() - 2] == "std";
-            if (standard) continue;
-            const bool scoped = candidate.path.size() > 1;
             PrototypeModel* convention = nullptr;
             int inferred = -1;
-            if (scoped || !only) {
+            const bool scoped = candidate.path.size() > 1;
+            const Namespace* parent = function->getParentNamespace();
+            const bool inNamespace = parent ? !parent->isGlobal() : scoped;
+            const bool parentIsClassLike = parent ? parent->getName() != "std" : true;
+            if (!candidate.candidate) {
+                if (only) {
+                    convention = only;
+                } else {
+                    const DecompileResults results = decompiler.decompileFunction(function, monitor);
+                    if (!results.decompiled) continue;
+                    convention = functions->getCallingConvention(results.conventionName);
+                }
+            } else if (!only || scoped) {
                 const DecompileResults results = decompiler.decompileFunction(function, monitor);
                 if (!results.decompiled) continue;
                 convention = functions->getCallingConvention(results.conventionName);
@@ -144,12 +187,26 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
             // Ghidra's Call Convention ID: the decompiler finds one parameter more than the
             // function has, and the function is in a namespace that is not directly std.
             PrototypeModel* memberModel = nullptr;
-            if (inferred >= 0 && scoped && inferred == static_cast<int>(function->getParameters().size()) + 1)
+            if (inferred >= 0 && inNamespace && parentIsClassLike &&
+                inferred == static_cast<int>(function->getParameters().size()) + 1)
                 memberModel = functions->getCallingConvention("__thiscall");
             if (memberModel) {
-                if (DataType* type = thisPointer(program, candidate.path[candidate.path.size() - 2]))
-                    function->insertParameter(0, new ParameterImpl("this", type, program));
+                if (parent && !parent->isGlobal()) {
+                    if (symbols) symbols->convertNamespaceToClass(const_cast<Namespace*>(parent));
+                    if (DataType* type = thisPointer(program, const_cast<Namespace*>(parent)))
+                        function->insertParameter(0, new ParameterImpl("this", type, program));
+                }
                 function->setCallingConvention(memberModel);
+                // Ghidra's updateCallingConvention turns an unset source into ANALYSIS when it
+                // sets the convention; the other fields keep the sources they had.
+                SignatureSource highest = SignatureSource::UNKNOWN;
+                for (SignatureSource v : {candidate.sources.signature, candidate.sources.returnType,
+                                          candidate.sources.callingConvention, candidate.sources.parameter,
+                                          candidate.sources.noReturn})
+                    if (static_cast<uint8_t>(v) > static_cast<uint8_t>(highest)) highest = v;
+                if (highest == SignatureSource::UNKNOWN)
+                    candidate.sources = Function::SignatureSources{SignatureSource::ANALYSIS, SignatureSource::ANALYSIS,
+                        SignatureSource::ANALYSIS, SignatureSource::ANALYSIS, SignatureSource::ANALYSIS};
             } else if (convention) {
                 function->setCallingConvention(convention);
             }

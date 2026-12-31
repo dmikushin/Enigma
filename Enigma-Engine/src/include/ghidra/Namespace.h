@@ -42,6 +42,10 @@ public:
     void setUniqueID(UniversalID uid) { uniqueID_ = uid; }
 
     bool isGlobal() const;
+    /// A namespace that holds a class (Ghidra's SymbolType.CLASS), as the demangler or the call
+    /// convention analyzer converts it.
+    bool isClass() const { return isClass_; }
+    void setClass(bool v) { isClass_ = v; }
     std::string getPathName() const;
 
     bool operator==(const Namespace& other) const;
@@ -52,6 +56,7 @@ private:
     Namespace* parent_ = nullptr;
     long id_ = -1;
     UniversalID uniqueID_;
+    bool isClass_ = false;
 };
 
 } // namespace ghidra
