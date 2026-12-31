@@ -11,6 +11,9 @@ and tools/facts/TypeDump.java.
 The checks are the type groups the analyzer resolves:
     known-size_t        a function whose Ghidra return type is size_t returns size_t, and the
                         program's size_t type has Ghidra's length
+    known-void-pointer  a function whose Ghidra return type is void *, or that takes a void *
+                        parameter, has that type in Enigma, and the program's void * type has
+                        Ghidra's length
 With no CHECK all checks run.
 """
 import json
@@ -75,11 +78,36 @@ def check_known_size_t(d, wrong):
         wrong.append("no Ghidra function returns size_t (vacuous check)")
 
 
+def check_known_void_pointer(d, wrong):
+    check_type_by_name(d["gtypes"], d["etypes"], "void *", wrong)
+    matched = 0
+    for entry, gf in sorted(d["g"].items()):
+        gparams = gf.get("params") or []
+        void_params = [i for i, t in enumerate(gparams) if t == "void *"]
+        void_ret = gf.get("ret") == "void *"
+        if not void_ret and not void_params:
+            continue
+        matched += 1
+        ef = d["e"].get(entry)
+        if ef is None:
+            wrong.append(f"{entry} ({gf['name']}): no function record in Enigma")
+            continue
+        if void_ret and ef.get("ret") != "void *":
+            wrong.append(f"{entry} ({gf['name']}): ret Ghidra {gf['ret']!r}, Enigma {ef.get('ret')!r}")
+        eparams = ef.get("params") or []
+        for i in void_params:
+            got = eparams[i] if i < len(eparams) else None
+            if got != "void *":
+                wrong.append(f"{entry} ({gf['name']}): param[{i}] Ghidra 'void *', Enigma {got!r}")
+    if matched == 0:
+        wrong.append("no Ghidra function uses void * (vacuous check)")
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     tool, work = sys.argv[1], sys.argv[2]
-    checks = sys.argv[3:] or ["known-size_t"]
+    checks = sys.argv[3:] or ["known-size_t", "known-void-pointer"]
     for check in checks:
         if globals().get("check_" + check.replace("-", "_")) is None:
             sys.exit(f"no check '{check}'")

@@ -6,6 +6,8 @@
 #include <ghidra/DataTypeManager.h>
 #include <ghidra/DataOrganization.h>
 #include <ghidra/TypedefDataType.h>
+#include <ghidra/Pointer.h>
+#include <ghidra/PointerDataType.h>
 #include <ghidra/ParameterDefinitionImpl.h>
 #include <ghidra/ParameterImpl.h>
 #include <ghidra/VariableStorage.h>
@@ -564,6 +566,30 @@ DataType* ApplyKnownSignatureAnalyzer::resolveType(DataTypeManager* dtm, const s
         }
         if (!base) return nullptr;
         auto* created = new TypedefDataType(CategoryPath("/"), "size_t", base, dtm);
+        DataType* held = dtm->addDataType(created, nullptr);
+        if (held != created) delete created;
+        return held;
+    }
+
+    if (name == "void *") {
+        // Ghidra's void * is a pointer to the program's void with the data organization's
+        // pointer length (/void *, 8 bytes on x86-64). Apply Data Archives builds that type
+        // (as /void *<bits>) for generic_clib_64's "void *" types before this analyzer runs;
+        // reuse the program's pointer to void, and build one at that length when it has none.
+        DataType* voidType = dtm->getDataType(CategoryPath("/"), "void");
+        if (!voidType) return nullptr;
+        DataOrganization* org = dtm->getDataOrganization();
+        const int pointerSize = org ? org->getPointerSize() : 8;
+        for (DataType* t : dtm->getDataTypes()) {
+            if (!t || t->getLength() != pointerSize) continue;
+            auto* p = dynamic_cast<Pointer*>(t);
+            if (!p) continue;
+            DataType* target = p->getDataType();
+            if (target == voidType ||
+                (target && target->getName() == "void" && target->getLength() == 0))
+                return t;
+        }
+        auto* created = new PointerDataType(voidType, pointerSize, dtm);
         DataType* held = dtm->addDataType(created, nullptr);
         if (held != created) delete created;
         return held;
