@@ -923,7 +923,7 @@ void AnalysisBridge::unlockDefaultNames(ghidra_decompiler::FuncProto& prototype)
         if (prototype.getParam(i)->getName().compare(0, 6, "param_") == 0) prototype.getParam(i)->setNameLock(false);
 }
 
-void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members) {
+void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members, bool readOnly) {
     if (!program_ || !arch_) return;
     FunctionManager* fm = program_->getFunctionManager();
     ghidra_decompiler::Scope* globalScope = getGlobalScope();
@@ -943,7 +943,7 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
             if (fd->getFuncProto().isInputLocked()) continue;
             // Ghidra's client sends the parameters up to one whose storage is unknown, a class by
             // value, and locks none of them. prototypeOf() adds the `this` of listed members.
-            if (func->getParameters().empty() && !func->getReturnType() &&
+            if (!readOnly && func->getParameters().empty() && !func->getReturnType() &&
                 DemangledSignatureAnalyzer::apply(program_, func, false, DemangledSignatureAnalyzer::ByValue::Stop)) {
                 ghidra_decompiler::PrototypePieces known;
                 bool returns = false;
@@ -957,6 +957,18 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members)
                 while (!func->getParameters().empty()) func->removeVariable(func->getParameters().front());
                 func->setSignatureSource(SignatureSource::UNKNOWN);
                 func->setReturnType(nullptr);
+            } else if (!func->getParameters().empty() || func->getReturnType()) {
+                // Ghidra's FunctionPrototype.grabFromFunction for a DEFAULT source: the
+                // parameters and return are sent, but their types are not locked, so the
+                // decompiler may recover the prototype itself (LocalSymbolMap.grabFromFunction).
+                ghidra_decompiler::PrototypePieces known;
+                bool returns = false;
+                if (prototypeOf(func, members, known, returns)) {
+                    fd->getFuncProto().setPieces(known);
+                    fd->getFuncProto().setInputLock(false);
+                    if (!returns) fd->getFuncProto().setOutputLock(false);
+                    unlockDefaultNames(fd->getFuncProto());
+                }
             }
             setConvention(*fd, functionPath(*func));
             continue;

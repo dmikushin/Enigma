@@ -66,7 +66,7 @@ public:
     /// Lock the prototypes that debug information or the user declared. A function whose
     /// entry point is in `members` gets __thiscall and a leading `this`, unless its
     /// parameters already begin with one.
-    void bridgeFunctionSignatures(const std::set<uint64_t>& members = {});
+    void bridgeFunctionSignatures(const std::set<uint64_t>& members = {}, bool readOnly = false);
 
     /// The decompiler's prototype for the parameters of `function`; false if a type is unknown.
     /// `returnKnown` tells whether the return type is stated or stays to be inferred.

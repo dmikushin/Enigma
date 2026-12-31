@@ -517,7 +517,7 @@ struct DecompInterface::Impl {
                 bridge.bridgeImports();
                 bridge.bridgeFlowOverrides();
                 bridge.bridgeTypes();
-                bridge.bridgeFunctionSignatures(memberFunctions);
+                bridge.bridgeFunctionSignatures(memberFunctions, conventionOnly);
                 bridge.bridgeImportSignatures();
                 bridge.bridgeNoReturnFlags();
                 bridge.bridgeReadOnlyRanges();  // first: a symbol takes the property when it is added
