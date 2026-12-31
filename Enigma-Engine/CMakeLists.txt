@@ -881,14 +881,21 @@ set_tests_properties(
 set(_enigma_pe_reject FALSE)
 set(_enigma_pe_register_path "${ENIGMA_TEST_PE}")
 if(NOT WIN32)
-    # Locate test once and call it by absolute path; without it special files
-    # cannot be distinguished from regular files.
+    # Locate test once and call it by absolute path; without a usable one
+    # special files cannot be distinguished from regular files.
     find_program(ENIGMA_TEST_FILE_TOOL NAMES test)
-    if(NOT ENIGMA_TEST_FILE_TOOL OR NOT EXISTS "${ENIGMA_TEST_FILE_TOOL}")
+    set(_enigma_test_tool_usable FALSE)
+    if(ENIGMA_TEST_FILE_TOOL AND EXISTS "${ENIGMA_TEST_FILE_TOOL}"
+       AND NOT IS_DIRECTORY "${ENIGMA_TEST_FILE_TOOL}")
+        execute_process(COMMAND "${ENIGMA_TEST_FILE_TOOL}" -f "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
+                        RESULT_VARIABLE _enigma_test_probe
+                        OUTPUT_QUIET ERROR_QUIET)
+        if(_enigma_test_probe STREQUAL "0" OR _enigma_test_probe STREQUAL "1")
+            set(_enigma_test_tool_usable TRUE)
+        endif()
+    endif()
+    if(NOT _enigma_test_tool_usable)
         message(STATUS "test command not found: special files cannot be excluded from ENIGMA_TEST_PE classification")
-        set(_enigma_test_tool_warned TRUE)
-    else()
-        set(_enigma_test_tool_warned FALSE)
     endif()
     # Resolve relative paths against the build directory, where ctest runs the
     # self-loading tests, and never open the path: test -f only stats it.
@@ -905,11 +912,7 @@ if(NOT WIN32)
             set(${result} FALSE PARENT_SCOPE)
             return()
         endif()
-        if(NOT ENIGMA_TEST_FILE_TOOL OR NOT EXISTS "${ENIGMA_TEST_FILE_TOOL}")
-            if(NOT _enigma_test_tool_warned)
-                message(STATUS "test command not found: special files cannot be excluded from ENIGMA_TEST_PE classification")
-                set(_enigma_test_tool_warned TRUE PARENT_SCOPE)
-            endif()
+        if(NOT _enigma_test_tool_usable)
             set(${result} TRUE PARENT_SCOPE)
             return()
         endif()
