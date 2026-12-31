@@ -1,4 +1,12 @@
 #include <ghidra/ApplyDataArchiveAnalyzer.h>
+#include <ghidra/ClibArchive.h>
+#include <ghidra/DataType.h>
+#include <ghidra/Function.h>
+#include <ghidra/FunctionIterator.h>
+#include <ghidra/FunctionManager.h>
+#include <ghidra/FunctionSignatureImpl.h>
+#include <ghidra/ParameterImpl.h>
+#include <ghidra/ParameterDefinitionImpl.h>
 #include <ghidra/Program.h>
 #include <ghidra/Language.h>
 #include <ghidra/Memory.h>
@@ -11,12 +19,20 @@
 #include <ghidra/StructureDataType.h>
 #include <ghidra/PointerDataType.h>
 #include <ghidra/CategoryPath.h>
+#include <ghidra/CompilerSpec.h>
 #include <ghidra/MessageLog.h>
+#include <ghidra/PrototypeModel.h>
+#include <ghidra/SignatureSource.h>
+#include <ghidra/SourceType.h>
 #include <ghidra/TaskMonitor.h>
+#include <ghidra/VariableStorage.h>
 #include <ghidra/AddressSetView.h>
 #include <ghidra/Options.h>
 #include <ghidra/Msg.h>
 
+#include <algorithm>
+#include <cctype>
+#include <unordered_map>
 #include <vector>
 #include <string>
 #include <cstdint>
@@ -133,7 +149,9 @@ ApplyDataArchiveAnalyzer::ApplyDataArchiveAnalyzer()
     : AbstractAnalyzer("Apply Data Archives",
                        "Applies known data type archives to the program.",
                        AnalyzerType::BYTE_ANALYZER) {
-    setPriority(AnalysisPriority::DATA_TYPE_PROPOGATION.before());
+    // Before the demanglers (AbstractDemanglerAnalyzer's priority): Ghidra applies the
+    // archive before Demangler GNU and matches the symbol names as the file states them.
+    setPriority(AnalysisPriority::DATA_TYPE_PROPOGATION.before().before().before().before().before());
     setDefaultEnablement(true);
     setSupportsOneTimeAnalysis(true);
 }
@@ -223,6 +241,139 @@ static void populateArchive(DataTypeArchiveImpl* archive, const TypeDefSpec* spe
         dtm->addDataType(td);
     }
 }
+
+// The archives' function definitions this analyzer applies are the prototype names of
+// generic_clib_64.gdt. Ghidra's ApplyFunctionDataTypesCmd looks them up in a map of symbol
+// names, keyed by the trailing identifier part of the symbol's name, with one leading '_'
+// allowed (and a "thunk" prefix for thunk symbols). Only the functions that are imports
+// (the external function, its EXTERNAL-block function and its PLT stub) take the prototype
+// here: a program's own code function, matched by a name that happens to equal a C library
+// name, is left to the signature analyzers.
+namespace {
+
+std::string identifierTail(const std::string& name) {
+    int i = static_cast<int>(name.size()) - 1;
+    while (i >= 0) {
+        const unsigned char c = static_cast<unsigned char>(name[static_cast<size_t>(i)]);
+        if (!std::isalnum(c) && c != '_' && c != '$') break;
+        --i;
+    }
+    return name.substr(static_cast<size_t>(i + 1));
+}
+
+// True for the records of an imported function: the external function itself, the function
+// in the EXTERNAL block and the PLT stub all thunk (through each other) to an external.
+bool isImportRecord(const Function* function) {
+    const Function* current = function;
+    for (int i = 0; i < 16 && current; ++i) {
+        if (current->isExternal()) return true;
+        if (!current->isThunk()) return false;
+        current = current->getThunkedFunction();
+    }
+    return false;
+}
+
+void applyClibPrototypes(Program* program, int pointerSize, TaskMonitor* monitor, MessageLog& log) {
+    FunctionManager* functions = program ? program->getFunctionManager() : nullptr;
+    DataTypeManager* dtm = program ? program->getDataTypeManager() : nullptr;
+    if (!functions || !dtm) return;
+    const ClibArchive& archive = ClibArchive::instance();
+
+    std::unordered_map<std::string, std::vector<Function*>> byName;
+    for (FunctionIterator it = functions->getFunctions(true); it.hasNext();) {
+        Function* function = it.next();
+        if (function) byName[identifierTail(function->getName())].push_back(function);
+    }
+
+    std::vector<std::string> names;
+    names.reserve(archive.prototypes().size());
+    for (const auto& entry : archive.prototypes()) names.push_back(entry.first);
+    std::sort(names.begin(), names.end());
+
+    int applied = 0;
+    const auto applyTo = [&](const std::string& key, const ClibArchive::Prototype& prototype) {
+        const auto found = byName.find(key);
+        if (found == byName.end()) return;
+        for (Function* function : found->second) {
+            if (!function || !isImportRecord(function)) continue;
+            if (isDeclaredSignature(function->getSignatureSource())) continue;
+            std::vector<DataType*> types;
+            types.reserve(prototype.parameters.size());
+            bool resolved = true;
+            for (const auto& parameter : prototype.parameters) {
+                DataType* type = archive.dataType(dtm, parameter.first, pointerSize, true);
+                if (!type) { resolved = false; break; }
+                types.push_back(type);
+            }
+            if (!resolved) continue;
+            DataType* returned = archive.dataType(dtm, prototype.returnType, pointerSize, false);
+            if (!returned) continue;
+            std::vector<std::string> names;
+            names.reserve(types.size());
+            for (size_t i = 0; i < types.size(); ++i) {
+                const std::string& given = prototype.parameters[i].second;
+                names.push_back(given.empty() ? "param_" + std::to_string(i + 1) : given);
+            }
+            while (!function->getParameters().empty())
+                function->removeVariable(function->getParameters().front());
+            // The storage of the parameters by the program's default convention, as Ghidra
+            // computes the variable storage of a function that has none of its own
+            // (Function.updateFunction with DYNAMIC_STORAGE_FORMAL_PARAMS).
+            std::vector<VariableStorage> storages;
+            if (CompilerSpec* spec = program->getCompilerSpec()) {
+                if (PrototypeModel* convention = spec->getDefaultCallingConvention()) {
+                    std::vector<DataType*> storageTypes;
+                    storageTypes.reserve(types.size() + 1);
+                    storageTypes.push_back(returned);
+                    storageTypes.insert(storageTypes.end(), types.begin(), types.end());
+                    try {
+                        storages = convention->getStorageLocations(program, storageTypes, true);
+                    } catch (...) {
+                        storages.clear();
+                    }
+                }
+            }
+            for (size_t i = 0; i < types.size(); ++i) {
+                if (storages.size() == types.size() + 1)
+                    function->addParameter(new ParameterImpl(names[i], static_cast<int>(i), types[i],
+                                                             storages[i + 1], program, SourceType::IMPORTED),
+                                           SignatureSource::IMPORTED);
+                else
+                    function->addParameter(new ParameterImpl(names[i], types[i], program), SignatureSource::IMPORTED);
+            }
+            function->setReturnType(returned, SignatureSource::IMPORTED);
+            // The prototype replaces the table's known signatures, which run after the
+            // byte analyzers: a signature object keeps them from replacing this one again,
+            // and carries varargs, which the function record itself does not state.
+            auto* signature = new FunctionSignatureImpl(function->getName());
+            signature->setReturnType(returned);
+            for (size_t i = 0; i < types.size(); ++i)
+                signature->addArgument(new ParameterDefinitionImpl(names[i], types[i], "", static_cast<int>(i)));
+            signature->setHasVarArgs(prototype.variadic);
+            function->setSignature(signature, SignatureSource::IMPORTED);
+            ++applied;
+        }
+    };
+    const auto lookup = [&](const std::string& key, const ClibArchive::Prototype& prototype) {
+        // Ghidra's lookupSymbol: the name itself, else with one leading '_'; the same with
+        // a "thunk" prefix is a second call.
+        if (byName.count(key)) applyTo(key, prototype);
+        else if (byName.count("_" + key)) applyTo("_" + key, prototype);
+    };
+
+    for (const std::string& name : names) {
+        if (monitor && monitor->isCancelled()) break;
+        if (archive.ambiguous(name)) continue;
+        const ClibArchive::Prototype* prototype = archive.prototype(name);
+        if (!prototype) continue;
+        lookup(name, *prototype);
+        lookup("thunk" + name, *prototype);
+    }
+    Msg::info("Apply Data Archives", "Applied " + std::to_string(applied) +
+              " C library prototypes to imported functions");
+}
+
+} // namespace
 
 bool ApplyDataArchiveAnalyzer::added(Program* program, const AddressSetView& set,
                                       TaskMonitor* monitor, MessageLog& log) {
@@ -326,6 +477,14 @@ bool ApplyDataArchiveAnalyzer::added(Program* program, const AddressSetView& set
                 name == "short" || name == "ushort" || name == "int" || name == "uint" ||
                 name == "long" || name == "ulong" || name == "longlong" || name == "ulonglong" ||
                 name == "float" || name == "double" || name == "string") continue;
+            // A 64-bit ELF gets its types from the generic_clib_64 archive itself; the old
+            // partial table would add 32-bit-sized copies beside them (size_t:4 vs :8,
+            // wchar_t:2 vs :4, FILE:8 vs :216, ...). Resolve the name through the archive
+            // so the program has the archive's single type of that name.
+            if (ptrSize == 8 && ClibArchive::instance().type(name)) {
+                if (ClibArchive::instance().dataType(progDTM, name, ptrSize, false)) ++totalTypesAdded;
+                continue;
+            }
 
             CategoryPath catPath = dt->getCategoryPath();
             if (progDTM->getDataType(catPath, name)) continue;
@@ -338,6 +497,13 @@ bool ApplyDataArchiveAnalyzer::added(Program* program, const AddressSetView& set
         }
         Msg::info(getName(), "Applied " + std::to_string(totalTypesAdded) +
                   " GCC data types to program");
+    }
+
+    // Ghidra's Apply Data Archives takes generic_clib_64 as the archive of a 64-bit ELF
+    // (DataTypeArchiveUtility.getArchiveList) and applies its function definitions.
+    if (isELF && ptrSize == 8) {
+        if (monitor) monitor->setMessage(getName() + ": Applying C library prototypes...");
+        applyClibPrototypes(program, ptrSize, monitor, log);
     }
 
     if (isMacho) {

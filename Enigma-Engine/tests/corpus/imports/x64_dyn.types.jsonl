@@ -1,0 +1,52 @@
+{"k":"typ","path":"/ELF/Elf64_Dyn","name":"Elf64_Dyn","length":16}
+{"k":"typ","path":"/ELF/Elf64_DynTag","name":"Elf64_DynTag","length":8}
+{"k":"typ","path":"/ELF/Elf64_Dyn[13]","name":"Elf64_Dyn[13]","length":208}
+{"k":"typ","path":"/ELF/Elf64_Ehdr","name":"Elf64_Ehdr","length":64}
+{"k":"typ","path":"/ELF/Elf64_Phdr","name":"Elf64_Phdr","length":56}
+{"k":"typ","path":"/ELF/Elf64_Phdr[8]","name":"Elf64_Phdr[8]","length":448}
+{"k":"typ","path":"/ELF/Elf64_Rela","name":"Elf64_Rela","length":24}
+{"k":"typ","path":"/ELF/Elf64_Rela[10]","name":"Elf64_Rela[10]","length":240}
+{"k":"typ","path":"/ELF/Elf64_Rela[1]","name":"Elf64_Rela[1]","length":24}
+{"k":"typ","path":"/ELF/Elf64_Shdr","name":"Elf64_Shdr","length":64}
+{"k":"typ","path":"/ELF/Elf64_Shdr[16]","name":"Elf64_Shdr[16]","length":1024}
+{"k":"typ","path":"/ELF/Elf64_Sym","name":"Elf64_Sym","length":24}
+{"k":"typ","path":"/ELF/Elf64_Sym[13]","name":"Elf64_Sym[13]","length":312}
+{"k":"typ","path":"/ELF/Elf64_Sym[15]","name":"Elf64_Sym[15]","length":360}
+{"k":"typ","path":"/ELF/Elf_ProgramHeaderType","name":"Elf_ProgramHeaderType","length":4}
+{"k":"typ","path":"/ELF/Elf_SectionHeaderType","name":"Elf_SectionHeaderType","length":4}
+{"k":"typ","path":"/byte","name":"byte","length":1}
+{"k":"typ","path":"/byte[7]","name":"byte[7]","length":7}
+{"k":"typ","path":"/char","name":"char","length":1}
+{"k":"typ","path":"/char *","name":"char *","length":8}
+{"k":"typ","path":"/char[1]","name":"char[1]","length":1}
+{"k":"typ","path":"/char[20]","name":"char[20]","length":20}
+{"k":"typ","path":"/dword","name":"dword","length":4}
+{"k":"typ","path":"/dword[1]","name":"dword[1]","length":4}
+{"k":"typ","path":"/dword[2]","name":"dword[2]","length":8}
+{"k":"typ","path":"/int","name":"int","length":4}
+{"k":"typ","path":"/libio.h/_IO_lock_t","name":"_IO_lock_t","length":0}
+{"k":"typ","path":"/libio.h/_IO_lock_t *","name":"_IO_lock_t *","length":8}
+{"k":"typ","path":"/libio.h/_IO_marker","name":"_IO_marker","length":24}
+{"k":"typ","path":"/libio.h/_IO_marker *","name":"_IO_marker *","length":8}
+{"k":"typ","path":"/long","name":"long","length":8}
+{"k":"typ","path":"/pointer","name":"pointer","length":8}
+{"k":"typ","path":"/ptrace.h/__ptrace_request","name":"__ptrace_request","length":4}
+{"k":"typ","path":"/qword","name":"qword","length":8}
+{"k":"typ","path":"/qword[1]","name":"qword[1]","length":8}
+{"k":"typ","path":"/stddef.h/size_t","name":"size_t","length":8}
+{"k":"typ","path":"/stdio.h/FILE","name":"FILE","length":216}
+{"k":"typ","path":"/stdio.h/FILE *","name":"FILE *","length":8}
+{"k":"typ","path":"/stdio.h/_IO_FILE","name":"_IO_FILE","length":216}
+{"k":"typ","path":"/stdio.h/_IO_FILE *","name":"_IO_FILE *","length":8}
+{"k":"typ","path":"/string","name":"string","length":-1}
+{"k":"typ","path":"/string-utf8","name":"string-utf8","length":-1}
+{"k":"typ","path":"/types.h/__off64_t","name":"__off64_t","length":8}
+{"k":"typ","path":"/types.h/__off_t","name":"__off_t","length":8}
+{"k":"typ","path":"/types.h/__ssize_t","name":"__ssize_t","length":8}
+{"k":"typ","path":"/types.h/ssize_t","name":"ssize_t","length":8}
+{"k":"typ","path":"/ulong","name":"ulong","length":8}
+{"k":"typ","path":"/undefined *","name":"undefined *","length":8}
+{"k":"typ","path":"/ushort","name":"ushort","length":2}
+{"k":"typ","path":"/void","name":"void","length":0}
+{"k":"typ","path":"/void *","name":"void *","length":8}
+{"k":"typ","path":"/word","name":"word","length":2}

@@ -10,6 +10,22 @@ FIELDS = ("min", "max", "size", "ranges", "name", "nparams", "params", "storage"
           "noreturn", "thunk", "thunked", "inline", "custom", "library", "fixup")
 ADDRESSES = ("entry", "min", "max", "thunked", "at", "from", "to", "fn", "start", "end")
 
+# Enigma's SignatureSource vocabulary -> Ghidra's SourceType taxonomy (SCHEMA.md). Enigma has
+# finer names for the same sources: unknown is Ghidra's DEFAULT, the demangled signature's
+# import_heuristic is ANALYSIS, the library table and debug information are IMPORTED (Ghidra's
+# DWARF analyzer writes IMPORTED; see the 14 dwarf records of the 10-ELF dumps), and user is
+# USER_DEFINED.
+SRC_TO_GHIDRA = {
+    "unknown": "DEFAULT",
+    "import_heuristic": "ANALYSIS",
+    "known_library": "IMPORTED",
+    "dwarf": "IMPORTED",
+    "pdb": "IMPORTED",
+    "IMPORTED": "IMPORTED",
+    "user": "USER_DEFINED",
+    "analysis": "ANALYSIS",
+}
+
 def rebase(value, base):
     try: return f"{int(value, 16) - base:x}"
     except (ValueError, TypeError): return value
@@ -18,10 +34,11 @@ def load(path, side_base=None):
     d = {"meta": None, "blk": [], "fn": {}, "ref": collections.defaultdict(set), "sw": collections.defaultdict(dict),
          "str": collections.defaultdict(set), "sdata": {}}
     base = 0
+    side = None
     for line in open(path):
         r = json.loads(line); k = r.pop("k")
         if k == "meta":
-            d["meta"] = r; base = side_base if side_base is not None else 0
+            d["meta"] = r; side = r.get("side"); base = side_base if side_base is not None else 0
             continue
         if base:
             for a in ADDRESSES:
@@ -31,6 +48,8 @@ def load(path, side_base=None):
             if r.get("default"): r["default"] = rebase(r["default"], base)
         if k == "blk": d["blk"].append(r)
         elif k == "fn":
+            if side == "enigma" and isinstance(r.get("src"), str):
+                r["src"] = SRC_TO_GHIDRA.get(r["src"], r["src"])
             e = r["entry"]
             while e in d["fn"]: e += "'"
             d["fn"][e] = r

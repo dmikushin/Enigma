@@ -11,7 +11,8 @@ enum class SignatureSource : uint8_t {
     PDB               = 3,
     DWARF             = 4,
     USER              = 5,
-    ANALYSIS          = 6
+    ANALYSIS          = 6,
+    IMPORTED          = 7
 };
 
 inline const char* signatureSourceName(SignatureSource s) {
@@ -23,6 +24,7 @@ inline const char* signatureSourceName(SignatureSource s) {
         case SignatureSource::DWARF:              return "dwarf";
         case SignatureSource::USER:               return "user";
         case SignatureSource::ANALYSIS:           return "analysis";
+        case SignatureSource::IMPORTED:           return "IMPORTED";
         default:                                  return "invalid";
     }
 }
@@ -37,12 +39,32 @@ inline const char* ghidraSourceTypeName(SignatureSource s) {
         case SignatureSource::DWARF:              return "IMPORTED";
         case SignatureSource::USER:               return "USER_DEFINED";
         case SignatureSource::ANALYSIS:           return "ANALYSIS";
+        case SignatureSource::IMPORTED:           return "IMPORTED";
         default:                                  return "DEFAULT";
     }
 }
 
+/// Precedence of the sources in Ghidra's SourceType order for the same kinds: the demangled
+/// signature's IMPORT_HEURISTIC and the general ANALYSIS sit below the library tables
+/// (KNOWN_LIBRARY and the archive's IMPORTED); the declared sources PDB, DWARF and USER sit
+/// above them (Ghidra: DEFAULT < ANALYSIS < IMPORTED < USER_DEFINED). The enum values
+/// themselves are the persisted ones and stay unchanged.
+inline int signatureSourceRank(SignatureSource s) {
+    switch (s) {
+        case SignatureSource::UNKNOWN:           return 0;
+        case SignatureSource::IMPORT_HEURISTIC:  return 1;
+        case SignatureSource::ANALYSIS:          return 2;
+        case SignatureSource::KNOWN_LIBRARY:     return 3;
+        case SignatureSource::IMPORTED:          return 4;
+        case SignatureSource::PDB:               return 5;
+        case SignatureSource::DWARF:             return 6;
+        case SignatureSource::USER:              return 7;
+    }
+    return -1;
+}
+
 inline bool signatureSourceOutranks(SignatureSource candidate, SignatureSource existing) {
-    return static_cast<uint8_t>(candidate) > static_cast<uint8_t>(existing);
+    return signatureSourceRank(candidate) > signatureSourceRank(existing);
 }
 
 /// Somebody has declared it: debug information or the user. Names and tables of library functions only suggest one.

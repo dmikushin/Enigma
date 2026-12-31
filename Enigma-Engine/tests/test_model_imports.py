@@ -11,10 +11,17 @@ The checks are the record kinds:
     external-block      the function in the memory block EXTERNAL: body, thunked, library, name, flags
     plt-stub            the PLT stub function: thunked to the block function (or the external function
                         when the undefined symbol has the PLT entry as its value), library, name, flags
-With no CHECK all three run.
+    prototype-<field>   the library prototype of an imported record whose Ghidra signature source is
+                        IMPORTED, for field in params (parameter count and types), return, varargs,
+                        source, storage
+    type-set            the program's data types against Ghidra's TypeDump.java dump: one type per
+                        name, and Ghidra's length for every name both sides have
+With no CHECK all checks run.
 """
+import collections
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -28,6 +35,25 @@ FIXTURES = [
     (os.path.join(CORPUS, "loader", "thunk.elf"), os.path.join(IMPORTS, "thunk.ghidra.jsonl"), 0),
     (os.path.join(IMPORTS, "mangled.elf"), os.path.join(IMPORTS, "mangled.ghidra.jsonl"), 0x100000),
 ]
+
+# The wchar_t reproducers: wchar.so has a C++ demangled function using wchar_t *, so the
+# Demangled Signatures analyzer makes a root StructureDataType("wchar_t") before Apply Data
+# Archives; wchar_c.so has no such function. The archive's wchar_t is a 4-byte built-in; only
+# the prototype checks apply (these two shared objects also have unresolved externals that
+# Ghidra creates and Enigma does not, which the record-kind checks would report).
+WCHAR_FIXTURES = [
+    (os.path.join(IMPORTS, "wchar.so"), os.path.join(IMPORTS, "wchar.ghidra.jsonl"), 0x100000),
+    (os.path.join(IMPORTS, "wchar_c.so"), os.path.join(IMPORTS, "wchar_c.ghidra.jsonl"), 0x100000),
+]
+
+# Ghidra TypeDump.java dumps of the fixtures' data types
+TYPES = {
+    "x64_dyn.elf": "x64_dyn.types.jsonl",
+    "thunk.elf": "thunk.types.jsonl",
+    "mangled.elf": "mangled.types.jsonl",
+    "wchar.so": "wchar.types.jsonl",
+    "wchar_c.so": "wchar_c.types.jsonl",
+}
 
 # The fields of an imported function record that this comparison covers: where it is, what it is
 # called, and its flags. Signatures of imports are the separate signature differential.
@@ -216,36 +242,153 @@ def self_test():
     return 0 if ok_external and ok_plt else 1
 
 
+def import_pairs(g, e, shift):
+    """(label, Ghidra record, Enigma record) for imported functions Ghidra gives a library
+    prototype (signature source IMPORTED): the external function, its EXTERNAL-block function and
+    its PLT stub."""
+    enigma = {f["entry"]: f for f in e["functions"]}
+    gb, gf = block_functions(g)
+    _, ef = block_functions(e)
+    gbase = hexint(gb["start"]) if gb else None
+    for f in g["functions"]:
+        if f["entry"].startswith("external ") and f.get("src") == "IMPORTED":
+            yield f["entry"], f, enigma.get(f["entry"])
+    for off, f in sorted(gf.items()):
+        if f.get("src") == "IMPORTED":
+            yield f"EXTERNAL+{off:#x}", f, ef.get(off)
+    for f in g["functions"]:
+        if not f["thunk"] or f["external"] or f.get("src") != "IMPORTED":
+            continue
+        entry = hexint(f["entry"])
+        if gbase is not None and entry is not None and gbase <= entry <= hexint(gb["end"]):
+            continue  # the function in the EXTERNAL block itself
+        target = f["thunked"]
+        is_import = target.startswith("external ") or (
+            gbase is not None and hexint(target) is not None and gbase <= hexint(target) <= hexint(gb["end"]))
+        if is_import:
+            yield f["entry"], f, enigma.get(shift_addr(f["entry"], shift))
+
+
+def check_prototype_field(g, e, shift, wrong, fields):
+    for label, gf, ef in import_pairs(g, e, shift):
+        if ef is None:
+            wrong.append(f"{label}: no Enigma function record ({gf['name']})")
+            continue
+        for field in fields:
+            if gf.get(field) != ef.get(field):
+                wrong.append(f"{label} ({gf['name']}): {field} Ghidra {gf.get(field)!r}, Enigma {ef.get(field)!r}")
+
+
+def check_prototype_params(g, e, shift, wrong):
+    check_prototype_field(g, e, shift, wrong, ("nparams", "params"))
+
+
+def check_prototype_return(g, e, shift, wrong):
+    check_prototype_field(g, e, shift, wrong, ("ret",))
+
+
+def check_prototype_varargs(g, e, shift, wrong):
+    check_prototype_field(g, e, shift, wrong, ("varargs",))
+
+
+def check_prototype_source(g, e, shift, wrong):
+    check_prototype_field(g, e, shift, wrong, ("src",))
+
+
+def check_prototype_storage(g, e, shift, wrong):
+    check_prototype_field(g, e, shift, wrong, ("storage",))
+
+
+def load_types(path):
+    out = []
+    for line in open(path):
+        r = json.loads(line)
+        if r.get("k") == "typ":
+            out.append(r)
+    return out
+
+
+def check_type_set(etypes, gtypes, wrong):
+    """One data type per name (Ghidra's type manager has one per name), and Ghidra's length for
+    every name both sides have. PointerDataType names a pointer with its bit size after the '*';
+    that suffix is not part of Ghidra's pointer name."""
+    by_name = collections.defaultdict(list)
+    for t in etypes:
+        by_name[t["name"]].append(t)
+    for name, items in sorted(by_name.items()):
+        if len(items) > 1:
+            wrong.append(f"{name}: {len(items)} Enigma types: " +
+                         ", ".join(f"{x['path']}:{x['length']}" for x in items))
+    normalized = collections.defaultdict(list)
+    for t in etypes:
+        m = re.match(r"^(.* \*)\d+$", t["name"])
+        normalized[m.group(1) if m else t["name"]].append(t)
+    compared = 0
+    for g in gtypes:
+        items = normalized.get(g["name"])
+        if not items:
+            continue
+        compared += 1
+        if len(items) != 1:
+            wrong.append(f"{g['name']}: Ghidra {g['path']}:{g['length']}, Enigma has {len(items)} types: " +
+                         ", ".join(f"{x['path']}:{x['length']}" for x in items))
+        elif items[0]["length"] != g["length"]:
+            wrong.append(f"{g['name']}: length Ghidra {g['length']}, Enigma {items[0]['length']} "
+                         f"({items[0]['path']})")
+    if compared == 0:
+        wrong.append("no Ghidra type name found in Enigma's types")
+
+
 def main():
     if len(sys.argv) == 2 and sys.argv[1] == "--self-test":
         return self_test()
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     tool, work, checks = sys.argv[1], sys.argv[2], (sys.argv[3:] or
-                                                    ["external-location", "external-block", "plt-stub"])
+                                                    ["external-location", "external-block", "plt-stub",
+                                                     "prototype-params", "prototype-return",
+                                                     "prototype-varargs", "prototype-source",
+                                                     "prototype-storage", "type-set"])
     os.makedirs(work, exist_ok=True)
+    for check in checks:
+        if globals().get("check_" + check.replace("-", "_")) is None:
+            sys.exit(f"no check '{check}'")
     failed = compared = 0
-    for elf, ghidra, shift in FIXTURES:
-        out = os.path.join(work, os.path.basename(elf) + ".jsonl")
-        r = subprocess.run([tool, elf, out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    runs = [(elf, ghidra, shift, checks) for elf, ghidra, shift in FIXTURES]
+    wchar_checks = [c for c in checks if c.startswith("prototype-") or c == "type-set"]
+    if wchar_checks:
+        runs += [(elf, ghidra, shift, wchar_checks) for elf, ghidra, shift in WCHAR_FIXTURES]
+    for elf, ghidra, shift, fixture_checks in runs:
+        base = os.path.basename(elf)
+        out = os.path.join(work, base + ".jsonl")
+        types_out = os.path.join(work, base + ".types.jsonl")
+        cmd = [tool, elf, out]
+        if "type-set" in fixture_checks:
+            cmd += ["--types", types_out]
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode != 0:
             print(r.stdout[-2000:])
             sys.exit(f"enigma_model_dump failed on {elf}")
         g, e = load(ghidra), load(out)
         wrong = []
-        for check in checks:
-            fn = globals().get("check_" + check.replace("-", "_"))
-            if fn is None:
-                sys.exit(f"no check '{check}'")
-            fn(g, e, shift, wrong)
+        for check in fixture_checks:
+            if check == "type-set":
+                if base not in TYPES:
+                    wrong.append(f"no Ghidra type dump for {base}")
+                else:
+                    check_type_set(load_types(types_out),
+                                   load_types(os.path.join(IMPORTS, TYPES[base])), wrong)
+            else:
+                fn = globals().get("check_" + check.replace("-", "_"))
+                fn(g, e, shift, wrong)
         compared += len(g["functions"])
         if wrong:
             failed += 1
-            print(f"[FAIL] {os.path.basename(elf)}: " + ", ".join(checks))
+            print(f"[FAIL] {base}: " + ", ".join(fixture_checks))
             for w in wrong[:30]:
                 print("   ", w)
         else:
-            print(f"[PASS] {os.path.basename(elf)}: " + ", ".join(checks))
+            print(f"[PASS] {base}: " + ", ".join(fixture_checks))
     return 1 if failed else 0
 
 
