@@ -11,6 +11,11 @@
 #include <ghidra/Function.h>
 #include <ghidra/FunctionIterator.h>
 #include <ghidra/FunctionManager.h>
+#include <ghidra/Instruction.h>
+#include <ghidra/Listing.h>
+#include <ghidra/PcodeOp.h>
+#include <ghidra/Register.h>
+#include <ghidra/Varnode.h>
 #include <ghidra/Language.h>
 #include <ghidra/Memory.h>
 #include <ghidra/MemoryBlock.h>
@@ -29,7 +34,9 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include <set>
 #include <thread>
+#include <malloc.h>
 #include <string>
 #include <vector>
 
@@ -172,30 +179,10 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
         }
     }
     if (!opened) log.append(getName() + ": the decompiler cannot open the program");
-    // The decompilers built their prototypes while the signatures were hidden. Put the program's
-    // sources back before decompiling: declareLostArguments() reads them on the callees.
+    // Put the program's sources back after the waves: every architecture opened while they were
+    // hidden, and the convention-only decompile never runs declareLostArguments().
     for (Candidate& candidate : candidates)
         if (candidate.candidate) candidate.function->setSignatureSources(candidate.sources);
-    std::vector<DecompileResults> results(candidates.size());
-    if (opened && !tasks.empty()) {
-        if (workers.size() == 1) {
-            for (size_t i : tasks)
-                if (!(monitor && monitor->isCancelled()))
-                    results[i] = workers[0]->decompileFunction(candidates[i].function, monitor);
-        } else {
-            std::atomic<size_t> next{0};
-            std::vector<std::thread> pool;
-            for (size_t w = 0; w < workers.size(); ++w) {
-                pool.emplace_back([&, w] {
-                    for (size_t at; (at = next.fetch_add(1)) < tasks.size();) {
-                        const size_t i = tasks[at];
-                        results[i] = workers[w]->decompileFunction(candidates[i].function, nullptr);
-                    }
-                });
-            }
-            for (std::thread& t : pool) t.join();
-        }
-    }
     if (opened) {
         for (size_t i = 0; i < candidates.size(); ++i) {
             Candidate& candidate = candidates[i];
@@ -223,16 +210,18 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
             }
             // Ghidra's Call Convention ID: the decompiler finds one parameter more than the
             // function has, and the function is in a namespace that is not directly std.
-            // The 13 differences about window functions Ghidra's model leaves __stdcall are
-            // Ghidra-side limitations: 9 of the 12 on vcs1fe have a Ghidra decompile pcode error
-            // at a jump target outside the 1 MB window ("Could not follow disassembly flow into
-            // non-existing memory", e.g. 0812a060 -> 047d63c0 and 08149960 -> 041de830), and the
-            // others (std::_Function_handler::_M_invoke 08162de0, the 9-parameter member
-            // 081bf0f0, 081fa4e0, vcs1 0be9af50) use RDI as `this` in their machine code while
-            // Ghidra's model lists the parameters unshifted.
+            // A hidden sret result buffer in RDI (std::_Function_handler::_M_invoke 08162de0,
+            // static and returning std::string by value) is not `this`; returnsFirstArgument
+            // recognizes that return pointer. The remaining differences from Ghidra's model are:
+            // 9 of the 12 vcs1fe functions have a Ghidra decompile pcode error at a jump target
+            // outside the 1 MB window ("Could not follow disassembly flow into non-existing
+            // memory", e.g. 0812a060 -> 047d63c0 and 08149960 -> 041de830), and 081bf0f0,
+            // 081fa4e0 and vcs1 0be9af50 use RDI as `this` in their machine code while Ghidra's
+            // model lists the parameters unshifted.
             PrototypeModel* memberModel = nullptr;
             if (inferred >= 0 && inNamespace && parentIsClassLike &&
-                inferred == static_cast<int>(function->getParameters().size()) + 1)
+                inferred == static_cast<int>(function->getParameters().size()) + 1 &&
+                !returnsFirstArgument(program, *function))
                 memberModel = functions->getCallingConvention("__thiscall");
             if (!memberModel && convention && convention->getName() == "__stdcall" &&
                 function->getStackPurgeSize() == 0 && !function->getParameters().empty() &&
