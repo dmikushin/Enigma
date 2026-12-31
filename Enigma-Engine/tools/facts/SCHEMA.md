@@ -21,6 +21,12 @@ Trace files (`*.trace.jsonl`): `an` {name, default, enabled, type, priority}, an
 Null means "the model has no such field" (Enigma: custom, sw.base, sw.cases, sw.default). Enigma's null return type is
 written as "undefined" and its null calling convention as "unknown", Ghidra's words for the unset state.
 
+Signature source (`src`) is compared after mapping Enigma's SignatureSource vocabulary onto Ghidra's SourceType
+taxonomy (the dumps themselves keep each side's own spelling): `unknown` -> `DEFAULT`, `import_heuristic` ->
+`ANALYSIS`, `known_library` -> `IMPORTED`, `dwarf` -> `IMPORTED`, `pdb` -> `IMPORTED`, `IMPORTED` -> `IMPORTED`,
+`user` -> `USER_DEFINED`, `analysis` -> `ANALYSIS`. Ghidra writes `DEFAULT`, `ANALYSIS`, `IMPORTED`,
+`USER_DEFINED` already.
+
 # Bridge: what the decompiler is told
 
 Not JSONL but the decompiler's own `<save_state>`, which both sides can write, one file per decompiled function:
