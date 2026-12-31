@@ -257,6 +257,55 @@ static std::string returnType(const std::string& name) {
     return space == std::string::npos ? "" : name.substr(0, space);
 }
 
+// Whether a demangled type is a non-trivial class passed by value (not a pointer, reference or
+// builtin). The signature of a template function or of a class template's function-type argument
+// states the return type; a non-template member's return type is not in the mangling.
+static bool classByValue(const std::string& type) {
+    std::string t = trim(type);
+    for (bool stripped = true; stripped && !t.empty();) {
+        stripped = false;
+        for (const char* qualifier : {" const", " volatile", " restrict", " __restrict"}) {
+            const size_t n = std::char_traits<char>::length(qualifier);
+            if (t.size() > n && t.compare(t.size() - n, n, qualifier) == 0) {
+                t = trim(t.substr(0, t.size() - n));
+                stripped = true;
+            }
+        }
+    }
+    if (t.empty() || t.back() == '*' || t.back() == '&') return false;
+    if (t.find("(*") != std::string::npos || t.find("(&") != std::string::npos ||
+        t.find("::*") != std::string::npos || t.find('(') != std::string::npos)
+        return false;
+    static const std::map<std::string, bool> builtins = {
+        {"void", true}, {"bool", true}, {"char", true}, {"signed char", true}, {"unsigned char", true},
+        {"short", true}, {"unsigned short", true}, {"int", true}, {"unsigned int", true},
+        {"long", true}, {"unsigned long", true}, {"long long", true}, {"unsigned long long", true},
+        {"float", true}, {"double", true}, {"long double", true}, {"wchar_t", true}};
+    return builtins.find(t) == builtins.end();
+}
+
+// For a class template whose first template argument is a function type, e.g.
+// std::_Function_handler<std::string(const std::string&), Functor>::_M_invoke, return the stated
+// return type of that function type.
+static std::string templateFunctionReturn(const std::string& classScope) {
+    const size_t open = classScope.find('<');
+    if (open == std::string::npos) return "";
+    int depth = 0;
+    size_t close = std::string::npos;
+    for (size_t i = open; i < classScope.size(); ++i) {
+        if (classScope[i] == '<') ++depth;
+        else if (classScope[i] == '>' && --depth == 0) { close = i; break; }
+    }
+    if (close == std::string::npos) return "";
+    const std::string inside = classScope.substr(open + 1, close - open - 1);
+    const std::vector<std::string> args = split(inside, ",");
+    if (args.empty()) return "";
+    const std::string first = trim(args.front());
+    const size_t paren = first.find('(');
+    if (paren == std::string::npos) return "";
+    return trim(first.substr(0, paren));
+}
+
 bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, bool member, ByValue byValue) {
     auto* dtm = program ? dynamic_cast<DataTypeManagerImpl*>(program->getDataTypeManager()) : nullptr;
     if (!dtm || !function) return false;
@@ -319,6 +368,28 @@ bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, boo
         guessed = overloads ? parameters.size() <= 1 : last[0] == '~' || last.compare(0, within.size(), within) == 0;
     }
     bool takesThis = !owner.empty() && (structor || member || guessed);
+
+    std::string typePrefix = text.substr(0, open);
+    for (const char* thunk : {"virtual thunk to ", "non-virtual thunk to ", "covariant return thunk to "}) {
+        const std::string p(thunk);
+        if (typePrefix.compare(0, p.size(), p) == 0) { typePrefix.erase(0, p.size()); break; }
+    }
+    std::string returnText = returnType(typePrefix);
+    bool staticOrNonMember = false;
+    if (!returnText.empty()) {
+        // A function or function template whose stated return type is preceded by its qualified
+        // name (`std::pair<...> std::_Rb_tree<...>::_M_insert_unique<...>`) is a member; only an
+        // unqualified name is clearly a free (non-member) function's stated return type.
+        const std::string rest = trim(typePrefix.substr(returnText.size()));
+        staticOrNonMember = rest.find("::") == std::string::npos;
+    } else if (scope.size() > 1) {
+        // A member of a class template whose function-type argument states the return type, e.g.
+        // std::_Function_handler<std::string(const std::string&), Functor>::_M_invoke, is the
+        // static dispatch function.
+        returnText = templateFunctionReturn(scope[scope.size() - 2]);
+        staticOrNonMember = !returnText.empty();
+    }
+    function->setHiddenSretSignature(!takesThis && staticOrNonMember && classByValue(returnText));
 
     while (!function->getParameters().empty()) function->removeVariable(function->getParameters().front());
     // The class has the arguments of its template in its name, as in Ghidra.

@@ -46,6 +46,11 @@ public:
     const std::string& getMangledName() const { return mangledName_; }
     void setMangledName(const std::string& name) { mangledName_ = name; }
 
+    /// The demangled signature says the function is a static or non-member function returning a
+    /// non-trivial class by value, so the SysV x86-64 ABI passes a hidden sret buffer in RDI.
+    bool hasHiddenSretSignature() const { return hiddenSretSignature_; }
+    void setHiddenSretSignature(bool v) { hiddenSretSignature_ = v; }
+
     Address getEntryPoint() const { return entryPoint_; }
     void setEntryPoint(Address addr) { entryPoint_ = addr; }
 
@@ -170,6 +175,7 @@ public:
 private:
     Address entryPoint_;
     std::string mangledName_;  // the Itanium name before the GNU C++ Demangler renamed it
+    bool hiddenSretSignature_ = false;
     AddressSet body_;
     FunctionSignature* signature_ = nullptr;
     PrototypeModel* callingConvention_ = nullptr;

@@ -12,11 +12,6 @@
 #include <ghidra/Function.h>
 #include <ghidra/FunctionIterator.h>
 #include <ghidra/FunctionManager.h>
-#include <ghidra/Instruction.h>
-#include <ghidra/Listing.h>
-#include <ghidra/PcodeOp.h>
-#include <ghidra/Register.h>
-#include <ghidra/Varnode.h>
 #include <ghidra/Language.h>
 #include <ghidra/Memory.h>
 #include <ghidra/MemoryBlock.h>
@@ -24,6 +19,7 @@
 #include <ghidra/Namespace.h>
 #include <ghidra/ParameterImpl.h>
 #include <ghidra/PointerDataType.h>
+#include <ghidra/Register.h>
 #include <ghidra/Program.h>
 #include <ghidra/SignatureSource.h>
 #include <ghidra/Structure.h>
@@ -35,7 +31,6 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
-#include <set>
 #include <thread>
 #include <malloc.h>
 #include <string>
@@ -95,76 +90,7 @@ DataType* thisPointer(Program* program, Namespace* scope) {
     return keptPointer;
 }
 
-// A SysV x86-64 function returning a non-trivial object by value receives the hidden result
-// buffer in RDI and returns that same pointer in RAX. A static member function can be such a
-// function (std::_Function_handler::_M_invoke does exactly this: mov %rdi,%rbx; ...;
-// mov %rbx,%rax; ret). Its extra first input is then a return buffer, not `this`: track whether
-// the initial RDI value reaches RAX at a return through register copies and never mistake it for
-// a class method. Ghidra has no static flag in the model or mangling, so this is the observable
-// difference between a `this` object and a hidden return pointer.
-bool returnsFirstArgument(Program* program, const Function& function) {
-    Listing* listing = program ? program->getListing() : nullptr;
-    Register* rdi = program ? program->getRegister("RDI") : nullptr;
-    Register* rax = program ? program->getRegister("RAX") : nullptr;
-    if (!listing || !rdi || !rax) return false;
-    const int rdiSpace = rdi->getAddress().getAddressSpace() ? rdi->getAddress().getAddressSpace()->getSpaceID() : 0;
-    const int raxSpace = rax->getAddress().getAddressSpace() ? rax->getAddress().getAddressSpace()->getSpaceID() : 0;
-    const long rdiOffset = rdi->getAddress().getOffset();
-    const long raxOffset = rax->getAddress().getOffset();
-    auto key = [](const Varnode& v) { return std::make_pair(v.getSpace(), v.getOffset()); };
-    // `returned` tracks the RDI value itself (direct copies only, so an address of a member
-    // computed with `lea offset(%rdi), %rax` is not a return of RDI). `address` also follows
-    // pointer arithmetic, to recognize memory accesses through the pointer.
-    std::set<std::pair<int, long>> returnedValue{{rdiSpace, rdiOffset}};
-    std::set<std::pair<int, long>> address{{rdiSpace, rdiOffset}};
-    bool returned = false;
-    bool returnBufferEvidence = false;
-    for (Instruction* instruction : listing->getInstructions(function.getBody())) {
-        if (!instruction) continue;
-        bool isReturn = false;
-        bool isCall = false;
-        auto pcode = instruction->getPcode();
-        for (PcodeOp* op : pcode) {
-            if (!op) continue;
-            const int opcode = op->getOpcode();
-            Varnode* output = op->getOutput();
-            bool inputValue = false;
-            bool inputAddress = false;
-            for (Varnode* v : op->getInputs()) {
-                if (!v) continue;
-                if (returnedValue.count(key(*v))) inputValue = true;
-                if (address.count(key(*v))) inputAddress = true;
-            }
-            // Only the address operand of a load/store is evidence; storing RDI itself into a
-            // stack slot (`mov %rdi,-0x120(%rbp)`) is not a write through the return buffer.
-            if (opcode == PcodeOp::LOAD || opcode == PcodeOp::STORE) {
-                const auto& operands = op->getInputs();
-                if (operands.size() > 1 && operands[1] && address.count(key(*operands[1])))
-                    returnBufferEvidence = true;
-            }
-            if (opcode == PcodeOp::CALL || opcode == PcodeOp::CALLIND || opcode == PcodeOp::CALLOTHER)
-                isCall = true;
-            const bool valueCopy = opcode == PcodeOp::COPY || opcode == PcodeOp::CAST ||
-                opcode == PcodeOp::SUBPIECE;
-            const bool pointerStep = valueCopy || opcode == PcodeOp::INT_ADD || opcode == PcodeOp::INT_SUB ||
-                opcode == PcodeOp::PTRADD || opcode == PcodeOp::PTRSUB;
-            if (output) {
-                if (valueCopy && inputValue) returnedValue.insert(key(*output));
-                else returnedValue.erase(key(*output));
-                if (pointerStep && inputAddress) address.insert(key(*output));
-                else address.erase(key(*output));
-            }
-            if (opcode == PcodeOp::RETURN) isReturn = true;
-        }
-        if (isCall && returnedValue.count({rdiSpace, rdiOffset})) returnBufferEvidence = true;
-        if (isReturn && returnedValue.count({raxSpace, raxOffset})) returned = true;
-        if (isReturn) {
-            returnedValue.erase({raxSpace, raxOffset});
-            address.erase({raxSpace, raxOffset});
-        }
-    }
-    return returned && returnBufferEvidence;
-}// Ghidra's Call Convention ID: a function whose signature is non-default and lies in a
+// Ghidra's Call Convention ID: a function whose signature is non-default and lies in a
 // namespace, or that has a parameter of a defined type.
 bool hasNonDefaultSignatureWithinNamespace(const Function& function, const std::vector<std::string>& path) {
     if (function.getSignatureSource() == SignatureSource::UNKNOWN) return false;
@@ -336,26 +262,24 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
             }
             // Ghidra's Call Convention ID: the decompiler finds one parameter more than the
             // function has, and the function is in a namespace that is not directly std.
-            // A hidden sret result buffer in RDI (std::_Function_handler::_M_invoke 08162de0
-            // and createPortConnectAttribute 08149d10) is not `this`: returnsFirstArgument needs
-            // the RDI value back in RAX and evidence that it is a return buffer (memory operand
-            // through it or a call while it still holds RDI). A method that only returns RDI
-            // (`mov %rax,%rdi; ret`) keeps its `this`. The remaining differences are: 8 of the 10
-            // vcs1fe functions have a Ghidra decompile pcode error at a jump target outside the
-            // 1 MB window ("Could not follow disassembly flow into non-existing memory", e.g.
-            // 0812a060 -> 047d63c0 and 08149960 -> 041de830); 081bf0f0, 081fa4e0 and vcs1 be90590
-            // use RDI as `this` in their machine code while Ghidra's model lists the parameters
-            // unshifted; static sret wrappers 0815c9d0/0815ce60 are __stdcall here while Ghidra's
-            // model still calls them __thiscall.
-            // A hidden sret return is not `this` only when the decompiler counted the sret
-            // pointer (RDI) among its parameters; for a member returning a class by value the
-            // decompiler already puts the sret pointer in the return storage and the extra
-            // parameter is the real `this` (e.g. in RSI).
-            const bool sretParameter = returnsFirstArgument(program, *function) &&
-                [&]() {
-                    Register* rdi = program->getRegister("RDI");
-                    return rdi && results[i].firstParameterStorage == rdi->getAddress().getOffset();
-                }();
+            // A hidden sret result buffer is not `this`: the demangled signature must say the
+            // function is static or not a member and returns a non-trivial class by value
+            // (std::_Function_handler::_M_invoke 08162de0/0815c9d0/0815ce60, from the class
+            // template's function-type argument), and the decompiler's first parameter must be
+            // RDI. A method returning `this` (`mov %rdi,%rax; ret`, 0820a550) or a pointer to its
+            // class (setter, self) is never sret. Remaining vcs1fe __stdcall->__thiscall cases:
+            // 8 functions with a Ghidra decompile pcode error at a jump target outside the 1 MB
+            // window (0812a060 -> 047d63c0, 08149960 -> 041de830, ...), 081bf0f0 and 081fa4e0
+            // using RDI as `this` while Ghidra lists unshifted free parameters, and 08149d10
+            // whose return type is not in the mangling; vcs1 has be90590.
+            // A hidden sret return is not `this`: the demangled signature says the function is
+            // static or not a member and returns a non-trivial class by value, and the
+            // decompiler's first parameter is RDI (it counted the sret pointer as a parameter;
+            // for a member returning a class by value the decompiler already separates the
+            // return storage and the extra input is the real `this`).
+            Register* firstArg = program->getRegister("RDI");
+            const bool sretParameter = function->hasHiddenSretSignature() && firstArg &&
+                results[i].firstParameterStorage == firstArg->getAddress().getOffset();
             PrototypeModel* memberModel = nullptr;
             if (inferred >= 0 && inNamespace && parentIsClassLike &&
                 inferred == static_cast<int>(function->getParameters().size()) + 1 &&
