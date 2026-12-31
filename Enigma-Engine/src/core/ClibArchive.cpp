@@ -57,6 +57,7 @@ ClibArchive::ClibArchive() {
         t.kind = p[0][0];
         t.size = std::atoi(p[2].c_str());
         if (t.kind == 'T') t.target = p[3];
+        if (p.size() > 3) t.category = p.back();
         if (t.kind != 'S' || p.size() < 4) continue;
         for (const std::string& field : split(p[3], ';')) {
             const std::vector<std::string> f = split(field, ':');
@@ -92,16 +93,16 @@ std::string trimText(const std::string& s) {
 }
 
 /// Builds the archive's own data types in `dtm` from the archive's type expressions. A
-/// named type is looked up and created only in the archive's category: another analyzer
-/// may have already made a root type of the same name with a different definition (the
-/// demangler's zero-size StructureDataType("wchar_t"), for one), and that type is not the
-/// archive's. Only the program's standard scalar built-ins, when they have the archive's
-/// size, are shared.
+/// named type is created in the archive's category for that type: the archive's source file,
+/// as /stddef.h or /stdio.h, which is where Ghidra's Apply Data Archives puts the archive
+/// type it copies into the program. Another analyzer may have already made a root type of
+/// the same name with a different definition (the demangler's zero-size
+/// StructureDataType("wchar_t"), for one), and that type is not the archive's. Only the
+/// program's standard scalar built-ins, when they have the archive's size, are shared.
 class TypeBuilder {
 public:
     TypeBuilder(const ClibArchive& archive, DataTypeManager* dtm, int pointerSize)
-        : archive_(archive), dtm_(dtm), pointerSize_(pointerSize),
-          category_(CategoryPath("/generic_clib_64")) {}
+        : archive_(archive), dtm_(dtm), pointerSize_(pointerSize) {}
 
     DataType* build(const std::string& text) { return expression(text, 0); }
 
@@ -150,11 +151,19 @@ private:
         return known && known->getLength() == size ? known : nullptr;
     }
 
+    /// The archive category of a type: the source file the archive keeps it in, which is
+    /// where Ghidra's Apply Data Archives copies the type (DataTypeManager.resolve clones
+    /// the type with its archive category path). The root category "/" is the program's root.
+    CategoryPath categoryOf(const ClibArchive::Type* t) const {
+        return t && !t->category.empty() ? CategoryPath(t->category) : CategoryPath::ROOT();
+    }
+
     DataType* named(const std::string& name, int depth) {
         if (depth > 32) return nullptr;
         const ClibArchive::Type* t = archive_.type(name);
         if (!t) return nullptr;
-        if (DataType* known = dtm_->getDataType(category_, name)) return known;
+        const CategoryPath category = categoryOf(t);
+        if (DataType* known = dtm_->getDataType(category, name)) return known;
         if (t->kind == 'B') {
             if (DataType* known = primitive(name, t->size)) return known;
         }
@@ -164,7 +173,7 @@ private:
                 name == "char" || name == "uchar" ? "byte" : name == "wchar_t" ? "uint" : "";
             DataType* base = baseName.empty() ? nullptr : dtm_->getDataType(CategoryPath::ROOT(), baseName);
             if (base && base->getLength() == t->size)
-                return keep(new TypedefDataType(category_, name, base, dtm_));
+                return keep(new TypedefDataType(category, name, base, dtm_));
             return nullptr;
         }
         switch (t->kind) {
@@ -174,16 +183,16 @@ private:
                 // pointer; the typedef carries the name.
                 const int size = t->size > 0 ? t->size : pointerSize_;
                 auto* p = new PointerDataType(nullptr, size, dtm_);
-                return keep(new TypedefDataType(category_, name, p, dtm_, true));
+                return keep(new TypedefDataType(category, name, p, dtm_, true));
             }
             DataType* target = expression(t->target, depth + 1);
             if (!target) return nullptr;
-            return keep(new TypedefDataType(category_, name, target, dtm_));
+            return keep(new TypedefDataType(category, name, target, dtm_));
         }
         case 'S':
-            return keep(new StructureDataType(category_, name, std::max(0, t->size), dtm_));
+            return keep(new StructureDataType(category, name, std::max(0, t->size), dtm_));
         case 'U': {
-            auto* u = new UnionDataType(category_, name, dtm_);
+            auto* u = new UnionDataType(category, name, dtm_);
             if (t->size > 0) {
                 if (DataType* b = dtm_->getDataType(CategoryPath::ROOT(), "byte")) u->add(b, t->size, "", "");
             }
@@ -191,10 +200,10 @@ private:
         }
         case 'E': {
             const int size = t->size >= 1 && t->size <= 8 ? t->size : 4;
-            return keep(new EnumDataType(category_, name, size, dtm_));
+            return keep(new EnumDataType(category, name, size, dtm_));
         }
         case 'F':
-            return keep(new FunctionDefinitionDataType(category_, name, nullptr, dtm_));
+            return keep(new FunctionDefinitionDataType(category, name, nullptr, dtm_));
         default:
             return nullptr;
         }
@@ -228,7 +237,6 @@ private:
     const ClibArchive& archive_;
     DataTypeManager* dtm_;
     int pointerSize_;
-    CategoryPath category_;
 };
 
 } // namespace
