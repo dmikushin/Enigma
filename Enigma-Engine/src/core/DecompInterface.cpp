@@ -662,6 +662,7 @@ struct DecompInterface::Impl {
         results.functionSize = fd->getSize();
 
         const ghidra_decompiler::FuncProto& proto = fd->getFuncProto();
+        results.parameterCount = proto.numParams();
         if (proto.hasModel())
             results.conventionName = proto.getModelName();
         results.stackPurgeSize = proto.getExtraPop();
@@ -762,7 +763,7 @@ struct DecompInterface::Impl {
 };
 
 DecompileResults::DecompileResults()
-    : decompiled(false), functionSize(0), stackPurgeSize(0), callCount(0) {}
+    : decompiled(false), functionSize(0), stackPurgeSize(0), parameterCount(0), callCount(0) {}
 
 DecompInterface::DecompInterface()
     : impl(std::make_unique<Impl>()) {}

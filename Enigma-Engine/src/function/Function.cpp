@@ -53,6 +53,12 @@ std::vector<Variable*> Function::getAllVariables() const {
     return result;
 }
 
+void Function::insertParameter(size_t index, Variable* param) {
+    if (!param) return;
+    if (index > parameters_.size()) index = parameters_.size();
+    parameters_.insert(parameters_.begin() + static_cast<std::ptrdiff_t>(index), param);
+}
+
 void Function::removeVariable(Variable* var) {
     if (!var) return;
     auto it = std::find(parameters_.begin(), parameters_.end(), var);

@@ -639,13 +639,25 @@ bool DWARFAnalyzer::added(Program* program, const AddressSetView& set,
 
         function->setReturnType(types.get(dwarf.reference(die, AT_type)), SignatureSource::DWARF);
         function->clearParameters(SignatureSource::DWARF);
+        bool takesThis = false;
         for (size_t i = 0; i < list.size(); ++i) {
-            bool isThis = i == 0 && dwarf.find(list[i], AT_artificial) && dwarf.find(die, AT_object_pointer);
-            std::string parameter = isThis ? "this" : dwarf.string(list[i], AT_name);
+            // DWARF marks the implicit object parameter as artificial, names it "this", or ties it
+            // to the function with DW_AT_object_pointer (Ghidra's DWARFUtil.isThisParam).
+            const std::string name = dwarf.string(list[i], AT_name);
+            const bool isThis = i == 0 &&
+                (dwarf.find(list[i], AT_artificial) || name == "this" ||
+                 dwarf.reference(die, AT_object_pointer) == list[i]);
+            if (isThis) takesThis = true;
+            std::string parameter = isThis ? "this" : name;
             if (parameter.empty()) parameter = "param_" + std::to_string(i + 1);
             function->addParameter(new ParameterImpl(parameter, static_cast<int>(i),
                                                      types.get(dwarf.reference(list[i], AT_type)), VariableStorage(),
                                                      program, SourceType::IMPORTED), SignatureSource::DWARF);
+        }
+        // ThisCallingConventionDWARFFunctionFixup: a function with a `this` parameter is a member.
+        if (takesThis && !function->getCallingConvention()) {
+            if (PrototypeModel* member = funcMgr->getCallingConvention("__thiscall"))
+                function->setCallingConvention(member);
         }
         if (dwarf.find(die, AT_noreturn)) function->setHasNoReturn(true, SignatureSource::DWARF);
         ++functions;

@@ -43,6 +43,7 @@ public:
     std::string functionName;
     int functionSize;
     int stackPurgeSize;
+    int parameterCount;             ///< parameters of the prototype the decompiler produced
     std::string conventionName;
     std::string cCode;
     std::string markupXml;

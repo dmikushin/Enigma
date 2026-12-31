@@ -65,7 +65,7 @@ def check_thiscall(g, e, wrong):
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
-    tool, work, checks = sys.argv[1], sys.argv[2], (sys.argv[3:] or ["demangled-name"])
+    tool, work, checks = sys.argv[1], sys.argv[2], (sys.argv[3:] or ["demangled-name", "thiscall"])
     os.makedirs(work, exist_ok=True)
     out = os.path.join(work, "cxx.jsonl")
     r = subprocess.run([tool, FIXTURE, out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

@@ -65,6 +65,26 @@ public:
         return s;
     }
     void setSignatureSource(SignatureSource s) { signatureSource_ = s; }
+    /// The source of each field of the signature: hiding them from the decompiler needs all of
+    /// them, because getSignatureSource() is their maximum.
+    struct SignatureSources {
+        SignatureSource signature = SignatureSource::UNKNOWN;
+        SignatureSource returnType = SignatureSource::UNKNOWN;
+        SignatureSource callingConvention = SignatureSource::UNKNOWN;
+        SignatureSource parameter = SignatureSource::UNKNOWN;
+        SignatureSource noReturn = SignatureSource::UNKNOWN;
+    };
+    SignatureSources signatureSources() const {
+        return {signatureSource_, returnTypeSource_, callingConventionSource_, paramSource_, noReturnSource_};
+    }
+    void setSignatureSources(const SignatureSources& sources) {
+        signatureSource_ = sources.signature;
+        returnTypeSource_ = sources.returnType;
+        callingConventionSource_ = sources.callingConvention;
+        paramSource_ = sources.parameter;
+        noReturnSource_ = sources.noReturn;
+    }
+    void hideSignatureSources() { setSignatureSources(SignatureSources{}); }
 
     PrototypeModel* getCallingConvention() const { return callingConvention_; }
     void setCallingConvention(PrototypeModel* model) { callingConvention_ = model; }
@@ -76,6 +96,8 @@ public:
 
     const std::vector<Variable*>& getParameters() const { return parameters_; }
     void addParameter(Variable* param) { parameters_.push_back(param); }
+    /// Inserts a parameter before the ones already declared, at `index` (or the end).
+    void insertParameter(size_t index, Variable* param);
     /// Appends a parameter unless a better source already declared the parameters.
     bool addParameter(Variable* param, SignatureSource source);
     /// Drops the parameters unless a better source declared them, before `source` declares its own.
