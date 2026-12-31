@@ -12,6 +12,8 @@
 #include <ghidra/DataTypeManagerImpl.h>
 #include <ghidra/EnumDataType.h>
 #include <ghidra/FunctionDefinitionDataType.h>
+#include <ghidra/FunctionSignatureImpl.h>
+#include <ghidra/ParameterDefinitionImpl.h>
 #include <ghidra/ParameterImpl.h>
 #include <ghidra/PointerDataType.h>
 #include <ghidra/StructureDataType.h>
@@ -46,7 +48,7 @@ enum Tag : uint32_t {
     TAG_structure = 0x13, TAG_subroutine = 0x15, TAG_typedef = 0x16, TAG_union = 0x17,
     TAG_subrange = 0x21, TAG_base = 0x24, TAG_const = 0x26, TAG_enumerator = 0x28,
     TAG_subprogram = 0x2e, TAG_volatile = 0x35, TAG_restrict = 0x37, TAG_rvalue_reference = 0x42,
-    TAG_atomic = 0x47, TAG_skeleton_unit = 0x4a,
+    TAG_unspecified_parameters = 0x18, TAG_atomic = 0x47, TAG_skeleton_unit = 0x4a,
 };
 
 enum At : uint32_t {
@@ -639,6 +641,25 @@ bool DWARFAnalyzer::added(Program* program, const AddressSetView& set,
             list = parameters(owner);
         }
 
+        // DW_TAG_unspecified_parameters on the subprogram (or what it completes): the
+        // function is variadic. The decompiler needs the signature's varargs flag to
+        // treat the extra input registers as variadic parameters and keep what the
+        // va_list save area holds.
+        auto variadicSubprogram = [&](size_t start) {
+            size_t at = start;
+            for (int depth = 0; depth < 8; ++depth) {
+                for (size_t child : dwarf.dies[at].children)
+                    if (dwarf.dies[child].tag == TAG_unspecified_parameters) return true;
+                size_t origin = Dwarf::NO_DIE;
+                for (uint32_t link : {AT_abstract_origin, AT_specification})
+                    if (origin == Dwarf::NO_DIE && dwarf.own(at, link)) origin = dwarf.reference(at, link);
+                if (origin == Dwarf::NO_DIE) break;
+                at = origin;
+            }
+            return false;
+        };
+        const bool variadic = variadicSubprogram(die);
+
         function->setReturnType(types.get(dwarf.reference(die, AT_type)), SignatureSource::DWARF);
         function->clearParameters(SignatureSource::DWARF);
         bool takesThis = false;
@@ -675,6 +696,15 @@ bool DWARFAnalyzer::added(Program* program, const AddressSetView& set,
                 function->setCallingConvention(member);
         }
         if (dwarf.find(die, AT_noreturn)) function->setHasNoReturn(true, SignatureSource::DWARF);
+        if (variadic) {
+            auto* signature = new FunctionSignatureImpl(function->getName());
+            signature->setReturnType(function->getReturnType());
+            int ordinal = 0;
+            for (Variable* param : function->getParameters())
+                signature->addArgument(new ParameterDefinitionImpl(param->getName(), param->getDataType(), "", ordinal++));
+            signature->setHasVarArgs(true);
+            function->setSignature(signature, SignatureSource::DWARF);
+        }
         ++functions;
     }
 

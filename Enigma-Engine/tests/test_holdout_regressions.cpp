@@ -1,11 +1,16 @@
-// The function whose Enigma text was worse than Ghidra's in the 500-function holdout
-// (HOLDOUT-WORSE.md). The check asserts the property the machine code supports, not the
+// The three functions whose Enigma text was worse than Ghidra's in the 500-function holdout
+// (HOLDOUT-WORSE.md). Each check asserts the property the machine code supports, not the
 // spelling of the whole function:
 //
 //   vcs1-52abc30   The indirect call through the vtable slot at +0x10 (0x52abce4) runs with
 //                  rdi=self, rsi=a1 and rdx=a2, all unchanged since entry. Enigma must pass
 //                  the three arguments; the callee makeVcsTypeFromNodeTypeSign's demangled
 //                  signature (enum NodeType by value) must not make them look consumed.
+//   vcs1-cda77e0   DWARF declares DW_TAG_unspecified_parameters (C: cci_set_opt_range(a, b, ...)).
+//                  Enigma must keep the variadic signature and the xmm/r-spill save area.
+//   vcs1fe-7243f40 DWARF and the mangled name are variadic; the registers rcx/r8/r9 and
+//                  xmm0-7 are spilled into the va_list save area and vsnprintf consumes them.
+//                  Enigma must keep the variadic signature and those stores.
 #include "ghidra/Address.h"
 #include "ghidra/AddressSet.h"
 #include "ghidra/AddressSpace.h"
@@ -89,6 +94,23 @@ int main() {
         const std::string called = ")(*(long *)self + 0x10))(self,";
         check("vcs1-52abc30: the vtable+0x10 call passes self, a1 and a2",
               !has(text, bare) && has(text, called) && has(text, "CONCAT71("), text);
+    }
+
+    // 2. The C function declared variadic with DW_TAG_unspecified_parameters keeps its "..."
+    //    and the saved xmm register.
+    {
+        const std::string text = decompile(corpus + "vcs1-cda77e0.elf", 0xcda77e0, {});
+        check("vcs1-cda77e0: the variadic signature and the xmm save are kept",
+              has(text, "cci_option_s *param_2,...)") && has(text, "local_88 = in_XMM1_Qa"), text);
+    }
+
+    // 3. The variadic method keeps its "..." and spills rcx/r8/r9 and xmm0-7 into the save area.
+    {
+        const std::string text = decompile(corpus + "vcs1fe-7243f40.elf", 0x7243f40,
+                                           {0x7242da0, 0x7243dd0});
+        check("vcs1fe-7243f40: the variadic signature and the va_list save area are kept",
+              has(text, "char *param_3,...)") && has(text, "local_b0 = in_RCX") &&
+                  has(text, "local_98 = in_XMM0_Qa") && has(text, "local_28 = in_XMM7_Qa"), text);
     }
 
     return failures != 0;
