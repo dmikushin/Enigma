@@ -790,6 +790,12 @@ if(Python3_FOUND)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_model_demangle.py
         $<TARGET_FILE:enigma_model_dump> ${CMAKE_CURRENT_BINARY_DIR}/model_demangle)
     set_tests_properties(enigma_test_model_demangle PROPERTIES TIMEOUT 60)
+    # Two concurrent model dumps of the same ELF must be identical
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/model_determinism)
+    add_test(NAME enigma_test_model_determinism COMMAND Python3::Interpreter
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_model_determinism.py
+        $<TARGET_FILE:enigma_model_dump> ${CMAKE_CURRENT_BINARY_DIR}/model_determinism)
+    set_tests_properties(enigma_test_model_determinism PROPERTIES TIMEOUT 60)
     add_test(NAME enigma_test_model_imports_negative COMMAND Python3::Interpreter
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_model_imports.py --self-test)
     add_test(NAME enigma_test_cli_regression COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_regression.py)

@@ -11,6 +11,7 @@
 /// \brief Memory model facade for managing memory blocks
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -149,7 +150,7 @@ private:
     // insertion must not cost the next lookup a sort of all blocks.
     std::multimap<Address, std::unique_ptr<DefaultMemoryBlock>> blocks_;
     bool bigEndian_;
-    DefaultMemoryBlock* lastFound_ = nullptr;
+    std::atomic<DefaultMemoryBlock*> lastFound_{nullptr};
     DefaultMemoryBlock* insertBlock(std::unique_ptr<DefaultMemoryBlock> block);
     template <class Match> bool removeIf(Match match);
 

@@ -307,13 +307,18 @@ long long DefaultMemory::getSize() const {
 }
 
 MemoryBlock* DefaultMemory::getBlock(const Address& addr) {
-    if (lastFound_ && lastFound_->contains(addr)) return lastFound_;
+    // Concurrent decompiler workers read the same memory; the one-entry cache must hand back
+    // the same block it validated (a plain pointer read twice could return a block another
+    // thread just cached, which does not contain addr).
+    DefaultMemoryBlock* found = lastFound_.load(std::memory_order_acquire);
+    if (found && found->contains(addr)) return found;
     auto it = blocks_.upper_bound(addr);
     if (it == blocks_.begin()) return nullptr;
     --it;
     if (!it->second->contains(addr)) return nullptr;
-    lastFound_ = it->second.get();
-    return lastFound_;
+    DefaultMemoryBlock* block = it->second.get();
+    lastFound_.store(block, std::memory_order_release);
+    return block;
 }
 
 MemoryBlock* DefaultMemory::getBlock(const std::string& blockName) {
@@ -333,7 +338,7 @@ std::vector<MemoryBlock*> DefaultMemory::getBlocks() {
 }
 
 DefaultMemoryBlock* DefaultMemory::insertBlock(std::unique_ptr<DefaultMemoryBlock> block) {
-    lastFound_ = nullptr;
+    lastFound_.store(nullptr, std::memory_order_release);
     const Address start = block->getStart();
     return blocks_.emplace(start, std::move(block))->second.get();
 }
@@ -382,7 +387,7 @@ bool DefaultMemory::removeIf(Match match) {
         it = match(*it->second) ? blocks_.erase(it) : std::next(it);
     }
     if (blocks_.size() == before) return false;
-    lastFound_ = nullptr;
+    lastFound_.store(nullptr, std::memory_order_release);
     return true;
 }
 
