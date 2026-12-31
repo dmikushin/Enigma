@@ -1,6 +1,7 @@
 #include <ghidra/DecompilerCallConventionAnalyzer.h>
 
 #include <ghidra/AddressSet.h>
+#include <ghidra/BuiltIn.h>
 #include <ghidra/CompilerSpec.h>
 #include <ghidra/Composite.h>
 #include <ghidra/DataTypeManagerImpl.h>
@@ -44,20 +45,42 @@ namespace ghidra {
 
 namespace {
 
-// Ghidra's NamespaceUtils.convertNamespaceToClass plus maybeCreateClassStructure: the class
-// structure lives under the parent namespace's category path, is named after the class
-// namespace, and the `this` parameter is a pointer to it of the data organization's pointer size.
+// Ghidra's NamespaceUtils.convertNamespaceToClass plus maybeCreateClassStructure and
+// DemangledDataType.findDataType: reuse an existing class structure by name, preferring one under
+// the parent namespace's category (/Demangler/<namespace path>), and otherwise place the
+// placeholder under that category. The `this` pointer has the data organization's pointer size.
 DataType* thisPointer(Program* program, Namespace* scope) {
     auto* dtm = program ? dynamic_cast<DataTypeManagerImpl*>(program->getDataTypeManager()) : nullptr;
     if (!dtm || !scope || !scope->isClass()) return nullptr;
-    const std::string& className = scope->getName();
+    const std::string className = scope->getName();
     std::vector<std::string> parents;
     for (const Namespace* p = scope->getParent(); p && !p->isGlobal(); p = p->getParent())
         parents.insert(parents.begin(), p->getName());
-    CategoryPath path = parents.empty() ? CategoryPath::ROOT() : CategoryPath(CategoryPath::ROOT(), parents);
-    DataType* structure = dtm->getDataType(path, className);
-    if (structure && !dynamic_cast<Structure*>(structure)) return nullptr;  // Ghidra bookmarks and creates none
+    auto namespaceCategoryMatch = [&](const CategoryPath& category) {
+        CategoryPath cp = category;
+        for (size_t i = parents.size(); i-- > 0;) {
+            if (cp.isRoot() || cp.getName() != parents[i]) return false;
+            cp = cp.getParent();
+        }
+        return true;
+    };
+    DataType* existing = nullptr;
+    DataType* any = nullptr;
+    for (DataType* dt : dtm->getDataTypes()) {
+        if (!dt || dt->getName() != className || dynamic_cast<BuiltIn*>(dt)) continue;
+        if (parents.empty()) {
+            if (dt->getCategoryPath().isRoot()) { existing = dt; break; }
+            any = dt;
+        } else if (!existing && namespaceCategoryMatch(dt->getCategoryPath())) {
+            existing = dt;
+        }
+    }
+    if (!existing && parents.empty()) existing = any;
+    if (existing && !dynamic_cast<Structure*>(existing)) return nullptr;
+    DataType* structure = existing;
     if (!structure) {
+        CategoryPath path = parents.empty() ? CategoryPath::ROOT()
+            : CategoryPath(CategoryPath("/Demangler"), parents);
         DataType* fresh = new StructureDataType(path, className, 0, dtm);
         DataType* kept = dtm->addDataType(fresh);
         if (kept != fresh) delete fresh;
@@ -70,6 +93,49 @@ DataType* thisPointer(Program* program, Namespace* scope) {
     DataType* keptPointer = dtm->addDataType(pointer);
     if (keptPointer != pointer) delete pointer;
     return keptPointer;
+}
+
+// A SysV x86-64 function returning a non-trivial object by value receives the hidden result
+// buffer in RDI and returns that same pointer in RAX. A static member function can be such a
+// function (std::_Function_handler::_M_invoke does exactly this: mov %rdi,%rbx; ...;
+// mov %rbx,%rax; ret). Its extra first input is then a return buffer, not `this`: track whether
+// the initial RDI value reaches RAX at a return through register copies and never mistake it for
+// a class method. Ghidra has no static flag in the model or mangling, so this is the observable
+// difference between a `this` object and a hidden return pointer.
+bool returnsFirstArgument(Program* program, const Function& function) {
+    Listing* listing = program ? program->getListing() : nullptr;
+    Register* rdi = program ? program->getRegister("RDI") : nullptr;
+    Register* rax = program ? program->getRegister("RAX") : nullptr;
+    if (!listing || !rdi || !rax) return false;
+    const long rdiOffset = rdi->getAddress().getOffset();
+    const long raxOffset = rax->getAddress().getOffset();
+    std::set<long> tainted{rdiOffset};
+    bool returned = false;
+    for (Instruction* instruction : listing->getInstructions(function.getBody())) {
+        if (!instruction) continue;
+        bool isReturn = false;
+        auto pcode = instruction->getPcode();
+        for (PcodeOp* op : pcode) {
+            if (!op) continue;
+            const int opcode = op->getOpcode();
+            Varnode* output = op->getOutput();
+            bool inputTainted = false;
+            for (Varnode* v : op->getInputs())
+                if (v && v->isRegister() && tainted.count(v->getOffset())) { inputTainted = true; break; }
+            if (opcode == PcodeOp::COPY || opcode == PcodeOp::CAST || opcode == PcodeOp::SUBPIECE) {
+                if (output && output->isRegister()) {
+                    if (inputTainted) tainted.insert(output->getOffset());
+                    else tainted.erase(output->getOffset());
+                }
+            } else if (output && output->isRegister()) {
+                tainted.erase(output->getOffset());
+            }
+            if (opcode == PcodeOp::RETURN) isReturn = true;
+        }
+        if (isReturn && tainted.count(raxOffset)) returned = true;
+        if (isReturn) tainted.erase(raxOffset);
+    }
+    return returned;
 }
 
 // Ghidra's Call Convention ID: a function whose signature is non-default and lies in a

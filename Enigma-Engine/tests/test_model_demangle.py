@@ -11,6 +11,12 @@ Fixtures (with Ghidra 12.1.2 dumps made by ModelDump.java):
     dwarf_this.elf  a hand-written DWARF definition DIE with DW_AT_low_pc inside a structure
                     DIE, whose anonymous first formal parameter is a pointer to that structure
                     (Ghidra's fourth isThisParam case)
+    sret_fn.elf     std::function instantiation: static std::_Function_handler::_M_invoke
+                    returns std::string by value (hidden sret buffer in RDI, not `this`)
+    funcptr.elf     a method with function-pointer parameters, whose Ghidra type names are
+                    _func_int_int * and _func_void_int_ptr *
+    cdecl32.elf     a 32-bit i386 C++ program: a namespace function with parameters must be
+                    __cdecl, not __stdcall (Ghidra's updateCallingConvention conversion)
 The checks are:
     demangled-name  a defined C++ function has the last component of its demangled path as name
     namespace       its parent namespace chain is the demangled path minus the name
@@ -34,7 +40,13 @@ FIXTURES = {
              os.path.join(CORPUS, "demangle", "free.ghidra.jsonl"), 0x100000),
     "dwarf": (os.path.join(CORPUS, "demangle", "dwarf_this.elf"),
               os.path.join(CORPUS, "demangle", "dwarf_this.ghidra.jsonl"), 0),
+    "sret": (os.path.join(CORPUS, "demangle", "sret_fn.elf"), None, 0),
+    "funcptr": (os.path.join(CORPUS, "demangle", "funcptr.elf"),
+                os.path.join(CORPUS, "demangle", "funcptr.ghidra.jsonl"), 0x100000),
+    "cdecl32": (os.path.join(CORPUS, "demangle", "cdecl32.elf"),
+                os.path.join(CORPUS, "demangle", "cdecl32.ghidra.jsonl"), 0x10000),
 }
+import test_model_imports as model_imports
 SHIFT = 0x100000  # cxx.elf and free.elf are loaded at 0x100000 by Ghidra; dwarf_this.elf is not
 CPP_NAMES = {"method", "const_method", "static_method", "vmethod", "~C", "free_fun", "global_fun"}
 FREE_NAMES = {"free_enum", "free_struct", "static_enum", "method"}
@@ -112,20 +124,70 @@ def check_dwarf_this(d, wrong):
                 wrong.append(f"dwarf {entry} (f): {field} Ghidra {gf[field]!r}, Enigma {ef[field]!r}")
 
 
+def check_static_sret(d, wrong):
+    g, e = d["sret"]
+    found = False
+    for entry, ef in e.items():
+        if ef["name"] != "_M_invoke":
+            continue
+        found = True
+        if ef["cc"] != "__stdcall" or ef["nparams"] != 3 or ef["params"] != ["_Any_data *", "string *", "bool *"]:
+            wrong.append(f"sret {entry} (_M_invoke): Enigma {ef['cc']} {ef['nparams']} {ef['params']}, "
+                         "expected the static member's __stdcall with 3 parameters (no this)")
+    if not found:
+        wrong.append("sret: no _M_invoke function record in Enigma")
+
+
+def check_funcptr(d, wrong):
+    g, e = d["funcptr"]
+    for entry, gf, ef in matched(g, e, {"perform"}):
+        if ef is None:
+            wrong.append(f"funcptr {entry} (perform): no function record in Enigma")
+            continue
+        for field in ("cc", "nparams", "params"):
+            if ef[field] != gf[field]:
+                wrong.append(f"funcptr {entry} (perform): {field} Ghidra {gf[field]!r}, Enigma {ef[field]!r}")
+
+
+def check_cdecl32(d, wrong):
+    g, e = d["cdecl32"]
+    for entry, gf, ef in matched(g, e, {"add", "method"}, 0x10000):
+        if ef is None:
+            wrong.append(f"cdecl32 {entry} ({gf['name']}): no function record in Enigma")
+            continue
+        for field in ("namespace", "cc", "nparams", "params"):
+            if ef[field] != gf[field]:
+                wrong.append(f"cdecl32 {entry} ({gf['name']}): {field} Ghidra {gf[field]!r}, Enigma {ef[field]!r}")
+
+
+def check_type_set(d, wrong):
+    g, e = d["cxx"]
+    cxx_types = os.path.join(CORPUS, "demangle", "cxx.types.jsonl")
+    model_imports.check_type_set(model_imports.load_types(d["cxx_types"]),
+                                 model_imports.load_types(cxx_types), wrong)
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     tool, work, checks = sys.argv[1], sys.argv[2], (sys.argv[3:] or
-        ["demangled-name", "namespace", "thiscall", "free-static", "dwarf-this"])
+        ["demangled-name", "namespace", "thiscall", "free-static", "dwarf-this", "static-sret",
+         "funcptr", "cdecl32", "type-set"])
     os.makedirs(work, exist_ok=True)
     data = {}
     for name, (elf, ghidra, _) in FIXTURES.items():
         out = os.path.join(work, name + ".jsonl")
-        r = subprocess.run([tool, elf, out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        cmd = [tool, elf, out]
+        types_out = os.path.join(work, name + ".types.jsonl")
+        if name == "cxx":
+            cmd += ["--types", types_out]
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode != 0:
             print(r.stdout[-2000:])
             sys.exit(f"enigma_model_dump failed on {elf}")
-        data[name] = (load(ghidra), load(out))
+        data[name] = (load(ghidra) if ghidra else {}, load(out))
+        if name == "cxx":
+            data["cxx_types"] = types_out
     wrong = []
     for check in checks:
         fn = globals().get("check_" + check.replace("-", "_"))

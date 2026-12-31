@@ -144,15 +144,11 @@ public:
     int getStackFrameSize() const { return stackFrameSize_; }
     void setStackFrameSize(int size) { stackFrameSize_ = size; }
 
-    /// Bytes the function pops at return beyond the calling convention's stack shift; 0 when
-    /// unknown or not set (Ghidra's Function.getStackPurgeSize).
-    int getStackPurgeSize() const { return stackPurgeSize_; }
-    void setStackPurgeSize(int size) { stackPurgeSize_ = size; }
-
-    /// True when the parameter storage was set by the user (Ghidra's
-    /// Function.hasCustomVariableStorage); the model does not currently produce it.
-    bool hasCustomVariableStorage() const { return hasCustomVariableStorage_; }
-    void setCustomVariableStorage(bool v) { hasCustomVariableStorage_ = v; }
+    /// Ghidra's Function.getStackPurgeSize/hasCustomVariableStorage: Enigma's Program model does
+    /// not produce either field yet (the model dump's custom field is always null), so the
+    /// Call Convention ID port sees their Ghidra defaults: no purge and no custom storage.
+    int getStackPurgeSize() const { return 0; }
+    bool hasCustomVariableStorage() const { return false; }
 
     /// Never null
     StackFrame* getStackFrame() const;
@@ -187,8 +183,6 @@ private:
     bool isConstructor_ = false;
     bool isDestructor_ = false;
     int stackFrameSize_ = 0;
-    int stackPurgeSize_ = 0;
-    bool hasCustomVariableStorage_ = false;
     std::string callFixup_;
     mutable StackFrame* stackFrame_ = nullptr; // made when somebody asks
     Program* program_ = nullptr;
