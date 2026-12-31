@@ -9,7 +9,7 @@ An external function has the key `external NAME`.
 |---|---|
 | meta | side, program, base, language, instructions |
 | blk | name, start, end, perm (rwx), init: memory blocks |
-| fn | entry; min, max, size (bytes), ranges: body; name, nparams, params[], ret, cc, varargs: signature, types by display name; noreturn, thunk, thunked, inline, custom (custom storage), external, library, fixup: flags; storage[], src: written, not compared |
+| fn | entry; min, max, size (bytes), ranges: body; name, nparams, params[], storage[], ret, cc, varargs, src: signature, types by display name, parameter storage, signature source; noreturn, thunk, thunked, inline, custom (custom storage), external, library, fixup: flags |
 | ref | fn, from, to, kind (RefType name), op: references for which RefType.isData() holds, whose source lies in the body of fn. `op` is not compared |
 | sw | fn, at (the jump), targets[] (COMPUTED_JUMP references), base[] (labels switchdataD_), cases (labels caseD_, one per table entry), default |
 | str | fn, from, at, len, hash, dt: data reference of fn into a defined string; hash = FNV-1a 64 of the bytes without trailing NULs |

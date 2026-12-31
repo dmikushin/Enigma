@@ -6,8 +6,8 @@ normalisations are (1) both images are rebased to 0, (2) kind and field names ar
 import argparse, collections, json, sys
 from pathlib import Path
 
-FIELDS = ("min", "max", "size", "ranges", "name", "nparams", "params", "ret", "cc", "varargs", "noreturn", "thunk", "thunked",
-          "inline", "custom", "library", "fixup")
+FIELDS = ("min", "max", "size", "ranges", "name", "nparams", "params", "storage", "ret", "cc", "varargs", "src",
+          "noreturn", "thunk", "thunked", "inline", "custom", "library", "fixup")
 ADDRESSES = ("entry", "min", "max", "thunked", "at", "from", "to", "fn", "start", "end")
 
 def rebase(value, base):

@@ -31,6 +31,16 @@ FIXTURES = [
     (os.path.join(IMPORTS, "mangled.elf"), os.path.join(IMPORTS, "mangled.ghidra.jsonl"), 0x100000),
 ]
 
+# The wchar_t reproducers: wchar.so has a C++ demangled function using wchar_t *, so the
+# Demangled Signatures analyzer makes a root StructureDataType("wchar_t") before Apply Data
+# Archives; wchar_c.so has no such function. The archive's wchar_t is a 4-byte built-in; only
+# the prototype checks apply (these two shared objects also have unresolved externals that
+# Ghidra creates and Enigma does not, which the record-kind checks would report).
+WCHAR_FIXTURES = [
+    (os.path.join(IMPORTS, "wchar.so"), os.path.join(IMPORTS, "wchar.ghidra.jsonl"), 0x100000),
+    (os.path.join(IMPORTS, "wchar_c.so"), os.path.join(IMPORTS, "wchar_c.ghidra.jsonl"), 0x100000),
+]
+
 # The fields of an imported function record that this comparison covers: where it is, what it is
 # called, and its flags. Signatures of imports are the separate signature differential.
 FIELDS = ("min", "max", "size", "ranges", "name", "thunk", "thunked", "inline", "library", "external")
@@ -232,8 +242,15 @@ def main():
                                                      "prototype-varargs", "prototype-source",
                                                      "prototype-storage"])
     os.makedirs(work, exist_ok=True)
+    for check in checks:
+        if globals().get("check_" + check.replace("-", "_")) is None:
+            sys.exit(f"no check '{check}'")
     failed = compared = 0
-    for elf, ghidra, shift in FIXTURES:
+    runs = [(elf, ghidra, shift, checks) for elf, ghidra, shift in FIXTURES]
+    wchar_checks = [c for c in checks if c.startswith("prototype-")]
+    if wchar_checks:
+        runs += [(elf, ghidra, shift, wchar_checks) for elf, ghidra, shift in WCHAR_FIXTURES]
+    for elf, ghidra, shift, fixture_checks in runs:
         out = os.path.join(work, os.path.basename(elf) + ".jsonl")
         r = subprocess.run([tool, elf, out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode != 0:
@@ -241,19 +258,17 @@ def main():
             sys.exit(f"enigma_model_dump failed on {elf}")
         g, e = load(ghidra), load(out)
         wrong = []
-        for check in checks:
+        for check in fixture_checks:
             fn = globals().get("check_" + check.replace("-", "_"))
-            if fn is None:
-                sys.exit(f"no check '{check}'")
             fn(g, e, shift, wrong)
         compared += len(g["functions"])
         if wrong:
             failed += 1
-            print(f"[FAIL] {os.path.basename(elf)}: " + ", ".join(checks))
+            print(f"[FAIL] {os.path.basename(elf)}: " + ", ".join(fixture_checks))
             for w in wrong[:30]:
                 print("   ", w)
         else:
-            print(f"[PASS] {os.path.basename(elf)}: " + ", ".join(checks))
+            print(f"[PASS] {os.path.basename(elf)}: " + ", ".join(fixture_checks))
     return 1 if failed else 0
 
 
