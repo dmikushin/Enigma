@@ -223,6 +223,13 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
             }
             // Ghidra's Call Convention ID: the decompiler finds one parameter more than the
             // function has, and the function is in a namespace that is not directly std.
+            // The 13 differences about window functions Ghidra's model leaves __stdcall are
+            // Ghidra-side limitations: 9 of the 12 on vcs1fe have a Ghidra decompile pcode error
+            // at a jump target outside the 1 MB window ("Could not follow disassembly flow into
+            // non-existing memory", e.g. 0812a060 -> 047d63c0 and 08149960 -> 041de830), and the
+            // others (std::_Function_handler::_M_invoke 08162de0, the 9-parameter member
+            // 081bf0f0, 081fa4e0, vcs1 0be9af50) use RDI as `this` in their machine code while
+            // Ghidra's model lists the parameters unshifted.
             PrototypeModel* memberModel = nullptr;
             if (inferred >= 0 && inNamespace && parentIsClassLike &&
                 inferred == static_cast<int>(function->getParameters().size()) + 1)

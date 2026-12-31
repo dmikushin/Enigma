@@ -970,7 +970,17 @@ void AnalysisBridge::bridgeFunctionSignatures(const std::set<uint64_t>& members,
                     unlockDefaultNames(fd->getFuncProto());
                 }
             }
-            setConvention(*fd, functionPath(*func));
+            if (readOnly && !func->getCallingConvention()) {
+                // Ghidra's FunctionPrototype.grabFromFunction for a function without a calling
+                // convention: model name "unknown", model lock off (the decompiler chooses).
+                ghidra_decompiler::FuncProto& proto = fd->getFuncProto();
+                static const std::string unknownName = "unknown";
+                ghidra_decompiler::ProtoModel* model = arch_->getModel(unknownName);
+                proto.setModel(model ? model : arch_->createUnknownModel(unknownName));
+                proto.setModelLock(false);
+            } else {
+                setConvention(*fd, functionPath(*func));
+            }
             continue;
         }
 
