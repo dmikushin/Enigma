@@ -343,6 +343,10 @@ DefaultMemoryBlock* DefaultMemory::insertBlock(std::unique_ptr<DefaultMemoryBloc
     return blocks_.emplace(start, std::move(block))->second.get();
 }
 
+DefaultMemoryBlock* DefaultMemory::addBlock(std::unique_ptr<DefaultMemoryBlock> block) {
+    return insertBlock(std::move(block));
+}
+
 DefaultMemoryBlock* DefaultMemory::createInitializedBlock(const std::string& name, const Address& start,
                                                            long long size, bool overlay) {
     if (!isValidMemoryBlockName(name)) {

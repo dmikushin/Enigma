@@ -164,6 +164,8 @@ public:
     MemoryBlock* getBlock(const Address& addr) override;
     MemoryBlock* getBlock(const std::string& blockName) override;
     std::vector<MemoryBlock*> getBlocks() override;
+    /// Add a caller-built block (used by tests and custom memory backing).
+    DefaultMemoryBlock* addBlock(std::unique_ptr<DefaultMemoryBlock> block);
     DefaultMemoryBlock* createInitializedBlock(const std::string& name, const Address& start,
                                                 long long size, bool overlay = false);
     DefaultMemoryBlock* createInitializedBlock(const std::string& name, const Address& start,

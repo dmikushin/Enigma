@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""The model dump is identical when two dumps of the same ELF run concurrently.
+"""Two concurrent dumps of the same ELF are identical (dump smoke test).
 
 usage: test_model_determinism.py ENIGMA_MODEL_DUMP WORK_DIRECTORY [ELF]
 
-Runs two enigma_model_dump processes at the same time on wave.elf (200 C++ functions in
-separate sections, so the Call Convention ID wave worker pool and the program memory cache are
-used concurrently) and compares the complete JSONL dumps byte for byte. This guards against the
-shared Memory::getBlock cache or wave worker results making the model depend on thread timing.
+Runs two enigma_model_dump processes at the same time on wave.elf and compares the complete
+JSONL dumps byte for byte. Note: this dump-level check did not trigger the pre-fix
+DefaultMemory::getBlock timing race reliably (it passed on the pre-fix binary); the deterministic
+regression test for that race is enigma_test_memory_getblock, which forces the cache switch
+between contains() and the return in two threads.
 """
 import os
 import subprocess
