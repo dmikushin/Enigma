@@ -92,10 +92,71 @@ public:
         return keep(new StructureDataType(scope, name, 0, dtm_));
     }
 
+    // Ghidra's DataTypeNamingUtil.setMangledAnonymousFunctionName: _func_<return>_<params>,
+    // with spaces replaced by '_' and '*' by "ptr"; the types are the demangled base names.
+    std::string mangledTypeName(std::string text) {
+        int indirections = 0;
+        text = trim(text);
+        for (bool stripped = true; stripped && !text.empty();) {
+            stripped = false;
+            for (const char* qualifier : {" const", " volatile", " restrict", " __restrict"}) {
+                size_t n = std::char_traits<char>::length(qualifier);
+                if (text.size() > n && text.compare(text.size() - n, n, qualifier) == 0) {
+                    text = trim(text.substr(0, text.size() - n));
+                    stripped = true;
+                }
+            }
+            if (text.size() > 1 && text.compare(text.size() - 2, 2, "&&") == 0) {
+                text = trim(text.substr(0, text.size() - 2));
+                ++indirections;
+                stripped = true;
+            } else if (!text.empty() && (text.back() == '*' || text.back() == '&')) {
+                text = trim(text.substr(0, text.size() - 1));
+                ++indirections;
+                stripped = true;
+            }
+        }
+        std::string name;
+        if (DataType* type = builtin(text)) name = type->getName();
+        else name = baseName(text);
+        for (int i = 0; i < indirections; ++i) name += " *";
+        std::string mangled;
+        for (char c : name) {
+            if (c == ' ') mangled += '_';
+            else if (c == '*') mangled += "ptr";
+            else mangled += c;
+        }
+        return mangled;
+    }
+
+    std::string anonymousFunctionName(const std::string& text) {
+        size_t open = text.find("(*");
+        if (open == std::string::npos) open = text.find("(&");
+        if (open == std::string::npos) return "code";
+        const std::string returned = trim(text.substr(0, open));
+        const size_t close = text.find(')', open);
+        const size_t argsOpen = close == std::string::npos ? std::string::npos : text.find('(', close + 1);
+        const size_t argsClose = text.rfind(')');
+        std::string args;
+        if (argsOpen != std::string::npos && argsClose != std::string::npos && argsClose > argsOpen)
+            args = text.substr(argsOpen + 1, argsClose - argsOpen - 1);
+        std::string name = "_func_" + mangledTypeName(returned);
+        for (const std::string& part : split(args, ",")) {
+            const std::string p = trim(part);
+            if (p.empty() || p == "void") continue;
+            name += "_" + mangledTypeName(p);
+        }
+        return name;
+    }
+
     DataType* parse(std::string text) {
         // "R (*)(A)" and "R (&)[4]": all that matters is that it is a pointer.
-        if (text.find("(*") != std::string::npos || text.find("(&") != std::string::npos ||
-            text.find("::*") != std::string::npos)
+        if (text.find("(*") != std::string::npos || text.find("(&") != std::string::npos) {
+            const std::string name = anonymousFunctionName(text);
+            return pointer(keep(new FunctionDefinitionDataType(
+                CategoryPath("/Demangler/!_anon_funcs_"), name, nullptr, dtm_)));
+        }
+        if (text.find("::*") != std::string::npos)
             return pointer(keep(new FunctionDefinitionDataType("code", dtm_)));
         int indirections = 0;
         text = trim(text);
