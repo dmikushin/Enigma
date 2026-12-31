@@ -115,6 +115,7 @@ struct Value {
 struct Die {
     uint32_t tag = 0;
     size_t unit = 0;
+    size_t parent = static_cast<size_t>(-1);
     std::vector<std::pair<uint32_t, Value>> attributes;
     std::vector<size_t> children;
 };
@@ -295,6 +296,7 @@ private:
             Die die;
             die.tag = it->second.tag;
             die.unit = units_.size() - 1;
+            die.parent = parents.empty() ? NO_DIE : parents.back();
             for (const auto& item : it->second.items) {
                 Value v = value(r, unit, item.form, item.constant);
                 if (wanted(item.attribute)) die.attributes.emplace_back(item.attribute, std::move(v));
@@ -641,12 +643,25 @@ bool DWARFAnalyzer::added(Program* program, const AddressSetView& set,
         function->clearParameters(SignatureSource::DWARF);
         bool takesThis = false;
         for (size_t i = 0; i < list.size(); ++i) {
-            // DWARF marks the implicit object parameter as artificial, names it "this", or ties it
-            // to the function with DW_AT_object_pointer (Ghidra's DWARFUtil.isThisParam).
+            // DWARF marks the implicit object parameter as artificial, names it "this", ties it
+            // to the function with DW_AT_object_pointer, or leaves it anonymous with a type that
+            // is a pointer to the structure DIE that encloses the function
+            // (Ghidra's DWARFUtil.isThisParam).
             const std::string name = dwarf.string(list[i], AT_name);
-            const bool isThis = i == 0 &&
+            bool isThis = i == 0 &&
                 (dwarf.find(list[i], AT_artificial) || name == "this" ||
                  dwarf.reference(die, AT_object_pointer) == list[i]);
+            if (i == 0 && !isThis && name.empty()) {
+                const size_t parent = dwarf.dies[list[i]].parent;
+                const size_t classDie = parent == Dwarf::NO_DIE ? Dwarf::NO_DIE : dwarf.dies[parent].parent;
+                if (classDie != Dwarf::NO_DIE &&
+                    (dwarf.dies[classDie].tag == TAG_structure || dwarf.dies[classDie].tag == TAG_class ||
+                     dwarf.dies[classDie].tag == TAG_union)) {
+                    const size_t type = dwarf.reference(list[i], AT_type);
+                    isThis = type != Dwarf::NO_DIE && dwarf.dies[type].tag == TAG_pointer &&
+                             dwarf.reference(type, AT_type) == classDie;
+                }
+            }
             if (isThis) takesThis = true;
             std::string parameter = isThis ? "this" : name;
             if (parameter.empty()) parameter = "param_" + std::to_string(i + 1);
