@@ -25,6 +25,9 @@
 #include <ghidra/Undefined.h>
 
 #include <algorithm>
+#include <atomic>
+#include <memory>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -143,23 +146,52 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
         if (candidate.candidate) candidate.function->hideSignatureSources();
 
     PrototypeModel* only = program->getCompilerSpec()->getEvaluatedCallingConvention();
-    bool needDecompiler = !only;
-    for (const Candidate& candidate : candidates) {
-        if (!candidate.candidate) { if (!only) needDecompiler = true; continue; }
+    std::vector<size_t> tasks;
+    for (size_t i = 0; i < candidates.size(); ++i) {
+        const Candidate& candidate = candidates[i];
+        if (!candidate.candidate) { if (!only) tasks.push_back(i); continue; }
         // Ghidra's Call Convention ID decompiles an eligible function; a function outside a
         // namespace cannot take `this`, so with one convention its result is already known.
-        if (!only || candidate.path.size() > 1) needDecompiler = true;
+        if (!only || candidate.path.size() > 1) tasks.push_back(i);
     }
-    DecompInterface decompiler;
-    decompiler.setConventionAnalysis(true);
-    bool opened = !needDecompiler || decompiler.openProgram(program, false);
+    std::vector<std::unique_ptr<DecompInterface>> workers;
+    bool opened = true;
+    if (!tasks.empty()) {
+        const size_t workerCount = tasks.size() >= 64 ? 8 : 1;
+        for (size_t w = 0; w < workerCount; ++w) {
+            workers.push_back(std::make_unique<DecompInterface>());
+            workers.back()->setConventionAnalysis(true);
+            if (!workers.back()->openProgram(program, false)) { opened = false; break; }
+        }
+    }
     if (!opened) log.append(getName() + ": the decompiler cannot open the program");
-    // The decompiler built its prototypes while the signatures were hidden. Put the program's
+    // The decompilers built their prototypes while the signatures were hidden. Put the program's
     // sources back before decompiling: declareLostArguments() reads them on the callees.
     for (Candidate& candidate : candidates)
         if (candidate.candidate) candidate.function->setSignatureSources(candidate.sources);
+    std::vector<DecompileResults> results(candidates.size());
+    if (opened && !tasks.empty()) {
+        if (workers.size() == 1) {
+            for (size_t i : tasks)
+                if (!(monitor && monitor->isCancelled()))
+                    results[i] = workers[0]->decompileFunction(candidates[i].function, monitor);
+        } else {
+            std::atomic<size_t> next{0};
+            std::vector<std::thread> pool;
+            for (size_t w = 0; w < workers.size(); ++w) {
+                pool.emplace_back([&, w] {
+                    for (size_t at; (at = next.fetch_add(1)) < tasks.size();) {
+                        const size_t i = tasks[at];
+                        results[i] = workers[w]->decompileFunction(candidates[i].function, nullptr);
+                    }
+                });
+            }
+            for (std::thread& t : pool) t.join();
+        }
+    }
     if (opened) {
-        for (Candidate& candidate : candidates) {
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            Candidate& candidate = candidates[i];
             if (monitor && monitor->isCancelled()) break;
             Function* function = candidate.function;
             PrototypeModel* convention = nullptr;
@@ -172,15 +204,13 @@ bool DecompilerCallConventionAnalyzer::added(Program* program, const AddressSetV
                 if (only) {
                     convention = only;
                 } else {
-                    const DecompileResults results = decompiler.decompileFunction(function, monitor);
-                    if (!results.decompiled) continue;
-                    convention = functions->getCallingConvention(results.conventionName);
+                    if (!results[i].decompiled) continue;
+                    convention = functions->getCallingConvention(results[i].conventionName);
                 }
             } else if (!only || scoped) {
-                const DecompileResults results = decompiler.decompileFunction(function, monitor);
-                if (!results.decompiled) continue;
-                convention = functions->getCallingConvention(results.conventionName);
-                inferred = results.parameterCount;
+                if (!results[i].decompiled) continue;
+                convention = functions->getCallingConvention(results[i].conventionName);
+                inferred = results[i].parameterCount;
             } else {
                 convention = only;
             }
