@@ -29,6 +29,7 @@ public:
         int size = 0;
         std::string target;        // of a typedef
         std::vector<Field> fields; // of a structure
+        std::string category;      // archive category path: the source file, as /stddef.h or /
     };
 
     static const ClibArchive& instance();

@@ -72,14 +72,24 @@ public:
 
     DataType* pointer(DataType* to) { return keep(new PointerDataType(to, 8, dtm_)); }
 
-    DataType* structure(const std::string& demangled) {
+    DataType* structure(const std::string& demangled, const std::vector<std::string>& namespaces = {}) {
         const std::string name = printableName(demangled);
+        // Ghidra's DemangledDataType puts a type it creates in /Demangler/<namespace path>.
+        CategoryPath scope("/Demangler");
+        for (const std::string& ns : namespaces) scope = scope.extend(printableName(trim(ns)));
+        if (!namespaces.empty()) {
+            if (DataType* known = dtm_->getDataType(scope, name))
+                if (usable(known)) return known;
+        }
         DataType* known = dtm_->getDataType(CategoryPath::ROOT(), name);
-        if (!known) return keep(new StructureDataType(CategoryPath::ROOT(), name, 0, dtm_));
-        if (dynamic_cast<Composite*>(known) || dynamic_cast<Enum*>(known) || dynamic_cast<TypeDef*>(known))
-            return known;
-        // The class std::string is not the built-in type "string".
-        return keep(new StructureDataType(CategoryPath("/Demangler"), name, 0, dtm_));
+        if (namespaces.empty()) {
+            if (!known) return keep(new StructureDataType(CategoryPath::ROOT(), name, 0, dtm_));
+            if (usable(known)) return known;
+            // The class std::string is not the built-in type "string".
+            return keep(new StructureDataType(CategoryPath("/Demangler"), name, 0, dtm_));
+        }
+        if (known && usable(known)) return known;
+        return keep(new StructureDataType(scope, name, 0, dtm_));
     }
 
     DataType* parse(std::string text) {
@@ -117,7 +127,10 @@ public:
             // registers of the parameters are unknown: Ghidra's decompiler ignores
             // such a signature and infers the call.
             if (!indirections) return nullptr;
-            type = structure(name);
+            const std::vector<std::string> parts = split(text, "::");
+            const std::vector<std::string> namespaces = parts.size() > 1
+                ? std::vector<std::string>(parts.begin(), parts.end() - 1) : std::vector<std::string>();
+            type = structure(name, namespaces);
         }
         for (; indirections > 0; --indirections) type = pointer(type);
         return type;
@@ -125,6 +138,11 @@ public:
 
 private:
     DataTypeManagerImpl* dtm_;
+
+    static bool usable(DataType* known) {
+        return dynamic_cast<Composite*>(known) || dynamic_cast<Enum*>(known) ||
+               dynamic_cast<TypeDef*>(known);
+    }
 
     DataType* keep(DataType* type) {
         DataType* kept = dtm_->addDataType(type);
@@ -243,9 +261,14 @@ bool DemangledSignatureAnalyzer::apply(Program* program, Function* function, boo
 
     while (!function->getParameters().empty()) function->removeVariable(function->getParameters().front());
     // The class has the arguments of its template in its name, as in Ghidra.
-    if (takesThis)
-        function->addParameter(new ParameterImpl("this", types.pointer(types.structure(path.size() > 1 ? path[path.size() - 2] : owner)),
-                                                 program));
+    if (takesThis) {
+        std::vector<std::string> namespaces;
+        if (path.size() > 2)
+            namespaces.assign(path.begin(), path.end() - 2);
+        function->addParameter(new ParameterImpl(
+            "this", types.pointer(types.structure(path.size() > 1 ? path[path.size() - 2] : owner, namespaces)),
+            program));
+    }
     for (size_t i = 0; i < parameters.size(); ++i)
         function->addParameter(new ParameterImpl("param_" + std::to_string(i + 1), parameters[i], program));
     if (name == "operator new" || name == "operator new[]")

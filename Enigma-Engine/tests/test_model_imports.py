@@ -15,7 +15,7 @@ The checks are the record kinds:
                         IMPORTED, for field in params (parameter count and types), return, varargs,
                         source, storage
     type-set            the program's data types against Ghidra's TypeDump.java dump: one type per
-                        name, and Ghidra's length for every name both sides have
+                        name, and Ghidra's length and category path for every name both sides have
 With no CHECK all checks run.
 """
 import collections
@@ -308,10 +308,22 @@ def load_types(path):
     return out
 
 
+def normalize_type(t):
+    """(name, path) without PointerDataType's bit-size suffix on a pointer name; that suffix is
+    not part of Ghidra's pointer name, and the path carries the same name."""
+    m = re.match(r"^(.* \*)\d+$", t["name"])
+    if not m:
+        return t["name"], t["path"]
+    name = m.group(1)
+    suffix = "/" + t["name"]
+    path = t["path"][:-len(suffix)] + "/" + name if t["path"].endswith(suffix) else t["path"]
+    return name, path
+
+
 def check_type_set(etypes, gtypes, wrong):
-    """One data type per name (Ghidra's type manager has one per name), and Ghidra's length for
-    every name both sides have. PointerDataType names a pointer with its bit size after the '*';
-    that suffix is not part of Ghidra's pointer name."""
+    """One data type per name (Ghidra's type manager has one per name), and Ghidra's length and
+    category path for every name both sides have. PointerDataType names a pointer with its bit
+    size after the '*'; that suffix is not part of Ghidra's pointer name."""
     by_name = collections.defaultdict(list)
     for t in etypes:
         by_name[t["name"]].append(t)
@@ -320,9 +332,11 @@ def check_type_set(etypes, gtypes, wrong):
             wrong.append(f"{name}: {len(items)} Enigma types: " +
                          ", ".join(f"{x['path']}:{x['length']}" for x in items))
     normalized = collections.defaultdict(list)
+    paths = {}
     for t in etypes:
-        m = re.match(r"^(.* \*)\d+$", t["name"])
-        normalized[m.group(1) if m else t["name"]].append(t)
+        name, path = normalize_type(t)
+        normalized[name].append(t)
+        paths[id(t)] = path
     compared = 0
     for g in gtypes:
         items = normalized.get(g["name"])
@@ -332,9 +346,12 @@ def check_type_set(etypes, gtypes, wrong):
         if len(items) != 1:
             wrong.append(f"{g['name']}: Ghidra {g['path']}:{g['length']}, Enigma has {len(items)} types: " +
                          ", ".join(f"{x['path']}:{x['length']}" for x in items))
-        elif items[0]["length"] != g["length"]:
-            wrong.append(f"{g['name']}: length Ghidra {g['length']}, Enigma {items[0]['length']} "
-                         f"({items[0]['path']})")
+        else:
+            if items[0]["length"] != g["length"]:
+                wrong.append(f"{g['name']}: length Ghidra {g['length']}, Enigma {items[0]['length']} "
+                             f"({items[0]['path']})")
+            if paths[id(items[0])] != g["path"]:
+                wrong.append(f"{g['name']}: path Ghidra {g['path']!r}, Enigma {paths[id(items[0])]!r}")
     if compared == 0:
         wrong.append("no Ghidra type name found in Enigma's types")
 
