@@ -159,7 +159,7 @@ public:
         g[1] = "\"name\":" + q(f->getName()) + ",\"namespace\":" + q(namespaceOf(f)) + ",\"nparams\":" + std::to_string(types.size()) + ",\"params\":" + list(types) +
                ",\"storage\":" + list(storage) + ",\"ret\":" + q(f->getReturnType() ? f->getReturnType()->getDisplayName() : "undefined") +
                ",\"cc\":" + q(f->getCallingConvention() ? f->getCallingConvention()->getName() : "unknown") +
-               ",\"varargs\":" + flag(s && s->hasVarArgs()) + ",\"src\":" + q(signatureSourceName(f->getSignatureSource()));
+               ",\"varargs\":" + flag(s && s->hasVarArgs()) + ",\"src\":" + q(ghidraSourceTypeName(f->getSignatureSource()));
         Function* thunked = f->isThunk() ? f->getThunkedFunction() : nullptr;
         Function* last = f;
         for (int i = 0; i < 16 && last->isThunk() && last->getThunkedFunction(); ++i) last = last->getThunkedFunction();
