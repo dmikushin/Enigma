@@ -1802,8 +1802,17 @@ bool Funcdata::checkCallDoubleUse(const PcodeOp *opmatch,const PcodeOp *op,const
   if (fc->isInputActive()) {
     const ParamTrial &curtrial( fc->getActiveInput()->getTrialForInputVarnode(j) );
     if (curtrial.isChecked()) {
-      if (curtrial.isActive())
+      if (curtrial.isActive()) {
+	// Not in Ghidra: the second call's trial is active only because the XOR rule ignored a
+	// self-XOR/SUB. A stack argument read back for that call is still this call's argument.
+	if (curtrial.isXorCleared() && trial.getAddress().getSpace()->getType() == IPTR_SPACEBASE &&
+	    trial.getAddress().getOffset() >= 0 && op != opmatch &&
+	    opmatch->code() == CPUI_CALLIND && op->code() == CPUI_CALLIND &&
+	    op->getParent() == opmatch->getParent()) {
+	  return true;
+	}
 	return false;
+      }
     }
     else if (TraverseNode::isAlternatePathValid(vn,fl))
       return false;
@@ -1833,7 +1842,7 @@ static bool isSameValue(const Varnode *a,const Varnode *b)
 /// \param trial is the parameter trial object associated with the Varnode
 /// \param mainFlags are flags describing traversals along the \e main path, from \e invn to \e opmatch
 /// \return \b true if the Varnode seems only to be used as parameter to \b opmatch
-bool Funcdata::onlyOpUse(const Varnode *invn,const PcodeOp *opmatch,const ParamTrial &trial,uint4 mainFlags) const
+bool Funcdata::onlyOpUse(const Varnode *invn,const PcodeOp *opmatch,ParamTrial &trial,uint4 mainFlags,bool useSelfXor) const
 
 {
   vector<TraverseNode> varlist;
@@ -1842,6 +1851,7 @@ bool Funcdata::onlyOpUse(const Varnode *invn,const PcodeOp *opmatch,const ParamT
   const PcodeOp *op;
   int4 i;
   bool res = true;
+  bool usedSelfXor = false;
 
   varlist.reserve(64);
   invn->setMark();		// Marks prevent infinite loops
@@ -1895,7 +1905,10 @@ bool Funcdata::onlyOpUse(const Varnode *invn,const PcodeOp *opmatch,const ParamT
 	// Not in Ghidra: XOR ECX,ECX clears a register for a later call and does not use its
 	// value. The rules that fold it run later; until then an argument of this call got
 	// lost when the prototype of the later call was locked.
-	if (isSameValue(op->getIn(0),op->getIn(1))) continue;
+	if (useSelfXor && isSameValue(op->getIn(0),op->getIn(1))) {
+	  usedSelfXor = true;
+	  continue;
+	}
 	curFlags |= TraverseNode::actionalt;
 	break;
       case CPUI_MULTIEQUAL:
@@ -1939,6 +1952,9 @@ bool Funcdata::onlyOpUse(const Varnode *invn,const PcodeOp *opmatch,const ParamT
   }
   for(i=0;i<varlist.size();++i)
     varlist[i].vn->clearMark();
+  if (res && usedSelfXor && useSelfXor) {
+    if (!onlyOpUse(invn,opmatch,trial,mainFlags,false)) trial.setXorCleared();
+  }
   return res;
 }
 

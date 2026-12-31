@@ -220,7 +220,8 @@ public:
     indcreate_formed = 0x80,	///< The trial is built out of an indirect creation
     condexe_effect = 0x100,	///< This trial may be affected by conditional execution
     ancestor_realistic = 0x200,	///< Trial has a realistic ancestor
-    ancestor_solid = 0x400	///< Solid movement into the Varnode
+    ancestor_solid = 0x400,	///< Solid movement into the Varnode
+    xor_cleared = 0x800		///< Only an XOR/SUB of the value with itself was ignored in its use proof
   };
 private:
   uint4 flags;			///< Boolean properties of the trial
@@ -262,6 +263,8 @@ public:
   bool hasAncestorRealistic(void) const { return ((flags & ancestor_realistic)!=0); }	///< Does \b this have a realistic ancestor
   void setAncestorSolid(void) { flags |= ancestor_solid; }	///< Mark \b this as showing solid movement into Varnode
   bool hasAncestorSolid(void) const { return ((flags & ancestor_solid)!=0); }	///< Does \b this show solid movement into Varnode
+  void setXorCleared(void) { flags |= xor_cleared; }	///< Mark that only a self-XOR/SUB use was ignored
+  bool isXorCleared(void) const { return ((flags & xor_cleared)!=0); }	///< Was a self-XOR/SUB use ignored in the proof
   int4 slotGroup(void) const { return entry->getSlot(addr,size-1); }	///< Get position of \b this within its parameter \e group
   void setAddress(const Address &ad,int4 sz) { addr=ad; size=sz; }	///< Reset the memory range of \b this trial
   ParamTrial splitHi(int4 sz) const;			///< Create a trial representing the first part of \b this

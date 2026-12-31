@@ -403,7 +403,7 @@ public:
   void mapGlobals(void);			///< Make sure there is a Symbol entry for all global Varnodes
   void prepareThisPointer(void);		///< Prepare for recovery of the "this" pointer
   bool checkCallDoubleUse(const PcodeOp *opmatch,const PcodeOp *op,const Varnode *vn,uint4 fl,const ParamTrial &trial) const;
-  bool onlyOpUse(const Varnode *invn,const PcodeOp *opmatch,const ParamTrial &trial,uint4 mainFlags) const;
+  bool onlyOpUse(const Varnode *invn,const PcodeOp *opmatch,ParamTrial &trial,uint4 mainFlags,bool useSelfXor=true) const;
   bool ancestorOpUse(int4 maxlevel,const Varnode *invn,const PcodeOp *op,ParamTrial &trial,int4 offset,uint4 mainFlags) const;
   bool syncVarnodesWithSymbols(const ScopeLocal *lm,bool updateDatatypes,bool unmappedAliasCheck);
   void transferVarnodeProperties(Varnode *vn,Varnode *newVn,int4 lsbOffset);
