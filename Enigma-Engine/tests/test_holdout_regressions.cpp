@@ -171,5 +171,16 @@ int main() {
                   " source=" + model.source + "\n" + text);
     }
 
+    // 7. A loop-edge call must not claim the two outgoing stack arguments popped into registers.
+    {
+        const std::string text = decompile(corpus + "vcs1-443ea70.elf", 0x443ea70, {});
+        const size_t start = text.find("ExCyjQB2Js81FXT(");
+        const size_t end = text.find(';', start);
+        const std::string call = start != std::string::npos && end != std::string::npos
+            ? text.substr(start, end - start) : std::string();
+        check("vcs1-443ea70: the direct call keeps its seventh and eighth arguments",
+              has(call, " + 0x23),0)"), text);
+    }
+
     return failures != 0;
 }

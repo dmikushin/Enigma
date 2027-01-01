@@ -1804,12 +1804,12 @@ bool Funcdata::checkCallDoubleUse(const PcodeOp *opmatch,const PcodeOp *op,const
     const ParamTrial &curtrial( fc->getActiveInput()->getTrialForInputVarnode(j) );
     if (curtrial.isChecked()) {
       if (curtrial.isActive()) {
-	// Not in Ghidra: the second call's trial is active only because the XOR rule ignored a
-	// self-XOR/SUB. A stack argument read back for that call is still this call's argument.
+	// The XOR rule alone made the competing trial active. It must not disqualify
+	// a stack argument of a call that precedes it, including across a loop edge.
 	if (curtrial.isXorCleared() && trial.getAddress().getSpace()->getType() == IPTR_SPACEBASE &&
-	    trial.getAddress().getOffset() >= 0 && op != opmatch &&
-	    opmatch->code() == CPUI_CALLIND && op->code() == CPUI_CALLIND &&
-	    op->getParent() == opmatch->getParent()) {
+	    opmatch->getParent()->dominates(op->getParent()) &&
+	    (op->getParent() != opmatch->getParent() ||
+	     opmatch->getSeqNum().getOrder() < op->getSeqNum().getOrder())) {
 	  return true;
 	}
 	return false;
