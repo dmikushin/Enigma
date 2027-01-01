@@ -908,19 +908,23 @@ if(NOT WIN32)
     endif()
     # Run the probe under a killable wrapper so a child stuck in an
     # uninterruptible stat cannot keep CMake from reaping its direct child.
+    # Effective probe budget is 3 s (wrapper timeout); cmake's 4 s TIMEOUT is
+    # the backstop for killing the wrapper, one second after its kill-after.
+    set(_enigma_probe_budget 3)
+    set(_enigma_probe_kill_deadline 4)
     find_program(ENIGMA_TEST_TIMEOUT_TOOL NAMES timeout)
     set(_enigma_test_timeout_usable FALSE)
     if(ENIGMA_TEST_TIMEOUT_TOOL)
-        execute_process(COMMAND "${ENIGMA_TEST_TIMEOUT_TOOL}" -k 2 2 "${CMAKE_COMMAND}" -E true
+        execute_process(COMMAND "${ENIGMA_TEST_TIMEOUT_TOOL}" -k 1 ${_enigma_probe_budget} "${CMAKE_COMMAND}" -E true
                         RESULT_VARIABLE _enigma_timeout_probe
                         OUTPUT_QUIET ERROR_QUIET
-                        TIMEOUT 3)
+                        TIMEOUT ${_enigma_probe_kill_deadline})
         if(_enigma_timeout_probe STREQUAL "0")
             set(_enigma_test_timeout_usable TRUE)
         endif()
     endif()
     if(NOT _enigma_test_timeout_usable)
-        message(STATUS "timeout command was not found or is not usable: the ENIGMA_TEST_PE probe runs directly without a killable wrapper")
+        message(STATUS "timeout command was not found or is not usable: the ENIGMA_TEST_PE probe runs directly without a killable wrapper (timeout ${_enigma_probe_kill_deadline} s)")
     endif()
     # Resolve relative paths against the build directory, where ctest runs the
     # self-loading tests, and never open the path: test -f only stats it.
@@ -962,27 +966,30 @@ message(STATUS "ENIGMA_PROBE exists=${_enigma_e} isdir=${_enigma_d} islink=${_en
     function(enigma_probe_facts path out)
         set(ENV{ENIGMA_PE_PROBE_PATH} "${path}")
         if(_enigma_test_timeout_usable)
-            execute_process(COMMAND "${ENIGMA_TEST_TIMEOUT_TOOL}" -k 2 2 "${CMAKE_COMMAND}" -P "${_enigma_pe_probe_script}"
+            execute_process(COMMAND "${ENIGMA_TEST_TIMEOUT_TOOL}" -k 1 ${_enigma_probe_budget} "${CMAKE_COMMAND}" -P "${_enigma_pe_probe_script}"
                             RESULT_VARIABLE _enigma_fs_result
                             OUTPUT_VARIABLE _enigma_fs_out
                             ERROR_QUIET
-                            TIMEOUT 3)
+                            TIMEOUT ${_enigma_probe_kill_deadline})
         else()
             execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_enigma_pe_probe_script}"
                             RESULT_VARIABLE _enigma_fs_result
                             OUTPUT_VARIABLE _enigma_fs_out
                             ERROR_QUIET
-                            TIMEOUT 3)
+                            TIMEOUT ${_enigma_probe_kill_deadline})
         endif()
         unset(ENV{ENIGMA_PE_PROBE_PATH})
         if(NOT _enigma_fs_result STREQUAL "0")
             set(_enigma_wrapper_note "")
-            if(NOT _enigma_test_timeout_usable)
+            set(_enigma_effective_budget ${_enigma_probe_kill_deadline})
+            if(_enigma_test_timeout_usable)
+                set(_enigma_effective_budget ${_enigma_probe_budget})
+            else()
                 set(_enigma_wrapper_note " (probe ran without a killable timeout wrapper)")
             endif()
             if(_enigma_fs_result STREQUAL "124" OR _enigma_fs_result STREQUAL "137"
                OR _enigma_fs_result MATCHES "timeout")
-                set(${out} "FAILED|hit a timeout${_enigma_wrapper_note}" PARENT_SCOPE)
+                set(${out} "FAILED|hit a timeout after ${_enigma_effective_budget} s${_enigma_wrapper_note}" PARENT_SCOPE)
             else()
                 set(${out} "FAILED|failed with result '${_enigma_fs_result}'${_enigma_wrapper_note}" PARENT_SCOPE)
             endif()
@@ -1064,7 +1071,7 @@ message(STATUS "ENIGMA_PROBE exists=${_enigma_e} isdir=${_enigma_d} islink=${_en
             set(_enigma_test_tool_failed TRUE PARENT_SCOPE)
             if(NOT _enigma_test_tool_failure_reported)
                 if(_enigma_test_result MATCHES "timeout")
-                    set(_enigma_tool_reason "hit a timeout")
+                    set(_enigma_tool_reason "hit a timeout after 3 s")
                 else()
                     set(_enigma_tool_reason "failed with result '${_enigma_test_result}'")
                 endif()
@@ -1082,6 +1089,8 @@ message(STATUS "ENIGMA_PROBE exists=${_enigma_e} isdir=${_enigma_d} islink=${_en
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/pe_test.bin")
     if("${ENIGMA_TEST_PE}" STREQUAL "")
         set(_enigma_pe_auto "")
+        set(_enigma_pe_skipped_count 0)
+        set(_enigma_pe_skip_reasons "")
         foreach(candidate ${_enigma_pe_candidates})
             enigma_absolute_path("${candidate}" _enigma_candidate_abs)
             enigma_classify_path("${_enigma_candidate_abs}" _enigma_candidate_status _enigma_candidate_reason)
@@ -1090,10 +1099,17 @@ message(STATUS "ENIGMA_PROBE exists=${_enigma_e} isdir=${_enigma_d} islink=${_en
                 break()
             elseif(_enigma_candidate_status STREQUAL "UNCLASSIFIED")
                 message(WARNING "ENIGMA_TEST_PE candidate '${_enigma_candidate_abs}' could not be classified: ${_enigma_candidate_reason}; skipping it")
+                math(EXPR _enigma_pe_skipped_count "${_enigma_pe_skipped_count} + 1")
+                list(APPEND _enigma_pe_skip_reasons "${_enigma_candidate_reason}")
             endif()
         endforeach()
         if("${_enigma_pe_auto}" STREQUAL "")
-            message(WARNING "No PE candidate exists: the candidate list has no existing file, so the five self-loading tests will not get a PE binary. Pass -DENIGMA_TEST_PE=<existing PE> or install Ghidra's samples.")
+            if(_enigma_pe_skipped_count GREATER 0)
+                string(REPLACE ";" "; " _enigma_pe_reasons_text "${_enigma_pe_skip_reasons}")
+                message(WARNING "No PE candidate could be classified: ${_enigma_pe_skipped_count} candidate path(s) were skipped after probe failures (${_enigma_pe_reasons_text}); the paths are slow or unreachable, no file is missing. Pass -DENIGMA_TEST_PE=<existing PE> or make those paths reachable and the probe working.")
+            else()
+                message(WARNING "No PE candidate exists: the candidate list has no existing file, so the five self-loading tests will not get a PE binary. Pass -DENIGMA_TEST_PE=<existing PE> or install Ghidra's samples.")
+            endif()
             set(_enigma_pe_reject TRUE)
         else()
             set(ENIGMA_TEST_PE "${_enigma_pe_auto}" CACHE FILEPATH "PE binary used by self-loading tests" FORCE)
