@@ -887,15 +887,25 @@ if(NOT WIN32)
     set(_enigma_test_tool_usable FALSE)
     if(ENIGMA_TEST_FILE_TOOL AND EXISTS "${ENIGMA_TEST_FILE_TOOL}"
        AND NOT IS_DIRECTORY "${ENIGMA_TEST_FILE_TOOL}")
+        # Probe on a known regular file: only result 0 is acceptable. A tool
+        # that answers 0 for every path (such as /bin/true) is rejected by
+        # the second probe on a known directory, which must answer 1.
         execute_process(COMMAND "${ENIGMA_TEST_FILE_TOOL}" -f "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
                         RESULT_VARIABLE _enigma_test_probe
-                        OUTPUT_QUIET ERROR_QUIET)
-        if(_enigma_test_probe STREQUAL "0" OR _enigma_test_probe STREQUAL "1")
-            set(_enigma_test_tool_usable TRUE)
+                        OUTPUT_QUIET ERROR_QUIET
+                        TIMEOUT 3)
+        if(_enigma_test_probe STREQUAL "0")
+            execute_process(COMMAND "${ENIGMA_TEST_FILE_TOOL}" -f "${CMAKE_CURRENT_SOURCE_DIR}"
+                            RESULT_VARIABLE _enigma_test_dir_probe
+                            OUTPUT_QUIET ERROR_QUIET
+                            TIMEOUT 3)
+            if(_enigma_test_dir_probe STREQUAL "1")
+                set(_enigma_test_tool_usable TRUE)
+            endif()
         endif()
     endif()
     if(NOT _enigma_test_tool_usable)
-        message(STATUS "test command not found: special files cannot be excluded from ENIGMA_TEST_PE classification")
+        message(STATUS "test command was not found or is not usable: special files cannot be excluded from ENIGMA_TEST_PE classification in this mode")
     endif()
     # Resolve relative paths against the build directory, where ctest runs the
     # self-loading tests, and never open the path: test -f only stats it.
